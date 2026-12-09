@@ -5,6 +5,7 @@
 use ratatui::{buffer::Buffer, layout::Rect};
 
 use super::framebuffer::Framebuffer;
+use super::mosaic::hint;
 use super::packer;
 use super::palette::{Palette, idx};
 use super::sprites::{self, NommerFrame, SPRITE_W};
@@ -60,7 +61,8 @@ fn unit(rows: &[&str; UNITS], ux: i32, uy: i32) -> bool {
 /// Draw one letter with its top-left at (x, y). Corners are smoothed at
 /// pixel level: an outer corner with nothing beyond it is trimmed, an
 /// inner corner filled, so diagonals come out as sextant slopes rather
-/// than square steps.
+/// than square steps. Every letter pixel is hinted for automatic
+/// smoothing, so where a slope continues it can become a smooth mosaic.
 fn draw_letter(fb: &mut Framebuffer, rows: &[&str; UNITS], x: i32, y: i32, c: u8) {
     for py in 0..LETTER_PX {
         for px in 0..LETTER_PX {
@@ -79,7 +81,7 @@ fn draw_letter(fb: &mut Framebuffer, rows: &[&str; UNITS], x: i32, y: i32, c: u8
                 on
             };
             if lit {
-                fb.set(x + px, y + py, c);
+                fb.set_hinted(x + px, y + py, c, hint::AUTO);
             }
         }
     }
@@ -111,19 +113,21 @@ pub fn draw(time: f32) -> Framebuffer {
         NommerFrame::Idle,
     ];
     let frame = STEPS[(time * 8.0).floor().rem_euclid(4.0) as usize];
-    fb.blit(sprites::nommer(frame), nx, NOMMER_Y);
+    // Always walking, so never smoothed.
+    fb.blit(sprites::nommer(frame), nx, NOMMER_Y, false);
     fb
 }
 
-/// Render centred in `area`, clipped if it is smaller than 60 × 8.
-pub fn render(palette: &Palette, time: f32, area: Rect, buf: &mut Buffer) {
+/// Render centred in `area`, clipped if it is smaller than 60 × 8, with
+/// smooth diagonals when `smooth` is set.
+pub fn render(palette: &Palette, time: f32, area: Rect, buf: &mut Buffer, smooth: bool) {
     let target = Rect {
         x: area.x + area.width.saturating_sub(COLS) / 2,
         y: area.y + area.height.saturating_sub(ROWS) / 2,
         width: area.width.min(COLS),
         height: area.height.min(ROWS),
     };
-    packer::pack(&draw(time), palette, target, buf, Some(idx::CLEAR));
+    packer::pack(&draw(time), palette, target, buf, Some(idx::CLEAR), smooth);
 }
 
 #[cfg(test)]
@@ -140,9 +144,9 @@ mod tests {
         use crate::gfx::palette::{ColorDepth, Theme};
         let palette = Palette::new(ColorDepth::Ansi16, Theme::Color);
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 5));
-        render(&palette, 1.0, buf.area, &mut buf);
+        render(&palette, 1.0, buf.area, &mut buf, true);
         let mut big = Buffer::empty(Rect::new(0, 0, 80, 12));
-        render(&palette, 1.0, big.area, &mut big);
+        render(&palette, 1.0, big.area, &mut big, true);
         // Centred: the 60-column logo starts at column 10.
         assert_eq!(big[(9, 5)], ratatui::buffer::Cell::EMPTY);
     }

@@ -1,17 +1,22 @@
 //! Test-only previews of rendered buffers, for looking at the art.
 //!
 //! `cargo test gfx::preview -- --ignored --nocapture` prints the board,
-//! the sextant test and the logo with ANSI truecolor escapes. Set
-//! `NOMNUM_PREVIEW_DIR` to also write PPM images that decode each glyph
-//! back into its 2×3 pixels, for terminals that cannot show sextants.
+//! the sprites, the sextant test and the logo with ANSI truecolor escapes,
+//! each with smooth edges off and on. Set `NOMNUM_PREVIEW_DIR` to also
+//! write PPM images, `plain/<name>.ppm` and `smooth/<name>.ppm`, that
+//! decode each glyph into its shape: a sextant into its 2×3 pixels, a
+//! smooth mosaic into its filled polygon. They show the art on machines
+//! whose fonts lack these glyphs.
 
 use std::fmt::Write as _;
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
 
+use super::mosaic::Mosaic;
 use super::packer::SEXTANTS;
 use super::palette::{ColorDepth, Palette, Theme};
 use super::scene::{Scene, SceneWidget};
+use super::sprites::SNARK_KINDS;
 use crate::game::{Motion, Pos, SnarkKind, SnarkView};
 
 fn rgb(c: Color) -> (u8, u8, u8) {
@@ -40,33 +45,55 @@ pub fn to_ansi(buf: &Buffer) -> String {
     out
 }
 
-/// The buffer as a binary PPM: sextants decoded to blocks of 5 × 7
-/// pixels, text drawn as a small foreground bar on its background.
+/// Image pixels per sextant pixel.
+const PW: usize = 5;
+const PH: usize = 7;
+
+/// Whether the image pixel at (ix, iy) inside a cell (0 ≤ ix < 2·PW,
+/// 0 ≤ iy < 3·PH) shows the foreground of `ch`. Sextants light whole
+/// sixths; a smooth mosaic lights the inside of its polygon; text is drawn
+/// as a bar across the middle.
+fn lit(ch: char, ix: usize, iy: usize) -> bool {
+    if let Some(m) = Mosaic::of(ch) {
+        // Sample at the pixel's centre, in sextant pixels.
+        let p = ((ix as f32 + 0.5) / PW as f32, (iy as f32 + 0.5) / PH as f32);
+        return inside(&m.polygon(), p);
+    }
+    let k = iy / PH * 2 + ix / PW;
+    match SEXTANTS.iter().position(|&s| s == ch) {
+        Some(pattern) => pattern >> k & 1 == 1,
+        None => k == 2 || k == 3,
+    }
+}
+
+/// Whether `p` lies inside the convex polygon `poly`, either winding.
+fn inside(poly: &[(f32, f32)], p: (f32, f32)) -> bool {
+    let n = poly.len();
+    let (mut pos, mut neg) = (false, false);
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let cross = (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+        pos |= cross > 0.0;
+        neg |= cross < 0.0;
+    }
+    !(pos && neg)
+}
+
+/// The buffer as a binary PPM, each terminal cell 2·PW × 3·PH pixels.
 pub fn to_ppm(buf: &Buffer) -> Vec<u8> {
-    const PW: usize = 5;
-    const PH: usize = 7;
-    let (w, h) = (
-        buf.area.width as usize * 2 * PW,
-        buf.area.height as usize * 3 * PH,
-    );
+    let (cw, ch) = (2 * PW, 3 * PH);
+    let (w, h) = (buf.area.width as usize * cw, buf.area.height as usize * ch);
     let mut img = vec![0u8; w * h * 3];
     for cy in 0..buf.area.height as usize {
         for cx in 0..buf.area.width as usize {
             let cell = &buf[(cx as u16, cy as u16)];
-            let ch = cell.symbol().chars().next().unwrap_or(' ');
-            let pattern = SEXTANTS.iter().position(|&s| s == ch);
-            for k in 0..6 {
-                let on = match pattern {
-                    Some(p) => p >> k & 1 == 1,
-                    None => k == 2 || k == 3, // text: a bar across the middle
-                };
-                let (r, g, b) = rgb(if on { cell.fg } else { cell.bg });
-                let (x0, y0) = ((cx * 2 + k % 2) * PW, (cy * 3 + k / 2) * PH);
-                for y in y0..y0 + PH {
-                    for x in x0..x0 + PW {
-                        let i = (y * w + x) * 3;
-                        img[i..i + 3].copy_from_slice(&[r, g, b]);
-                    }
+            let glyph = cell.symbol().chars().next().unwrap_or(' ');
+            for iy in 0..ch {
+                for ix in 0..cw {
+                    let c = if lit(glyph, ix, iy) { cell.fg } else { cell.bg };
+                    let i = ((cy * ch + iy) * w + cx * cw + ix) * 3;
+                    let (r, g, b) = rgb(c);
+                    img[i..i + 3].copy_from_slice(&[r, g, b]);
                 }
             }
         }
@@ -76,19 +103,41 @@ pub fn to_ppm(buf: &Buffer) -> Vec<u8> {
     out
 }
 
-fn show(name: &str, buf: &Buffer) {
-    println!("{name}:\n{}", to_ansi(buf));
-    if let Ok(dir) = std::env::var("NOMNUM_PREVIEW_DIR") {
-        let path = std::path::Path::new(&dir).join(format!("{name}.ppm"));
-        std::fs::write(&path, to_ppm(buf)).expect("write preview");
+/// Print and save one picture, drawn by `draw(area, buf, smooth)` with
+/// smooth edges off and then on.
+fn show(name: &str, w: u16, h: u16, draw: impl Fn(Rect, &mut Buffer, bool)) {
+    for (dir, smooth) in [("plain", false), ("smooth", true)] {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        draw(area, &mut buf, smooth);
+        println!("{name} ({dir}):\n{}", to_ansi(&buf));
+        if let Ok(root) = std::env::var("NOMNUM_PREVIEW_DIR") {
+            let dir = std::path::Path::new(&root).join(dir);
+            std::fs::create_dir_all(&dir).expect("make preview dir");
+            std::fs::write(dir.join(format!("{name}.ppm")), to_ppm(&buf)).expect("write preview");
+        }
     }
 }
 
-fn render(w: u16, h: u16, f: impl FnOnce(Rect, &mut Buffer)) -> Buffer {
-    let area = Rect::new(0, 0, w, h);
-    let mut buf = Buffer::empty(area);
-    f(area, &mut buf);
-    buf
+fn show_scene(name: &str, scene: &Scene, palette: &Palette) {
+    let (w, h) = scene.size();
+    show(name, w, h, |a, b, smooth| {
+        SceneWidget {
+            scene,
+            palette,
+            smooth,
+        }
+        .render(a, b)
+    });
+}
+
+fn still(x: i32, y: i32) -> Motion {
+    let p = Pos { x, y };
+    Motion {
+        from: p,
+        to: p,
+        progress: 1.0,
+    }
 }
 
 #[test]
@@ -96,52 +145,22 @@ fn render(w: u16, h: u16, f: impl FnOnce(Rect, &mut Buffer)) -> Buffer {
 fn preview() {
     let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
     let scene = super::scene::tests::sample_scene();
-    let (w, h) = scene.size();
-    show(
-        "board",
-        &render(w, h, |a, b| {
-            SceneWidget {
-                scene: &scene,
-                palette: &palette,
-            }
-            .render(a, b)
-        }),
-    );
-
-    let green = Palette::new(ColorDepth::TrueColor, Theme::Green);
-    show(
+    show_scene("board", &scene, &palette);
+    show_scene(
         "board_green",
-        &render(w, h, |a, b| {
-            SceneWidget {
-                scene: &scene,
-                palette: &green,
-            }
-            .render(a, b)
-        }),
+        &scene,
+        &Palette::new(ColorDepth::TrueColor, Theme::Green),
     );
 
     // Every sprite frame in a row: Nommer idle, blink, chomps, then the
-    // Snarks' two frames each.
+    // Snarks' two frames each, and one Drifter on the move.
     let mut strip = Scene::new(6, 2);
     strip.time = 0.5;
-    strip.nommer = Motion {
-        from: Pos { x: 0, y: 0 },
-        to: Pos { x: 0, y: 0 },
-        progress: 1.0,
-    };
-    for (i, kind) in super::sprites::SNARK_KINDS.into_iter().enumerate() {
+    for (i, kind) in SNARK_KINDS.into_iter().enumerate() {
         for frame in 0..2 {
-            let p = Pos {
-                x: 1 + i as i32,
-                y: frame as i32,
-            };
             strip.snarks.push(SnarkView {
                 kind,
-                motion: Motion {
-                    from: p,
-                    to: p,
-                    progress: 1.0,
-                },
+                motion: still(1 + i as i32, frame as i32),
                 frame,
             });
         }
@@ -155,49 +174,65 @@ fn preview() {
         },
         frame: 0,
     });
-    let (w, h) = strip.size();
-    show(
-        "sprites",
-        &render(w, h, |a, b| {
-            SceneWidget {
-                scene: &strip,
-                palette: &palette,
-            }
-            .render(a, b)
-        }),
-    );
+    show_scene("sprites", &strip, &palette);
+
+    // Each sprite alone at rest in one grid cell: the Nommer's frames,
+    // then each Snark's two frames side by side.
     for (name, t, chomp) in [
+        ("nommer", 0.5, false),
         ("nommer_blink", 0.05, false),
         ("nommer_chomp1", 0.1, true),
         ("nommer_chomp2", 0.0, true),
     ] {
-        let mut s = Scene::new(2, 1);
+        let mut s = Scene::new(1, 1);
         s.time = t;
         s.chomping = chomp;
-        show(
-            name,
-            &render(20, 4, |a, b| {
-                SceneWidget {
-                    scene: &s,
-                    palette: &palette,
-                }
-                .render(a, b)
-            }),
-        );
+        show_scene(name, &s, &palette);
+    }
+    for kind in SNARK_KINDS {
+        let mut s = Scene::new(2, 1);
+        s.nommer = still(-5, -5);
+        for frame in 0..2 {
+            s.snarks.push(SnarkView {
+                kind,
+                motion: still(frame as i32, 0),
+                frame,
+            });
+        }
+        show_scene(&format!("{kind:?}").to_lowercase(), &s, &palette);
     }
 
     show(
         "sextant_test",
-        &render(super::TEST_W, super::TEST_H, |a, b| {
-            super::test_pattern::render(&palette, a, b)
-        }),
+        super::TEST_W,
+        super::TEST_H,
+        |a, b, smooth| super::test_pattern::render(&palette, a, b, smooth),
     );
     for t in [0.9, 2.4] {
         show(
             &format!("logo_{t}"),
-            &render(super::LOGO_W, super::LOGO_H, |a, b| {
-                super::logo::render(&palette, t, a, b)
-            }),
+            super::LOGO_W,
+            super::LOGO_H,
+            |a, b, smooth| super::logo::render(&palette, t, a, b, smooth),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mosaics_draw_as_their_polygons() {
+        // U+1FB3C fills the triangle below the line from the lower-middle
+        // left (0, 2) to the lower centre (1, 3) of the cell.
+        let ch = '\u{1FB3C}';
+        assert!(lit(ch, 0, 3 * PH - 1)); // bottom-left corner
+        assert!(!lit(ch, 2 * PW - 1, 3 * PH - 1)); // bottom-right corner
+        assert!(!lit(ch, 0, 2 * PH - 2)); // just above the line's left end
+        assert!(lit(ch, 0, 2 * PH + 1));
+        // A sextant still lights whole sixths: U+1FB00 is the top-left.
+        assert!(lit('\u{1FB00}', 0, 0) && lit('\u{1FB00}', PW - 1, PH - 1));
+        assert!(!lit('\u{1FB00}', PW, 0));
     }
 }

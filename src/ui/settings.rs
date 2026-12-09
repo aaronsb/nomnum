@@ -1,5 +1,5 @@
-//! Settings: colour depth, theme, volume and sound device. The app saves
-//! each change as soon as it is made.
+//! Settings: colour depth, theme, smooth edges, volume and sound device.
+//! The app saves each change as soon as it is made.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -14,17 +14,26 @@ use crate::store::{ColorSetting, Config};
 pub enum Row {
     Color,
     Theme,
+    Smooth,
     Volume,
     Sound,
     Back,
 }
 
-pub const ROWS: [Row; 5] = [Row::Color, Row::Theme, Row::Volume, Row::Sound, Row::Back];
+pub const ROWS: [Row; 6] = [
+    Row::Color,
+    Row::Theme,
+    Row::Smooth,
+    Row::Volume,
+    Row::Sound,
+    Row::Back,
+];
 
 fn row_label(r: Row) -> &'static str {
     match r {
         Row::Color => "Colours",
         Row::Theme => "Look",
+        Row::Smooth => "Smooth edges",
         Row::Volume => "Volume",
         Row::Sound => "Sound",
         Row::Back => "Back",
@@ -94,6 +103,7 @@ pub fn adjust(cfg: &mut Config, row: Row, delta: i32, devices: &[String]) -> boo
     match row {
         Row::Color => cfg.color = cycle(&ColorSetting::ALL, cfg.color, delta),
         Row::Theme => cfg.theme = cycle(&[Theme::Color, Theme::Green], cfg.theme, delta),
+        Row::Smooth => cfg.smooth = !cfg.smooth,
         Row::Volume => {
             let steps = (cfg.volume * 10.0).round() as i32 + delta.signum();
             cfg.volume = steps.clamp(0, 10) as f32 / 10.0;
@@ -148,6 +158,7 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
         let value = match r {
             Row::Color => color_label(cfg.color).to_string(),
             Row::Theme => theme_label(cfg.theme).to_string(),
+            Row::Smooth => if cfg.smooth { "On" } else { "Off" }.to_string(),
             Row::Volume => volume_bar(cfg.volume),
             Row::Sound => {
                 let options = sound_options(view.devices);
@@ -160,7 +171,7 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
         let label_style = if sel { st.selected } else { st.text };
         let mut spans = vec![
             Span::styled(if sel { "▶ " } else { "  " }, st.title),
-            Span::styled(format!(" {:<8} ", row_label(r)), label_style),
+            Span::styled(format!(" {:<12} ", row_label(r)), label_style),
         ];
         if r != Row::Back {
             let (l, rr) = if sel {
@@ -212,7 +223,7 @@ mod tests {
         };
         let devices = devices();
         let view = SettingsView {
-            selected: 2,
+            selected: 3,
             config: &cfg,
             devices: &devices,
             message: None,
@@ -222,6 +233,7 @@ mod tests {
             "Colours",
             "Automatic",
             "Colour",
+            "Smooth edges",
             "■■■■■□□□□□  50%",
             "USB Headset",
         ] {
@@ -258,6 +270,12 @@ mod tests {
 
         adjust(&mut cfg, Row::Theme, 1, &d);
         assert_eq!(cfg.theme, Theme::Green);
+
+        assert!(cfg.smooth);
+        assert!(adjust(&mut cfg, Row::Smooth, 1, &d));
+        assert!(!cfg.smooth);
+        assert!(adjust(&mut cfg, Row::Smooth, -1, &d));
+        assert!(cfg.smooth);
 
         cfg.volume = 0.95;
         assert!(adjust(&mut cfg, Row::Volume, 1, &d));

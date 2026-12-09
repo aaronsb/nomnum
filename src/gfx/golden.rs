@@ -1,7 +1,10 @@
 //! Goldens of the renderer's output: the sample board, the logo at two
 //! moments and the startup test pattern, every cell's glyph, colours and
-//! modifier. They pin what the plain sextant renderer draws, so any
-//! change to that output shows up here, cell by cell.
+//! modifier. They were captured from the plain sextant renderer before
+//! smooth edges existed, and pin that with the "Smooth edges" setting off
+//! the output is still byte for byte the same, though the art now carries
+//! smoothing hints (the resting Nommer's marks, the logo and test
+//! pattern's automatic hints).
 //!
 //! `NOMNUM_WRITE_GOLDENS=1 cargo test gfx::golden` rewrites them. Only do
 //! that for a change meant to alter the plain output, and review the diff.
@@ -76,37 +79,86 @@ fn palette() -> Palette {
     Palette::new(ColorDepth::TrueColor, Theme::Color)
 }
 
-#[test]
-fn board_matches_golden() {
+fn board(smooth: bool) -> Buffer {
     let palette = palette();
     let scene = super::scene::tests::sample_scene();
     let (w, h) = scene.size();
-    let buf = render(w, h, |a, b| {
+    render(w, h, |a, b| {
         SceneWidget {
             scene: &scene,
             palette: &palette,
+            smooth,
         }
         .render(a, b)
-    });
-    check("board", &buf);
+    })
+}
+
+const LOGO_TIMES: [f32; 2] = [0.9, 2.4];
+
+fn logo(t: f32, smooth: bool) -> Buffer {
+    render(super::LOGO_W, super::LOGO_H, |a, b| {
+        super::logo::render(&palette(), t, a, b, smooth)
+    })
+}
+
+fn test_pattern(smooth: bool) -> Buffer {
+    render(super::TEST_W, super::TEST_H, |a, b| {
+        super::test_pattern::render(&palette(), a, b, smooth)
+    })
 }
 
 #[test]
-fn logo_matches_golden() {
-    let palette = palette();
-    for t in [0.9, 2.4] {
-        let buf = render(super::LOGO_W, super::LOGO_H, |a, b| {
-            super::logo::render(&palette, t, a, b)
-        });
-        check(&format!("logo_{t}"), &buf);
+fn board_with_smoothing_off_matches_golden() {
+    check("board", &board(false));
+}
+
+#[test]
+fn logo_with_smoothing_off_matches_golden() {
+    for t in LOGO_TIMES {
+        check(&format!("logo_{t}"), &logo(t, false));
     }
 }
 
 #[test]
-fn test_pattern_matches_golden() {
-    let palette = palette();
-    let buf = render(super::TEST_W, super::TEST_H, |a, b| {
-        super::test_pattern::render(&palette, a, b)
-    });
-    check("test_pattern", &buf);
+fn test_pattern_with_smoothing_off_matches_golden() {
+    check("test_pattern", &test_pattern(false));
+}
+
+/// The cells where `on` differs from `off`, checking that each one only
+/// swapped its glyph for a smooth mosaic and kept its colours.
+fn smoothed_cells(name: &str, off: &Buffer, on: &Buffer) -> Vec<(u16, u16)> {
+    let mut cells = Vec::new();
+    for y in 0..off.area.height {
+        for x in 0..off.area.width {
+            let (a, b) = (&off[(x, y)], &on[(x, y)]);
+            if a == b {
+                continue;
+            }
+            let ch = b.symbol().chars().next().unwrap_or(' ');
+            assert!(
+                super::mosaic::Mosaic::of(ch).is_some()
+                    && (a.fg, a.bg, a.modifier) == (b.fg, b.bg, b.modifier),
+                "{name} ({x}, {y}): {a:?} became {b:?}"
+            );
+            cells.push((x, y));
+        }
+    }
+    cells
+}
+
+/// The positive control for the goldens above: with smoothing on, the
+/// same art does change, and only by glyphs.
+#[test]
+fn smoothing_on_changes_glyphs_only() {
+    assert!(!smoothed_cells("board", &board(false), &board(true)).is_empty());
+    for t in LOGO_TIMES {
+        assert!(!smoothed_cells("logo", &logo(t, false), &logo(t, true)).is_empty());
+    }
+    // The test pattern also gains its row of sample mosaics, one of them
+    // a full block; leave that row out.
+    let (off, mut on) = (test_pattern(false), test_pattern(true));
+    for x in 0..super::TEST_W {
+        on[(x, 4)] = off[(x, 4)].clone();
+    }
+    assert!(!smoothed_cells("test pattern", &off, &on).is_empty());
 }

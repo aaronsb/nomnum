@@ -152,11 +152,19 @@ impl Scene {
         }
         for s in &self.snarks {
             let (x, y) = sprite_pos(s.motion);
-            fb.blit(sprites::snark(s.kind, s.frame), x, y);
+            fb.blit(sprites::snark(s.kind, s.frame), x, y, at_rest(s.motion));
         }
         let (x, y) = sprite_pos(self.nommer);
-        fb.blit(sprites::nommer(self.nommer_frame()), x, y);
+        let frame = sprites::nommer(self.nommer_frame());
+        fb.blit(frame, x, y, at_rest(self.nommer));
     }
+}
+
+/// Whether a sprite following `m` stands still. Only then do its smoothing
+/// marks count, so a moving sprite draws plain sextants and its edges do
+/// not flicker between smooth and stepped.
+pub fn at_rest(m: Motion) -> bool {
+    m.progress >= 1.0
 }
 
 /// Whether flashing warnings are lit at `time`.
@@ -207,6 +215,8 @@ fn draw_warning(fb: &mut Framebuffer, w: &Warning) {
 pub struct SceneWidget<'a> {
     pub scene: &'a Scene,
     pub palette: &'a Palette,
+    /// Draw diagonal edges with smooth mosaics where the art allows.
+    pub smooth: bool,
 }
 
 impl Widget for SceneWidget<'_> {
@@ -215,7 +225,7 @@ impl Widget for SceneWidget<'_> {
         let base = scene.draw_board();
         let mut fb = base.clone();
         scene.draw_sprites(&mut fb);
-        packer::pack(&fb, self.palette, area, buf, Some(BOARD));
+        packer::pack(&fb, self.palette, area, buf, Some(BOARD), self.smooth);
 
         let area = area.intersection(buf.area);
         let fg = self.palette.color(LABEL);
@@ -349,6 +359,7 @@ pub(crate) mod tests {
         SceneWidget {
             scene,
             palette: &palette,
+            smooth: true,
         }
         .render(area, &mut buf);
         buf
@@ -474,8 +485,89 @@ pub(crate) mod tests {
         SceneWidget {
             scene: &s,
             palette: &palette,
+            smooth: true,
         }
         .render(Rect::new(5, 2, 60, 20), &mut buf);
         assert_eq!(buf[(0, 0)], ratatui::buffer::Cell::EMPTY);
+    }
+
+    /// Every cell drawn with a smooth mosaic, and its glyph.
+    fn mosaics(buf: &Buffer) -> Vec<((u16, u16), char)> {
+        let mut v = Vec::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                let ch = buf[(x, y)].symbol().chars().next().unwrap_or(' ');
+                if crate::gfx::mosaic::Mosaic::of(ch).is_some() {
+                    v.push(((x, y), ch));
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn marked_edges_smooth_at_rest_and_not_mid_move() {
+        let mut s = Scene::new(3, 1);
+        s.time = 0.5; // idle frame
+        s.nommer = at(1, 0);
+        // The Nommer rests at pixel (24, 1): its rounded corners fall in
+        // terminal columns 12 and 17, rows 1 and 2.
+        assert_eq!(
+            mosaics(&render(&s)),
+            [
+                ((12, 1), '\u{1FB41}'), // a small cut off the top-left
+                ((17, 1), '\u{1FB4C}'), // and off the top-right
+                ((12, 2), '\u{1FB55}'), // 45° below-left
+                ((17, 2), '\u{1FB60}'), // 45° below-right
+            ]
+        );
+        // Almost there: the sprite's pixels are where they are at rest,
+        // but it is still moving, so it draws plain sextants.
+        s.nommer = Motion {
+            from: Pos { x: 0, y: 0 },
+            to: Pos { x: 1, y: 0 },
+            progress: 0.999,
+        };
+        assert_eq!(sprite_pos(s.nommer), sprite_pos(at(1, 0)));
+        assert_eq!(mosaics(&render(&s)), []);
+        s.nommer.progress = 0.5;
+        assert_eq!(mosaics(&render(&s)), []);
+    }
+
+    /// Eyes, mouths and feet are never smoothed: at rest, every smoothed
+    /// cell of every sprite frame lies between its body and the board.
+    #[test]
+    fn only_body_edges_are_smoothed() {
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let board = palette.color(BOARD);
+        let mut scenes = Vec::new();
+        for (t, chomp) in [(0.5, false), (0.05, false), (0.1, true), (0.0, true)] {
+            let mut s = Scene::new(1, 1);
+            (s.time, s.chomping) = (t, chomp);
+            scenes.push((palette.color(sprites::NOMMER_COLOR), s));
+        }
+        for kind in sprites::SNARK_KINDS {
+            for frame in 0..2 {
+                let mut s = Scene::new(1, 1);
+                s.nommer = at(-5, -5);
+                s.snarks.push(SnarkView {
+                    kind,
+                    motion: at(0, 0),
+                    frame,
+                });
+                scenes.push((palette.color(sprites::snark_color(kind)), s));
+            }
+        }
+        let mut smoothed = 0;
+        for (body, s) in &scenes {
+            let buf = render(s);
+            for ((x, y), ch) in mosaics(&buf) {
+                let c = &buf[(x, y)];
+                assert_eq!((c.fg, c.bg), (*body, board), "{ch:?} at ({x}, {y})");
+                smoothed += 1;
+            }
+        }
+        // The Nommer's four frames and the Hopper's two have marks.
+        assert!(smoothed >= 4 * 4 + 2 * 2, "only {smoothed} smoothed cells");
     }
 }
