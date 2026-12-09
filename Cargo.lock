@@ -1144,6 +1144,7 @@ dependencies = [
  "color-eyre",
  "cpal",
  "directories",
+ "nomnum-builders",
  "nomnum-tuning",
  "rand 0.10.4",
  "ratatui",

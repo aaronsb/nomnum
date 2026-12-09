@@ -1,13 +1,11 @@
 //! The grid of cells and how a fresh one is filled.
 
-use std::collections::HashSet;
-
+use nomnum_builders::{Dealer, Value};
 use nomnum_tuning::Tuning;
 use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 
-use super::rules::Value;
 use super::{Cell, Mark, Pos, Rule};
 
 /// A cell that still holds a value, with the value behind its label and
@@ -48,6 +46,10 @@ pub(crate) fn correct_count(n: usize, tuning: &Tuning, rng: &mut StdRng) -> usiz
 }
 
 impl Board {
+    /// A fresh board: the builders deal each cell from the level's recipe.
+    /// A bare-number rule with fewer distinct right answers than the
+    /// share asks for gets fewer right cells, down to the minimum, rather
+    /// than more repeats.
     pub(crate) fn generate(
         rule: &Rule,
         level: u32,
@@ -57,29 +59,39 @@ impl Board {
         rng: &mut StdRng,
     ) -> Board {
         let n = (w * h) as usize;
+        let mut dealer = Dealer::new(rule, level, tuning, rng);
+        let mut count = correct_count(n, tuning, rng);
+        if let Some(distinct) = dealer.distinct_correct() {
+            count = count.min(distinct.max(tuning.min_correct(n)));
+        }
         let mut flags = vec![false; n];
-        for f in flags.iter_mut().take(correct_count(n, tuning, rng)) {
+        for f in flags.iter_mut().take(count) {
             *f = true;
         }
         flags.shuffle(rng);
 
-        let mut used = HashSet::new();
         let slots = flags
             .into_iter()
-            .map(|correct| {
-                // Prefer labels not already on the board.
-                let mut value = rule.gen_value(level, correct, tuning, rng);
-                for _ in 0..8 {
-                    if !used.contains(&value.label()) {
-                        break;
-                    }
-                    value = rule.gen_value(level, correct, tuning, rng);
-                }
-                used.insert(value.label());
-                Some(Slot::new(rule, value))
-            })
+            .map(|correct| Some(Slot::new(rule, dealer.cell(correct, rng))))
             .collect();
         Board { w, h, slots }
+    }
+
+    /// A new value for a cell a Scrambler leaves, preferring ones not on
+    /// the board already.
+    pub(crate) fn fresh_value(
+        &self,
+        rule: &Rule,
+        level: u32,
+        correct: bool,
+        tuning: &Tuning,
+        rng: &mut StdRng,
+    ) -> Value {
+        let mut dealer = Dealer::new(rule, level, tuning, rng);
+        for (_, slot) in self.slots() {
+            dealer.seen(&slot.value);
+        }
+        dealer.cell(correct, rng)
     }
 
     pub(crate) fn in_bounds(&self, p: Pos) -> bool {

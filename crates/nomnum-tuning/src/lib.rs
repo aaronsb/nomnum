@@ -158,9 +158,6 @@ pub struct Multiples {
     pub n_spread: u32,
     /// Largest k in k×n: values run up to this many times n.
     pub max_multiplier: u32,
-    /// Chance (0–1) that a wrong value sits just off a multiple rather
-    /// than anywhere in the range.
-    pub near_miss_chance: f64,
     /// Tables whose multiples show by a digit pattern (2: even, 5: ends in
     /// 0 or 5, 10: ends in 0, 11: a repeated digit), so a player can spot
     /// them without doing the math. Recipes weight them down after the
@@ -184,7 +181,6 @@ impl Default for Multiples {
             n_max: 12,
             n_spread: 3,
             max_multiplier: 12,
-            near_miss_chance: 0.6,
             pattern_tables: vec![2, 5, 10, 11],
             pattern_rare_from: 3,
             pattern_share_max: 0.15,
@@ -208,13 +204,11 @@ pub struct Factors {
     pub target_high_per_level: u32,
     /// Largest target at any level.
     pub target_high_max: u32,
-    /// Fewest divisors a target needs, so a board has enough factors.
+    /// Fewest divisors a target needs (1 and itself included), so that a
+    /// board's right answers are mostly different factors.
     pub min_divisors: usize,
     /// Target used if no number in range has enough divisors.
     pub fallback_target: u32,
-    /// Chance (0–1) that a wrong value is a lookalike: a multiple of a
-    /// real factor that does not divide the target.
-    pub lookalike_chance: f64,
     /// Chance (0–1) that 1 joins a board's right answers, once, as a
     /// lesson; the target itself never does.
     pub one_answer_chance: f64,
@@ -223,15 +217,14 @@ pub struct Factors {
 impl Default for Factors {
     fn default() -> Self {
         Factors {
-            target_low_first: 12,
-            target_low_per_level: 6,
+            target_low_first: 24,
+            target_low_per_level: 4,
             target_low_max: 60,
-            target_high_first: 30,
-            target_high_per_level: 10,
+            target_high_first: 48,
+            target_high_per_level: 8,
             target_high_max: 100,
-            min_divisors: 6,
+            min_divisors: 8,
             fallback_target: 36,
-            lookalike_chance: 0.7,
             one_answer_chance: 0.25,
         }
     }
@@ -247,10 +240,6 @@ pub struct Primes {
     pub max_per_level: u32,
     /// Largest number on the board at any level.
     pub max_cap: u32,
-    /// Chance (0–1) that a wrong value is 1.
-    pub one_chance: f64,
-    /// Chance (0–1) that a wrong value other than 1 is odd.
-    pub odd_chance: f64,
 }
 
 impl Default for Primes {
@@ -259,8 +248,6 @@ impl Default for Primes {
             max_first: 29,
             max_per_level: 15,
             max_cap: 150,
-            one_chance: 0.06,
-            odd_chance: 0.75,
         }
     }
 }
@@ -281,24 +268,14 @@ pub struct Equals {
     pub target_high_per_level: i64,
     /// Largest target at any level.
     pub target_high_max: i64,
-    /// Level at which − joins (+ is always in play).
-    pub sub_level: u32,
-    /// Level at which × joins; from then on, targets that × can reach
-    /// are preferred.
-    pub mul_level: u32,
-    /// Level at which ÷ joins.
-    pub div_level: u32,
-    /// The numbers either side of × run over this range.
+    /// The numbers either side of ×, the number outside brackets and the
+    /// side of a square run over this range (from 2).
     pub times_factors: Span<i64>,
-    /// The number taken away in a − expression.
+    /// The number taken away in subtract-to-target (from 2).
     pub sub_amount: Span<i64>,
-    /// The divisor in a ÷ expression.
+    /// The divisor in a division fact (from 2); the tier caps it at 6, 8
+    /// and then 10.
     pub divisor: Span<i64>,
-    /// Chance (0–1) that a wrong value is a right pair of numbers with
-    /// the wrong operator, once there are two operators.
-    pub swap_chance: f64,
-    /// How far from the target a near-miss expression lands.
-    pub near_miss_offset: Span<i64>,
     /// How an Equals board's wrong answers are made from a builder's
     /// right one.
     pub slips: Slips,
@@ -341,14 +318,9 @@ impl Default for Equals {
             target_high_first: 13,
             target_high_per_level: 3,
             target_high_max: 60,
-            sub_level: 2,
-            mul_level: 3,
-            div_level: 4,
             times_factors: Span::new(2, 12),
             sub_amount: Span::new(1, 12),
             divisor: Span::new(2, 10),
-            swap_chance: 0.35,
-            near_miss_offset: Span::new(1, 3),
             slips: Slips::default(),
         }
     }
@@ -597,27 +569,13 @@ impl Tuning {
         );
         need(
             &mut bad,
-            chance(m.near_miss_chance),
-            "multiples.near_miss_chance must lie in 0..=1",
-        );
-
-        let f = &self.factors;
-        need(
-            &mut bad,
-            chance(f.lookalike_chance),
-            "factors.lookalike_chance must lie in 0..=1",
-        );
-
-        let p = &self.primes;
-        need(
-            &mut bad,
-            chance(p.one_chance),
-            "primes.one_chance must lie in 0..=1",
+            chance(m.pattern_share_max),
+            "multiples.pattern_share_max must lie in 0..=1",
         );
         need(
             &mut bad,
-            chance(p.odd_chance),
-            "primes.odd_chance must lie in 0..=1",
+            chance(self.factors.one_answer_chance),
+            "factors.one_answer_chance must lie in 0..=1",
         );
 
         let e = &self.equals;
@@ -625,7 +583,6 @@ impl Tuning {
             (&e.times_factors, "equals.times_factors"),
             (&e.sub_amount, "equals.sub_amount"),
             (&e.divisor, "equals.divisor"),
-            (&e.near_miss_offset, "equals.near_miss_offset"),
         ] {
             need(&mut bad, ordered(span), &format!("{name}: min above max"));
         }
@@ -633,11 +590,6 @@ impl Tuning {
             &mut bad,
             e.divisor.min >= 1,
             "equals.divisor must not include 0",
-        );
-        need(
-            &mut bad,
-            chance(e.swap_chance),
-            "equals.swap_chance must lie in 0..=1",
         );
 
         let k = &self.snarks;
@@ -690,16 +642,6 @@ impl Tuning {
             &mut bad,
             ordered(&self.hints.delay_secs),
             "hints.delay_secs: min above max",
-        );
-        need(
-            &mut bad,
-            chance(m.pattern_share_max),
-            "multiples.pattern_share_max must lie in 0..=1",
-        );
-        need(
-            &mut bad,
-            chance(f.one_answer_chance),
-            "factors.one_answer_chance must lie in 0..=1",
         );
         bad.extend(self.recipes.problems());
 
@@ -884,7 +826,7 @@ mod tests {
         let t = Tuning::default();
         assert_eq!(t.multiples_range(1), (2, 5));
         assert_eq!(t.multiples_range(30), (9, 12));
-        assert_eq!(t.factors_range(1), (12, 30));
+        assert_eq!(t.factors_range(1), (24, 48));
         assert_eq!(t.factors_range(20), (60, 100));
         assert_eq!(t.primes_max(1), 29);
         assert_eq!(t.primes_max(50), 150);
@@ -942,7 +884,10 @@ mod tests {
             |t| t.hints.delay_secs = Span::new(5.0, 2.0),
             "hints.delay_secs",
         );
-        fails(|t| t.primes.odd_chance = 1.5, "primes.odd_chance");
+        fails(
+            |t| t.factors.one_answer_chance = 1.5,
+            "factors.one_answer_chance",
+        );
         fails(
             |t| t.timings.intermission_every = 0,
             "timings.intermission_every",
