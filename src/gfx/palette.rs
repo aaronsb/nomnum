@@ -2,7 +2,7 @@
 //!
 //! The framebuffer stores palette indices (see [`idx`]). [`Palette::color`]
 //! maps an index to a terminal colour for the chosen depth and theme, and
-//! for the board's three colour roles, the level's board scheme
+//! for the board's four colour roles, the level's board scheme
 //! ([`super::scheme`]). All mapping tables are computed at compile time,
 //! so the lookup is a match and an array index.
 
@@ -68,15 +68,20 @@ pub mod idx {
     /// faded things drawn on it. Like the board and its grid lines it
     /// follows the level's scheme (see `gfx::scheme`).
     pub const GHOST: u8 = 17;
+    /// Maze walls: a bright shade of the grid lines, so a wall reads as a
+    /// thick grid line. It follows the level's scheme too.
+    pub const WALL: u8 = 18;
 }
 
-/// Number of palette entries, counting [`idx::CLEAR`] and [`idx::GHOST`].
-pub const ENTRIES: usize = 18;
+/// Number of palette entries, counting [`idx::CLEAR`], [`idx::GHOST`] and
+/// [`idx::WALL`].
+pub const ENTRIES: usize = 19;
 
 /// The base palette: sixteen colours in the spirit of 1980s low-res
 /// home-computer palettes. Our own values, indexed by [`idx`]. Then the
-/// entry that stands in for [`idx::CLEAR`] when measuring distances, and
-/// scheme 0's ghost, [`scheme::ghost`] of the dark blue.
+/// entry that stands in for [`idx::CLEAR`] when measuring distances,
+/// scheme 0's ghost, [`scheme::ghost`] of the dark blue, and its wall,
+/// [`scheme::wall`] of the medium blue.
 pub const RGB: [[u8; 3]; ENTRIES] = [
     [0x00, 0x00, 0x00], // black
     [0xD8, 0x2C, 0x3C], // red
@@ -96,6 +101,7 @@ pub const RGB: [[u8; 3]; ENTRIES] = [
     [0xFF, 0xFF, 0xFF], // white
     [0x00, 0x00, 0x00], // clear (treated as black)
     [0x12, 0x14, 0x46], // ghost: two thirds of the dark blue
+    [0x99, 0xAE, 0xEB], // wall: the medium blue half way to white
 ];
 
 /// Weighted squared RGB distance; green counts most, then blue, then red.
@@ -129,7 +135,8 @@ pub const fn luma(c: [u8; 3]) -> u32 {
 /// The green-screen palette: every entry as a phosphor green of the same
 /// brightness order. Mid tones are lifted (half linear, half square
 /// root) so dim sprites still stand off the dark board. The ghost is the
-/// green board's own ghost, as in colour.
+/// green board's own ghost and the wall its grid lines lightened, as in
+/// colour.
 pub const GREEN_RGB: [[u8; 3]; ENTRIES] = {
     let mut t = [[0u8; 3]; ENTRIES];
     let mut i = 0;
@@ -140,6 +147,7 @@ pub const GREEN_RGB: [[u8; 3]; ENTRIES] = {
         i += 1;
     }
     t[idx::GHOST as usize] = scheme::ghost(t[idx::DARK_BLUE as usize]);
+    t[idx::WALL as usize] = scheme::green_wall(t[idx::MEDIUM_BLUE as usize][1]);
     t
 };
 
@@ -208,11 +216,21 @@ pub const fn xterm_ghost(ghost: [u8; 3], board: u8) -> u8 {
     nearest_xterm_darker(ghost, luma(xterm_rgb(board)))
 }
 
-/// A table of nearest xterm colours, its ghost darker than its board.
+/// The xterm colour for the wall over grid lines of xterm colour `grid`:
+/// the nearest to that colour lightened, as [`scheme::wall`] does in
+/// 24-bit colour. Made from the grid line xterm shows, not the 24-bit
+/// one, since a scheme may borrow another hue there.
+pub const fn xterm_wall(grid: u8) -> u8 {
+    nearest_xterm(scheme::wall(xterm_rgb(grid)))
+}
+
+/// A table of nearest xterm colours, its ghost darker than its board and
+/// its wall made from its grid lines.
 const fn xterm_board_table(src: &[[u8; 3]; ENTRIES]) -> [u8; ENTRIES] {
     let mut t = xterm_table(src);
     let (ghost, board) = (idx::GHOST as usize, idx::DARK_BLUE as usize);
     t[ghost] = xterm_ghost(src[ghost], t[board]);
+    t[idx::WALL as usize] = xterm_wall(t[idx::MEDIUM_BLUE as usize]);
     t
 }
 
@@ -241,6 +259,7 @@ const ANSI16: [Color; ENTRIES] = [
     Color::White,        // white
     Color::Reset,        // clear
     Color::Black,        // ghost, darker than the blue board
+    Color::White,        // wall, brighter than the light blue grid lines
 ];
 
 fn ansi16_green(i: usize) -> Color {
@@ -308,7 +327,8 @@ impl Palette {
         }
     }
 
-    /// The scheme's colour for a board role (board, grid line, ghost), or
+    /// The scheme's colour for a board role (board, grid line, ghost,
+    /// wall), or
     /// `None` for any other index, and for scheme 0, whose colours are the
     /// base tables' own.
     fn scheme_color(&self, i: u8) -> Option<Color> {

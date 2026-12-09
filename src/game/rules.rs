@@ -41,9 +41,7 @@ pub(crate) fn rule_for_level(mode: Mode, level: u32, tuning: &Tuning, rng: &mut 
 /// What the box says after a Snark catches the Nommer.
 pub(crate) fn caught_text(kind: SnarkKind) -> String {
     match kind {
-        SnarkKind::Drifter => {
-            "A Drifter got you! Drifters fly straight across. Watch the flashing edges."
-        }
+        SnarkKind::Drifter => "A Drifter got you! Drifters go straight and turn right at walls.",
         SnarkKind::Hopper => {
             "A Hopper got you! Hoppers jump at random, so keep a cell or two away."
         }

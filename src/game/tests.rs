@@ -13,6 +13,9 @@ use super::rules::{self, rule_for_level};
 use super::snark::Snark;
 use super::*;
 
+/// Maze walls: generation, blocking, Snark movement and hint reach.
+mod maze;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.
@@ -1548,37 +1551,47 @@ fn manhattan(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).abs() + (a.y - b.y).abs()
 }
 
-/// The scripted player's next move, if any. Ties go to the first
-/// candidate, so the script is deterministic.
+/// The scripted player's next move, if any. It never walks into a wall.
+/// Ties go to the first candidate, so the script is deterministic; on a
+/// board with no walls it moves as it did before walls.
 fn bot_move(g: &Game, bot: Bot) -> Option<Dir> {
     let here = g.nommer().to;
+    let walls = &g.board.walls;
     match bot {
         Bot::Seek => {
+            // The nearest right answer round the walls, then a first step
+            // of a shortest path to it: across before down, as before.
+            let moves = walls.distances(here);
             let target = grid_cells(g)
                 .into_iter()
                 .filter(|p| g.cell(*p).is_some_and(|c| c.correct))
-                .min_by_key(|p| manhattan(*p, here))
+                .filter_map(|p| Some((p, moves[(p.y * g.board.w + p.x) as usize]?)))
+                .min_by_key(|(_, d)| *d)
+                .map(|(p, _)| p)
                 .filter(|t| *t != here)?;
-            Some(if target.x != here.x {
-                if target.x > here.x {
-                    Dir::Right
-                } else {
-                    Dir::Left
-                }
-            } else if target.y > here.y {
+            let steps = walls.first_steps(here, target);
+            let across = if target.x > here.x {
+                Dir::Right
+            } else {
+                Dir::Left
+            };
+            let down = if target.y > here.y {
                 Dir::Down
             } else {
                 Dir::Up
-            })
+            };
+            [across, down]
+                .into_iter()
+                .find(|d| steps.contains(d))
+                .or(steps.first().copied())
         }
         Bot::Dodge => {
-            let (w, h) = g.grid_size();
             let snarks: Vec<Pos> = g.snarks().iter().map(|s| s.motion.to).collect();
             let safety = |p: Pos| snarks.iter().map(|s| manhattan(*s, p)).min().unwrap_or(99);
             [Dir::Up, Dir::Down, Dir::Left, Dir::Right]
                 .into_iter()
+                .filter(|d| walls.open(here, *d))
                 .map(|d| (d, here.step(d)))
-                .filter(|(_, p)| p.x >= 0 && p.y >= 0 && p.x < i32::from(w) && p.y < i32::from(h))
                 .filter(|(_, p)| safety(*p) > safety(here))
                 .max_by_key(|(_, p)| safety(*p))
                 .map(|(d, _)| d)
@@ -1647,17 +1660,22 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
     (Mode::Factors, 8, 11, 20, Bot::Dodge),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. Recorded when the
-/// problem builders took over board generation; the board-blind digests
-/// below held across that change, so only the boards moved. Before that
-/// they were recorded when boards moved to a random stream of their own.
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. Recorded when maze
+/// walls arrived from level 2: every game that starts past level 1 moved,
+/// since walls turn the bots and every Snark. The Multiples level 1 game
+/// kept its digest: level 1 has no walls, and on levels 2 and 3, which it
+/// reaches, no wall happens to stand across a move it or a Snark makes.
+/// With the walls tuned away (`walls.from_level` past every level played)
+/// all six came out as before, so the walls alone moved them. Before that
+/// they were recorded when the problem builders took over board
+/// generation.
 const DIGESTS: [u64; 6] = [
-    0x9ac4_d56f_88a6_fe6a,
-    0xcc35_ac2c_1d9a_673c,
+    0xfb19_a93d_f4b7_e2dd,
+    0x2482_289c_be0b_1519,
     0x3be2_a05f_0e16_f2c7,
-    0x318b_baef_9780_96d9,
-    0xadf1_fb29_fd2a_95e3,
-    0xc366_9826_40da_7a5a,
+    0x6c7c_9129_3f2b_b64e,
+    0xe6e2_8357_2455_a7f9,
+    0xe4f1_6bd1_fe59_6c86,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
@@ -1694,8 +1712,9 @@ fn hints_off_keeps_the_digest() {
 /// label and the count of right answers. What is left (phase, level,
 /// score, lives, the Nommer, the Snarks, the warnings and the events)
 /// does not depend on how boards are made, since boards draw from their
-/// own random stream. So a change to board generation alone leaves these
-/// digests as they are.
+/// own random stream. So a change to how cells are dealt alone leaves
+/// these digests as they are. Walls are part of the board too, but they
+/// steer every move, so these digests do see them.
 fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     for i in 0..ticks {
@@ -1738,14 +1757,17 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
     (Mode::Mixed, 5, 2024),
 ];
 
-/// Digests of [`BLIND_GAMES`], recorded when boards moved to a random
+/// Digests of [`BLIND_GAMES`], recorded when maze walls arrived: walls
+/// change where the Nommer and the Snarks can go, so all five games, each
+/// past level 1, moved; with the walls tuned away all five came out as
+/// before. Before that they were recorded when boards moved to a random
 /// stream of their own.
 const BLIND_DIGESTS: [u64; 5] = [
-    0x2250_6045_0718_95bb,
-    0x20bf_0e9d_2413_ef48,
-    0x7b4f_6d48_2f0b_2cdc,
-    0x6fad_05ff_265f_4014,
-    0xe6a1_c26c_ccfe_2a7c,
+    0x12ed_1c13_8bff_5da2,
+    0xbe8c_9b78_c00c_5f06,
+    0x9ef2_f28b_d4f1_d3a2,
+    0x5a38_5ef3_e320_83d2,
+    0x7c31_4c1d_92d7_b2c4,
 ];
 
 /// The Snarks, the Nommer, the score and the phases are untouched by a

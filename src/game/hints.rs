@@ -1,5 +1,7 @@
 //! Hint mode: when the Nommer stands still for a while near a right
-//! answer, its eyes look toward it.
+//! answer, its eyes look toward it. Near means a few moves away along
+//! the shortest path round walls; the eyes still look straight toward
+//! the cell, along the axis where it is farther.
 //!
 //! The wait is drawn from a random stream of its own, seeded from the
 //! game seed, so hint mode never shifts the board's or the Snarks'
@@ -66,18 +68,15 @@ impl Gaze {
     }
 }
 
-fn distance(a: Pos, b: Pos) -> u32 {
-    a.x.abs_diff(b.x) + a.y.abs_diff(b.y)
-}
-
-/// The nearest correct cell within `radius` moves of `at`. On a tie it
-/// keeps `current` if that is still among the nearest, else takes the
-/// first in reading order.
+/// The nearest correct cell within `radius` moves of `at`, counting moves
+/// along the shortest path round walls. On a tie it keeps `current` if
+/// that is still among the nearest, else takes the first in reading order.
 fn nearest(board: &Board, at: Pos, radius: u32, current: Option<Pos>) -> Option<Pos> {
+    let moves = board.walls.distances(at);
     let cells: Vec<(Pos, u32)> = board
         .slots()
         .filter(|(_, s)| s.cell.correct)
-        .map(|(p, _)| (p, distance(p, at)))
+        .filter_map(|(p, _)| Some((p, moves[(p.y * board.w + p.x) as usize]?)))
         .filter(|(_, d)| *d <= radius)
         .collect();
     let best = cells.iter().map(|(_, d)| *d).min()?;

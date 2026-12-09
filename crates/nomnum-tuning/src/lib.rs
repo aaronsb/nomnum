@@ -63,6 +63,7 @@ pub struct Tuning {
     pub music: Music,
     pub hints: Hints,
     pub marks: Marks,
+    pub walls: Walls,
     pub recipes: Recipes,
 }
 
@@ -350,6 +351,10 @@ pub struct Snarks {
     pub stalker_step_factor: f32,
     /// Chance (0–1) that a value a Scrambler leaves behind fits the rule.
     pub scrambler_correct_chance: f64,
+    /// Steps a Drifter takes after its first turn at a wall before it
+    /// heads for the nearest edge. A Drifter that meets no wall crosses
+    /// the board in a straight line, whatever its width.
+    pub drifter_wall_steps: u32,
 }
 
 impl Default for Snarks {
@@ -365,6 +370,7 @@ impl Default for Snarks {
             stalker_chase_chance: 0.8,
             stalker_step_factor: 1.4,
             scrambler_correct_chance: 0.4,
+            drifter_wall_steps: 12,
         }
     }
 }
@@ -469,7 +475,7 @@ impl Default for Music {
 #[serde(default)]
 pub struct Hints {
     /// Farthest a correct cell may be for the Nommer to peek at it, in
-    /// moves (Manhattan distance; its own cell is 0).
+    /// moves along the shortest path around walls (its own cell is 0).
     pub radius: u32,
     /// Seconds the Nommer must stand still before it peeks, drawn
     /// uniformly each time the wait restarts.
@@ -502,6 +508,39 @@ impl Default for Marks {
         }
     }
 }
+
+/// Maze walls: edge walls between neighbouring cells, dealt per level so
+/// every cell can still reach every other. They block the Nommer and
+/// every Snark.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Walls {
+    /// First level with walls; every level before it has none.
+    pub from_level: u32,
+    /// Share (0–1) of the board's inner edges (the grid lines between two
+    /// cells) that hold a wall at `from_level`.
+    pub density_first: f64,
+    /// How much that share grows per level after `from_level`.
+    pub density_per_level: f64,
+    /// Largest share at any level.
+    pub density_max: f64,
+}
+
+impl Default for Walls {
+    fn default() -> Self {
+        Walls {
+            from_level: 2,
+            density_first: 0.08,
+            density_per_level: 0.02,
+            density_max: 0.24,
+        }
+    }
+}
+
+/// Largest wall share [`Tuning::validate`] accepts. A connected 6×5 board
+/// keeps at least 29 of its 49 inner edges open, so at most 20 (0.41) can
+/// be walls; well below that the board stays a playfield, not a corridor.
+pub const MAX_WALL_DENSITY: f64 = 0.35;
 
 /// Highest level [`Tuning::validate`] checks the formulas at.
 const CHECKED_LEVELS: u32 = 99;
@@ -642,6 +681,32 @@ impl Tuning {
             &mut bad,
             ordered(&self.hints.delay_secs),
             "hints.delay_secs: min above max",
+        );
+        let w = &self.walls;
+        need(
+            &mut bad,
+            w.from_level >= 2,
+            "walls.from_level must be at least 2: level 1 has no walls",
+        );
+        for (x, name) in [
+            (w.density_first, "walls.density_first"),
+            (w.density_max, "walls.density_max"),
+        ] {
+            need(
+                &mut bad,
+                (0.0..=MAX_WALL_DENSITY).contains(&x),
+                &format!("{name} must lie in 0..={MAX_WALL_DENSITY}"),
+            );
+        }
+        need(
+            &mut bad,
+            (0.0..=MAX_WALL_DENSITY).contains(&w.density_per_level),
+            &format!("walls.density_per_level must lie in 0..={MAX_WALL_DENSITY}"),
+        );
+        need(
+            &mut bad,
+            w.density_first <= w.density_max,
+            "walls.density_first must not exceed walls.density_max",
         );
         bad.extend(self.recipes.problems());
 
@@ -816,6 +881,23 @@ impl Tuning {
         level.is_multiple_of(self.timings.intermission_every)
     }
 
+    /// Share of a board's inner edges that hold a wall at `level`: none
+    /// before `walls.from_level`, then rising to `walls.density_max`.
+    pub fn wall_density(&self, level: u32) -> f64 {
+        let w = &self.walls;
+        if level < w.from_level {
+            return 0.0;
+        }
+        let grown = w.density_first + w.density_per_level * f64::from(level - w.from_level);
+        grown.min(w.density_max)
+    }
+
+    /// Walls on a board with `inner_edges` edges between neighbouring
+    /// cells at `level`, rounded to the nearest whole wall.
+    pub fn wall_count(&self, level: u32, inner_edges: usize) -> usize {
+        (self.wall_density(level) * inner_edges as f64).round() as usize
+    }
+
     /// Whether the music should hurry with `left` correct cells left.
     pub fn hurry(&self, left: usize) -> bool {
         (1..=self.music.hurry_at).contains(&left)
@@ -846,6 +928,9 @@ mod tests {
         assert!((t.step_secs(12) - 0.35).abs() < 1e-6);
         assert!(t.intermission_after(3) && !t.intermission_after(4));
         assert!(!t.hurry(0) && t.hurry(1) && t.hurry(3) && !t.hurry(4));
+        // A 6×5 board has 49 inner edges.
+        let walls: Vec<usize> = (1..=12).map(|l| t.wall_count(l, 49)).collect();
+        assert_eq!(walls, [0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 12]);
     }
 
     /// The jitter range is built from a fraction; it must come out as the
@@ -896,6 +981,20 @@ mod tests {
         fails(
             |t| t.timings.intermission_every = 0,
             "timings.intermission_every",
+        );
+        fails(|t| t.walls.from_level = 1, "walls.from_level");
+        fails(|t| t.walls.density_first = -0.1, "walls.density_first");
+        fails(|t| t.walls.density_max = 0.5, "walls.density_max");
+        fails(
+            |t| t.walls.density_per_level = f64::NAN,
+            "walls.density_per_level",
+        );
+        fails(
+            |t| {
+                t.walls.density_first = 0.3;
+                t.walls.density_max = 0.2;
+            },
+            "walls.density_first must not exceed",
         );
         // Sound fields, unsound together: the low end overtakes the high.
         fails(
