@@ -27,6 +27,12 @@ pub struct Cli {
     #[arg(long)]
     pub mute: bool,
 
+    /// Let the computer play, game after game, until a key is pressed;
+    /// then go to the title screen. Takes --mode, --level and --seed for
+    /// its games.
+    #[arg(long)]
+    pub autoplay: bool,
+
     /// Write every sound effect and music loop as a WAV file into DIR, then exit.
     #[arg(long, value_name = "DIR")]
     pub dump_sfx: Option<PathBuf>,

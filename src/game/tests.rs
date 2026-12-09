@@ -8,6 +8,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::board::{Board, Slot, correct_count};
+use super::bot::{Script, scripted_move};
 use super::hints;
 use super::rules::{self, Rules, rule_for_level, rules_for_level};
 use super::snark::Snark;
@@ -27,6 +28,9 @@ mod reviver;
 
 /// Difficulty: ability tables, the Reviver by difficulty, and hatching.
 mod difficulty;
+
+/// The computer player of demo games and `--autoplay`.
+mod bot;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
@@ -1559,16 +1563,6 @@ fn fnv1a(hash: &mut u64, bytes: &[u8]) {
     }
 }
 
-/// How the scripted player in [`state_digest`] picks its moves.
-#[derive(Clone, Copy, Debug)]
-enum Bot {
-    /// Walks to the nearest correct cell and eats it: clears levels.
-    Seek,
-    /// Steps to the neighbouring cell farthest from every Snark: lets
-    /// the Snarks roam, chase and scramble.
-    Dodge,
-}
-
 fn grid_cells(g: &Game) -> Vec<Pos> {
     let (w, h) = g.grid_size();
     (0..i32::from(h))
@@ -1580,64 +1574,16 @@ fn manhattan(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).abs() + (a.y - b.y).abs()
 }
 
-/// The scripted player's next move, if any. It never walks into a wall.
-/// Ties go to the first candidate, so the script is deterministic; on a
-/// board with no walls it moves as it did before walls.
-fn bot_move(g: &Game, bot: Bot) -> Option<Dir> {
-    let here = g.nommer().to;
-    let walls = &g.board.walls;
-    match bot {
-        Bot::Seek => {
-            // The nearest right answer round the walls, then a first step
-            // of a shortest path to it: across before down, as before.
-            let moves = walls.distances(here);
-            let target = grid_cells(g)
-                .into_iter()
-                .filter(|p| g.cell(*p).is_some_and(|c| c.correct))
-                .filter_map(|p| Some((p, moves[(p.y * g.board.w + p.x) as usize]?)))
-                .min_by_key(|(_, d)| *d)
-                .map(|(p, _)| p)
-                .filter(|t| *t != here)?;
-            let steps = walls.first_steps(here, target);
-            let across = if target.x > here.x {
-                Dir::Right
-            } else {
-                Dir::Left
-            };
-            let down = if target.y > here.y {
-                Dir::Down
-            } else {
-                Dir::Up
-            };
-            [across, down]
-                .into_iter()
-                .find(|d| steps.contains(d))
-                .or(steps.first().copied())
-        }
-        Bot::Dodge => {
-            let snarks: Vec<Pos> = g.snarks().iter().map(|s| s.motion.to).collect();
-            let safety = |p: Pos| snarks.iter().map(|s| manhattan(*s, p)).min().unwrap_or(99);
-            [Dir::Up, Dir::Down, Dir::Left, Dir::Right]
-                .into_iter()
-                .filter(|d| walls.open(here, *d))
-                .map(|d| (d, here.step(d)))
-                .filter(|(_, p)| safety(*p) > safety(here))
-                .max_by_key(|(_, p)| safety(*p))
-                .map(|(d, _)| d)
-        }
-    }
-}
-
 /// Plays `ticks` frames of a seeded game with a scripted player that
 /// moves every `pace` frames, and returns a digest of the whole state
 /// after every frame: phase, level, score, lives, every rule, every label
 /// with the badge it wears on a Mixed board, the Nommer, the Snarks, the
 /// warnings and the events. A board with one rule writes each line as it
 /// did before badges.
-fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
+fn state_digest(g: &mut Game, ticks: usize, pace: usize, script: Script) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     for i in 0..ticks {
-        scripted_frame(g, i, pace, bot);
+        scripted_frame(g, i, pace, script);
         let labels: Vec<Option<String>> = grid_cells(g)
             .into_iter()
             .map(|p| {
@@ -1673,9 +1619,9 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
 /// Frame `i` of [`state_digest`]'s script: the bot's move every `pace`
 /// frames, an eat of what fits half way between, one wrong eat early on,
 /// a pause, then the tick, and Continue past every box.
-fn scripted_frame(g: &mut Game, i: usize, pace: usize, bot: Bot) {
+fn scripted_frame(g: &mut Game, i: usize, pace: usize, script: Script) {
     if i.is_multiple_of(pace)
-        && let Some(dir) = bot_move(g, bot)
+        && let Some(dir) = scripted_move(g, script)
     {
         g.handle(Action::Move(dir));
     }
@@ -1719,15 +1665,22 @@ fn reviver_part(g: &Game) -> String {
 
 /// The seeded games the digest plays: mode, start level, seed, frames
 /// per move, the scripted player and the difficulty.
-const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot, Challenge); 8] = [
-    (Mode::Mixed, 3, 2024, 12, Bot::Seek, Challenge::Normal),
-    (Mode::Equals, 4, 99, 12, Bot::Seek, Challenge::Normal),
-    (Mode::Multiples, 1, 7, 12, Bot::Seek, Challenge::Normal),
-    (Mode::Primes, 5, 31, 50, Bot::Seek, Challenge::Normal),
-    (Mode::Primes, 4, 5, 20, Bot::Dodge, Challenge::Normal),
-    (Mode::Factors, 8, 11, 20, Bot::Dodge, Challenge::Normal),
-    (Mode::Factors, 8, 11, 20, Bot::Dodge, Challenge::Hard),
-    (Mode::Multiples, 3, 5, 12, Bot::Seek, Challenge::ExtraHard),
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 8] = [
+    (Mode::Mixed, 3, 2024, 12, Script::Seek, Challenge::Normal),
+    (Mode::Equals, 4, 99, 12, Script::Seek, Challenge::Normal),
+    (Mode::Multiples, 1, 7, 12, Script::Seek, Challenge::Normal),
+    (Mode::Primes, 5, 31, 50, Script::Seek, Challenge::Normal),
+    (Mode::Primes, 4, 5, 20, Script::Dodge, Challenge::Normal),
+    (Mode::Factors, 8, 11, 20, Script::Dodge, Challenge::Normal),
+    (Mode::Factors, 8, 11, 20, Script::Dodge, Challenge::Hard),
+    (
+        Mode::Multiples,
+        3,
+        5,
+        12,
+        Script::Seek,
+        Challenge::ExtraHard,
+    ),
 ];
 
 /// Digests of [`DIGEST_GAMES`], 3600 frames each. Two were recorded again
@@ -1782,13 +1735,13 @@ const DIGESTS: [u64; 8] = [
 fn digests(hints: bool) -> Vec<u64> {
     DIGEST_GAMES
         .into_iter()
-        .map(|(mode, level, seed, pace, bot, difficulty)| {
+        .map(|(mode, level, seed, pace, script, difficulty)| {
             let mut g = Game::new(GameConfig {
                 hints,
                 difficulty,
                 ..cfg(mode, level, seed)
             });
-            state_digest(&mut g, 3600, pace, bot)
+            state_digest(&mut g, 3600, pace, script)
         })
         .collect()
 }
@@ -1821,7 +1774,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     for i in 0..ticks {
         if i % pace == 0
-            && let Some(dir) = bot_move(g, Bot::Dodge)
+            && let Some(dir) = scripted_move(g, Script::Dodge)
         {
             g.handle(Action::Move(dir));
         }
