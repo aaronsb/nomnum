@@ -47,7 +47,7 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | `--level <n>` | Start at level n |
 | `--seed <n>` | The same boards every time |
 | `--mute` | No sound at all |
-| `--dump-sfx <dir>` | Write every sound effect and music loop as a WAV file, then exit |
+| `--dump-sfx <dir>` | Write every sound effect and tune as a WAV file, plus 30 s of the ambience and 3 minutes of one level's music, then exit |
 
 Hints are on by default: stand still for a few seconds and the Nommer may peek at a right answer nearby. Turn them off with "Hints" in Settings.
 
