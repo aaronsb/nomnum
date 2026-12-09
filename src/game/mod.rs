@@ -406,6 +406,25 @@ pub enum GameEvent {
     BonusDash,
 }
 
+/// Something on the board took a step, for its sound. Kept apart from
+/// [`GameEvent`]: a board with five Snarks steps several times a second,
+/// and the game's own events, and the determinism digests over them,
+/// stay as they were. Noting one draws nothing from any random stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Footstep {
+    /// A Snark stepped onto the board, from one cell to the next, or off
+    /// the board. A Jumper's crouch and leap are their own.
+    Snark(SnarkKind),
+    /// A Snark with the Jumper extra crouched where it stands.
+    Crouch,
+    /// It leapt two cells.
+    Leap,
+    /// The Reviver came onto the board, or restored its ghost.
+    Reviver,
+    /// The Helper's friend took a step.
+    Friend,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameConfig {
     pub mode: Mode,
@@ -488,6 +507,7 @@ pub struct Game {
     helpers: Vec<Helper>,
     spawns_this_level: u32,
     events: Vec<GameEvent>,
+    footsteps: Vec<Footstep>,
 }
 
 impl Game {
@@ -552,6 +572,7 @@ impl Game {
             effects: Effects::default(),
             helpers: Vec::new(),
             events: Vec::new(),
+            footsteps: Vec::new(),
         };
         game.deal_gates();
         game.reset_level_state();
@@ -634,6 +655,11 @@ impl Game {
     /// Events since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<GameEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Steps taken since the last call, oldest first.
+    pub fn take_footsteps(&mut self) -> Vec<Footstep> {
+        std::mem::take(&mut self.footsteps)
     }
 
     pub fn phase(&self) -> &Phase {
@@ -1026,6 +1052,7 @@ impl Game {
             let snark = snark.with_extras(self.draw_extras(w.kind));
             let badge = snark.extras.badge();
             self.snarks.push(snark);
+            self.footsteps.push(Footstep::Snark(w.kind));
             if w.cell == self.nommer_pos() {
                 self.caught(w.kind, badge);
                 return true;
@@ -1075,6 +1102,14 @@ impl Game {
         let left = self.snarks[i].step(&around, &mut self.rng);
         let s = &self.snarks[i];
         let (kind, pos, extras) = (s.kind, s.pos, s.extras);
+        let footstep = if s.crouch.is_some() {
+            Some(Footstep::Crouch)
+        } else if s.leapt_over().is_some() {
+            Some(Footstep::Leap)
+        } else {
+            (pos != left).then_some(Footstep::Snark(kind))
+        };
+        self.footsteps.extend(footstep);
 
         // A Scrambler, or a Snark with the Scrambling extra, rewrites the
         // number it leaves under the same rule, and on a Mixed board the
@@ -1146,6 +1181,7 @@ impl Game {
             if let Some(cell) = r.fly(speed * dt) {
                 self.board.revive(cell);
                 r.leave(&mut self.rng);
+                self.footsteps.push(Footstep::Reviver);
             }
             if r.gone(self.board.w, self.board.h) {
                 self.reviver = None;
@@ -1155,6 +1191,9 @@ impl Game {
         if self.reviver_secs <= 0.0 {
             if self.reviver.is_none() {
                 self.reviver = Reviver::enter(&self.board, &mut self.rng);
+                if self.reviver.is_some() {
+                    self.footsteps.push(Footstep::Reviver);
+                }
             }
             self.reviver_secs = self.reviver_gap();
         }

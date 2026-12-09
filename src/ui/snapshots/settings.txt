@@ -4,21 +4,21 @@
         ▶  Difficulty     ◀ Normal ▶
 
            Colours          Automatic
-
            Look             Colour
-
            Smooth edges     On
-
            Hints            On
-
            Board size       Normal (6×5)
 
            Volume           ■■■■■□□□□□  50%
-
            Sound            USB Headset
+           Music            On
+           Ambience         On
+           Effects          On
 
            Back
 
           Snarks learn extra tricks from level 6.
+
+
 
                       ↑↓ choose  ·  ←→ change  ·  Esc back

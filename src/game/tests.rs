@@ -34,6 +34,9 @@ mod bot;
 /// Gates, pockets, power-ups and the bonus dash.
 pub(super) mod gates;
 
+/// Footsteps: what each step on the board notes for its sound.
+mod footsteps;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.

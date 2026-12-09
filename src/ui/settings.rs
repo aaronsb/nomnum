@@ -1,5 +1,6 @@
 //! Settings: difficulty, colour depth, theme, smooth edges, hints, board
-//! size, volume and sound device.
+//! size, volume, sound device, and the music, ambience and effects each
+//! on or off.
 //! The app saves each change as soon as it is made.
 
 use ratatui::buffer::Buffer;
@@ -23,10 +24,13 @@ pub enum Row {
     Board,
     Volume,
     Sound,
+    Music,
+    Ambience,
+    Effects,
     Back,
 }
 
-pub const ROWS: [Row; 9] = [
+pub const ROWS: [Row; 12] = [
     Row::Difficulty,
     Row::Color,
     Row::Theme,
@@ -35,6 +39,9 @@ pub const ROWS: [Row; 9] = [
     Row::Board,
     Row::Volume,
     Row::Sound,
+    Row::Music,
+    Row::Ambience,
+    Row::Effects,
     Row::Back,
 ];
 
@@ -48,9 +55,23 @@ fn row_label(r: Row) -> &'static str {
         Row::Board => "Board size",
         Row::Volume => "Volume",
         Row::Sound => "Sound",
+        Row::Music => "Music",
+        Row::Ambience => "Ambience",
+        Row::Effects => "Effects",
         Row::Back => "Back",
     }
 }
+
+/// A blank line goes above these rows, grouping the list into the game,
+/// the look, the sound, and Back.
+fn starts_group(r: Row) -> bool {
+    matches!(r, Row::Color | Row::Volume | Row::Back)
+}
+
+/// Said under the list while a sound row is selected.
+pub const MUSIC_NOTE: &str = "The tunes. M turns them on or off in play.";
+pub const AMBIENCE_NOTE: &str = "The wind, footsteps and creaks between a level's tunes.";
+pub const EFFECTS_NOTE: &str = "Every effect and the Snarks' steps. N switches them in play.";
 
 fn color_label(c: ColorSetting) -> &'static str {
     match c {
@@ -153,6 +174,9 @@ pub fn adjust(cfg: &mut Config, row: Row, delta: i32, devices: &[String]) -> boo
             let next = options[(i + delta).rem_euclid(options.len() as i32) as usize];
             set_sound(cfg, next);
         }
+        Row::Music => cfg.music = !cfg.music,
+        Row::Ambience => cfg.ambience = !cfg.ambience,
+        Row::Effects => cfg.sfx = !cfg.sfx,
         Row::Back => {}
     }
     *cfg != before
@@ -211,8 +235,14 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
                 let name = options[sound_index(cfg, view.devices)].unwrap_or(NO_SOUND);
                 shorten(name, 40)
             }
+            Row::Music => on_off(cfg.music),
+            Row::Ambience => on_off(cfg.ambience),
+            Row::Effects => on_off(cfg.sfx),
             Row::Back => String::new(),
         };
+        if starts_group(r) {
+            lines.push(Line::raw(""));
+        }
         let sel = i == view.selected;
         let label_style = if sel { st.selected } else { st.text };
         let mut spans = vec![
@@ -230,28 +260,25 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
             spans.push(Span::styled(rr, st.accent));
         }
         lines.push(Line::from(spans));
-        lines.push(Line::raw(""));
     }
-    let mut notes = Vec::new();
-    match ROWS.get(view.selected) {
-        Some(Row::Board) => notes.push(Line::styled(format!("  {BOARD_NOTE}"), st.dim)),
-        Some(Row::Difficulty) => {
-            let note = difficulty_note(cfg.difficulty);
-            notes.push(Line::styled(format!("  {note}"), st.dim));
-        }
-        _ => {}
+    lines.push(Line::raw(""));
+    let note = match ROWS.get(view.selected) {
+        Some(Row::Board) => Some(BOARD_NOTE),
+        Some(Row::Difficulty) => Some(difficulty_note(cfg.difficulty)),
+        Some(Row::Music) => Some(MUSIC_NOTE),
+        Some(Row::Ambience) => Some(AMBIENCE_NOTE),
+        Some(Row::Effects) => Some(EFFECTS_NOTE),
+        _ => None,
+    };
+    if let Some(note) = note {
+        lines.push(Line::styled(format!("  {note}"), st.dim));
     }
     if view.devices.is_empty() {
-        notes.push(Line::styled("  No sound devices were found.", st.dim));
+        lines.push(Line::styled("  No sound devices were found.", st.dim));
     }
     if let Some(msg) = view.message {
-        notes.push(Line::styled(format!("  {msg}"), st.bad));
+        lines.push(Line::styled(format!("  {msg}"), st.bad));
     }
-    // Three notes take the gap under Back, so they clear the key hints.
-    if notes.len() >= 3 {
-        lines.pop();
-    }
-    lines.extend(notes);
     let body = centered(area, 64, lines.len() as u16);
     let body = Rect {
         y: area.y + 3,
@@ -357,7 +384,11 @@ mod tests {
             assert!(text.contains(difficulty_note(d)), "{text}");
             // Every note and the error still clear the key hints.
             let lines: Vec<&str> = text.lines().collect();
-            assert!(lines[22].contains("Could not save settings"), "{text}");
+            let error = lines
+                .iter()
+                .position(|l| l.contains("Could not save settings"));
+            assert!(error.is_some_and(|i| i < 23), "{text}");
+            assert!(lines[23].contains("back"), "{text}");
             assert!(difficulty_note(d).chars().count() <= 62);
         }
     }
@@ -429,6 +460,65 @@ mod tests {
         assert_eq!(cfg.volume, 0.0);
 
         assert!(!adjust(&mut cfg, Row::Back, 1, &d));
+    }
+
+    /// Music, Ambience and Effects each flip their own flag, either way,
+    /// and leave the other two alone.
+    #[test]
+    fn sound_rows_toggle_their_own_flag() {
+        let d = devices();
+        let flags = |c: &Config| (c.music, c.ambience, c.sfx);
+        let mut cfg = Config::default();
+        assert_eq!(flags(&cfg), (true, true, true));
+        assert!(adjust(&mut cfg, Row::Music, 1, &d));
+        assert_eq!(flags(&cfg), (false, true, true));
+        assert!(adjust(&mut cfg, Row::Ambience, -1, &d));
+        assert_eq!(flags(&cfg), (false, false, true));
+        assert!(adjust(&mut cfg, Row::Effects, 1, &d));
+        assert_eq!(flags(&cfg), (false, false, false));
+        assert!(adjust(&mut cfg, Row::Ambience, 1, &d));
+        assert_eq!(flags(&cfg), (false, true, false));
+        assert!(adjust(&mut cfg, Row::Music, -1, &d));
+        assert!(adjust(&mut cfg, Row::Effects, -1, &d));
+        assert_eq!(flags(&cfg), (true, true, true));
+        assert!(cfg.sound, "the device choice is untouched");
+    }
+
+    /// Each sound row shows its state and, selected, says what it covers;
+    /// with every note up, the list still clears the key hints.
+    #[test]
+    fn sound_rows_show_and_explain() {
+        let st = UiStyle::new(Theme::Color);
+        let cfg = Config {
+            music: false,
+            ambience: true,
+            sfx: false,
+            ..Config::default()
+        };
+        for (row, note, value) in [
+            (Row::Music, MUSIC_NOTE, "◀ Off ▶"),
+            (Row::Ambience, AMBIENCE_NOTE, "◀ On ▶"),
+            (Row::Effects, EFFECTS_NOTE, "◀ Off ▶"),
+        ] {
+            let selected = ROWS.iter().position(|r| *r == row).unwrap();
+            let view = SettingsView {
+                selected,
+                config: &cfg,
+                devices: &[],
+                message: Some("Could not save settings"),
+            };
+            let text = draw(80, 24, |area, buf| render(area, buf, &view, &st));
+            let lines: Vec<&str> = text.lines().collect();
+            let label = row_label(row);
+            let shown = lines.iter().find(|l| l.contains(&format!(" {label} ")));
+            assert!(shown.is_some_and(|l| l.contains(value)), "{label}\n{text}");
+            assert!(text.contains(note), "{text}");
+            assert!(note.chars().count() <= 62, "{note}");
+            let error = lines
+                .iter()
+                .position(|l| l.contains("Could not save settings"));
+            assert!(error.is_some_and(|i| i < 23), "{text}");
+        }
     }
 
     #[test]

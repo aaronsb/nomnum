@@ -1,7 +1,10 @@
 //! Oscillators and the voice pool. Everything here is allocation-free so
 //! it can run inside the audio callback.
 
+use super::StepSound;
+use super::director::Rng;
 use super::music::{MUSIC_GAIN, Music, MusicCmd, Now};
+use super::steps;
 
 /// Sample rate used for offline rendering and WAV dumps.
 pub const RENDER_RATE: u32 = 44_100;
@@ -162,6 +165,8 @@ struct Voice {
     step_len: u32,
     osc: Osc,
     age: u32,
+    /// Every step's pitch is multiplied by this: 1 for the effects.
+    pitch: f32,
 }
 
 impl Voice {
@@ -172,13 +177,15 @@ impl Voice {
         step_len: 0,
         osc: Osc::NEW,
         age: 0,
+        pitch: 1.0,
     };
 
-    fn start(&mut self, track: Track, sr: f32) {
+    fn start(&mut self, track: Track, pitch: f32, sr: f32) {
         self.track = Some(track);
         self.step = 0;
         self.pos = 0;
         self.age = 0;
+        self.pitch = pitch;
         self.osc.restart();
         self.step_len = Self::len(&track.steps[0], sr);
     }
@@ -204,7 +211,7 @@ impl Voice {
         }
         let step = track.steps[self.step];
         let frac = self.pos as f32 / self.step_len as f32;
-        let f = step.f0 + (step.f1 - step.f0) * frac;
+        let f = (step.f0 + (step.f1 - step.f0) * frac) * self.pitch;
         let gain = guard_gain(self.pos, self.step_len, sr);
         self.pos += 1;
         self.age += 1;
@@ -225,15 +232,29 @@ fn soft_clip(x: f32) -> f32 {
     }
 }
 
+/// Mixed into the step sounds' pitch generator's seed, so its numbers
+/// are its own.
+const STEP_STREAM: u64 = 0x7374_6570_5f70_6974;
+
 /// The voice pool plus master controls.
 pub struct Synth {
     voices: [Voice; VOICES],
+    /// The Snarks' step sounds, apart from the effects (see `steps`).
+    steps: [Voice; steps::params::VOICES],
+    /// Samples until each step sound may start again.
+    step_wait: [u32; StepSound::ALL.len()],
+    /// Draws each step's pitch; no game stream is touched.
+    step_rng: Rng,
     sample_rate: f32,
     music: Music,
     pub volume: f32,
     /// Master mute: silences everything.
     pub muted: bool,
+    /// The tunes, the title's included, and the reflect cue.
     pub music_muted: bool,
+    /// The ambience the director plays between tunes.
+    pub ambience_muted: bool,
+    /// The effects and the step sounds.
     pub sfx_muted: bool,
 }
 
@@ -241,11 +262,15 @@ impl Synth {
     pub fn new(sample_rate: u32) -> Synth {
         Synth {
             voices: [Voice::IDLE; VOICES],
+            steps: [Voice::IDLE; steps::params::VOICES],
+            step_wait: [0; StepSound::ALL.len()],
+            step_rng: Rng::new(STEP_STREAM),
             sample_rate: sample_rate as f32,
             music: Music::new(sample_rate),
             volume: 1.0,
             muted: false,
             music_muted: false,
+            ambience_muted: false,
             sfx_muted: false,
         }
     }
@@ -277,12 +302,36 @@ impl Synth {
                 .iter()
                 .position(|v| v.track.is_none())
                 .unwrap_or_else(|| (0..VOICES).max_by_key(|&i| self.voices[i].age).unwrap_or(0));
-            self.voices[idx].start(*track, self.sample_rate);
+            self.voices[idx].start(*track, 1.0, self.sample_rate);
         }
     }
 
+    /// Start a step sound on a free step voice at a slightly random
+    /// pitch, unless the effects are muted, the same sound started less
+    /// than `COOLDOWN` ago, or every step voice is busy: then it is
+    /// dropped. It never takes a voice from an effect.
+    pub fn trigger_step(&mut self, sound: StepSound) {
+        let i = sound as usize;
+        if self.sfx_muted || self.step_wait[i] > 0 {
+            return;
+        }
+        let Some(voice) = self.steps.iter_mut().find(|v| v.track.is_none()) else {
+            return;
+        };
+        let spread = steps::params::SPREAD;
+        let pitch = self.step_rng.range(1.0 - spread, 1.0 + spread);
+        voice.start(steps::track(sound), pitch, self.sample_rate);
+        self.step_wait[i] = (steps::params::COOLDOWN * self.sample_rate) as u32;
+    }
+
+    /// Whether an effect is sounding (not counting the step sounds).
     pub fn active(&self) -> bool {
         self.voices.iter().any(|v| v.track.is_some())
+    }
+
+    /// Step sounds sounding now.
+    pub fn steps_sounding(&self) -> usize {
+        self.steps.iter().filter(|v| v.track.is_some()).count()
     }
 
     pub fn next_sample(&mut self) -> f32 {
@@ -290,17 +339,43 @@ impl Synth {
         for v in &mut self.voices {
             sum += v.next(self.sample_rate);
         }
+        // Idle step voices are skipped, so the effects render bit for bit
+        // as they did before there were steps.
+        for v in &mut self.steps {
+            if v.track.is_some() {
+                sum += v.next(self.sample_rate);
+            }
+        }
+        for w in &mut self.step_wait {
+            *w = w.saturating_sub(1);
+        }
         self.music.effects_busy = self.active();
-        // The sequencer always advances so it stays in time when muted.
+        // The sequencer always advances so it stays in time when muted;
+        // the director silences the tunes and the ambience itself.
+        self.music.tunes_muted = self.music_muted;
+        self.music.ambience_muted = self.ambience_muted;
         let music = self.music.next_sample() * MUSIC_GAIN;
         if self.muted {
             return 0.0;
         }
-        if !self.music_muted {
+        if !(self.music_muted && self.ambience_muted) {
             sum += music;
         }
         soft_clip(sum * self.volume.clamp(0.0, 1.0))
     }
+}
+
+/// Render one step sound offline at `RENDER_RATE`, at its written pitch.
+pub fn render_step(sound: StepSound) -> Vec<f32> {
+    let sr = RENDER_RATE as f32;
+    let mut v = Voice::IDLE;
+    v.start(steps::track(sound), 1.0, sr);
+    let mut out = Vec::new();
+    while v.track.is_some() {
+        out.push(v.next(sr));
+    }
+    out.pop(); // the sample that found the track over
+    out
 }
 
 /// Render one effect offline at `RENDER_RATE`, master volume 1.0.
