@@ -232,6 +232,7 @@ fn every_motif_fits_its_places() {
         for p in [&m.top, &m.bottom] {
             assert_eq!(p.rows, sr, "{name}: top and bottom are {sr} rows");
         }
+        assert_eq!(m.bottom.cols, m.top.cols, "{name}: bottom and top widths");
         for p in [&m.left, &m.right] {
             assert_eq!(p.cols, sc, "{name}: sides are {sc} columns");
         }
@@ -507,5 +508,10 @@ fn border_inks_show_on_black() {
     assert_eq!(
         [idx::BORDER_LIGHT, idx::BORDER_ACCENT].map(|i| p.color(i)),
         [Color::Cyan, Color::LightYellow]
+    );
+    let p = Palette::new(ColorDepth::Ansi16, Theme::Green);
+    assert_eq!(
+        [idx::BORDER_LIGHT, idx::BORDER_ACCENT].map(|i| p.color(i)),
+        [Color::Green, Color::LightGreen]
     );
 }

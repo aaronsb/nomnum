@@ -327,6 +327,11 @@ impl Motif {
         let parse = |a: &motifs::Art| Piece::parse(a, art.glyph_inks);
         let top = parse(&art.top);
         let bottom = art.bottom.as_ref().map_or_else(|| top.flip_y(), parse);
+        assert_eq!(
+            bottom.cols, top.cols,
+            "motif {}: the bottom edge is {} columns wide but the top is {}",
+            art.name, bottom.cols, top.cols
+        );
         let left = match &art.side {
             Some(a) => parse(a),
             None => top.transpose_to_side(),

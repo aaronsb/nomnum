@@ -277,6 +277,10 @@ const ANSI16: [Color; ENTRIES] = [
 ];
 
 fn ansi16_green(i: usize) -> Color {
+    // The border's two inks stay two: a middle and a bright green.
+    if i == idx::BORDER_LIGHT as usize {
+        return Color::Green;
+    }
     match luma(RGB[i]) {
         0..48 => Color::Black,
         48..150 => Color::Green,
