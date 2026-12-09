@@ -16,7 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::bigtext::big_lines;
-use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup};
+use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup, shadow};
 use crate::game::{Game, Mode, Phase, Rule};
 use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
 use crate::gfx::scheme;
@@ -211,6 +211,13 @@ pub fn render_parts(
     render_status(rects.status, buf, info, st);
     let rule_line = legend::line(&info.rules, rects.rule.width.into(), palette, st);
     centered_lines(rects.rule, buf, vec![rule_line]);
+    // The board's shadow falls on the border's gap, or on plain screen,
+    // but never on a line of text: those rows are kept clear, so at 80x24
+    // (no border) the strip under the board, which is the message line,
+    // is dropped and only the one beside it remains.
+    let text_rows = [rects.status, rects.rule, rects.message, rects.hints]
+        .map(|r| Rect::new(area.x, r.y, area.width, r.height));
+    shadow::cast_shadow_except(buf, rects.board, &text_rows);
     board.render(rects.board, buf);
     render_message(rects.message, buf, info, notice, st);
     let hints = hint_line(
@@ -815,5 +822,105 @@ mod tests {
         assert!(text.contains("Level 3"), "{text}");
         assert!(text.contains("6 left to eat"), "{text}");
         assert_snapshot("play_bordered", &text);
+    }
+
+    /// Draw the play screen into a buffer, the board a solid blue block,
+    /// with a border when `framed`. Returns the buffer and the rects.
+    fn shadow_screen(w: u16, h: u16, framed: bool) -> (Buffer, PlayRects) {
+        use crate::gfx::{ColorDepth, Palette};
+        use ratatui::style::{Color, Style};
+        struct Solid;
+        impl Widget for Solid {
+            fn render(self, area: Rect, buf: &mut Buffer) {
+                buf.set_style(area, Style::new().fg(Color::Blue).bg(Color::Blue));
+            }
+        }
+        let st = UiStyle::new(Theme::Color);
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let frame = framed.then(|| BorderWidget {
+            motif: 0,
+            palette: Palette::new(ColorDepth::TrueColor, Theme::Color),
+            smooth: true,
+        });
+        let parts = Parts {
+            layout: LAYOUT,
+            palette: &palette,
+            info: &info(),
+            overlay: &Overlay::None,
+            notice: None,
+            style: &st,
+        };
+        let rects = play_rects(area, LAYOUT, framed);
+        render_parts(area, &mut buf, &parts, Solid, frame, Block::new());
+        (buf, rects)
+    }
+
+    fn shadowed(buf: &Buffer, x: u16, y: u16) -> bool {
+        buf[(x, y)].fg == ratatui::style::Color::DarkGray
+    }
+
+    /// Without a border the board's shadow is the strip to its right, on
+    /// plain screen; the strip under it is the message line, left alone.
+    #[test]
+    fn board_shadow_without_border_spares_the_text() {
+        let (buf, r) = shadow_screen(80, 24, false);
+        let b = r.board;
+        assert!(r.frame.is_none());
+        for y in b.y + 1..b.bottom() {
+            for x in b.right()..b.right() + 2 {
+                assert!(shadowed(&buf, x, y), "({x},{y})");
+            }
+        }
+        // Not above the first row, nor past the two columns.
+        assert!(!shadowed(&buf, b.right(), b.y));
+        assert!(!shadowed(&buf, b.right() + 2, b.y + 1));
+        // No text line is touched anywhere.
+        for line in [r.status, r.rule, r.message, r.hints] {
+            for x in 0..80 {
+                assert!(!shadowed(&buf, x, line.y), "({x},{})", line.y);
+            }
+        }
+    }
+
+    /// With a border the shadow is cast onto its gap, below and beside the
+    /// board, and stops there.
+    #[test]
+    fn board_shadow_falls_on_the_border_gap() {
+        let (buf, r) = shadow_screen(100, 32, true);
+        let b = r.board;
+        assert!(r.frame.is_some());
+        for x in b.x + 2..b.right() + 2 {
+            assert!(shadowed(&buf, x, b.bottom()), "below ({x})");
+        }
+        for y in b.y + 1..b.bottom() {
+            for x in b.right()..b.right() + 2 {
+                assert!(shadowed(&buf, x, y), "beside ({x},{y})");
+            }
+        }
+        // The two columns left of the shadow's start stay lit.
+        assert!(!shadowed(&buf, b.x, b.bottom()));
+        for line in [r.status, r.rule, r.message, r.hints] {
+            for x in 0..100 {
+                assert!(!shadowed(&buf, x, line.y), "({x},{})", line.y);
+            }
+        }
+    }
+
+    /// The shadow is cast before the board, so the board's own cells keep
+    /// their colours.
+    #[test]
+    fn board_is_drawn_over_its_shadow() {
+        use ratatui::style::Color;
+        for (w, h, framed) in [(80, 24, false), (100, 32, true)] {
+            let (buf, r) = shadow_screen(w, h, framed);
+            for y in r.board.y..r.board.bottom() {
+                for x in r.board.x..r.board.right() {
+                    let c = &buf[(x, y)];
+                    assert_eq!((c.fg, c.bg), (Color::Blue, Color::Blue), "({x},{y})");
+                }
+            }
+        }
     }
 }
