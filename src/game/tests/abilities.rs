@@ -127,6 +127,153 @@ fn a_jumper_never_lands_off_the_board_or_on_a_snark() {
     assert_eq!(manhattan(at(2, 2), j.pos), 1, "it hops instead");
 }
 
+/// A Jumper crouched on (1, 2), facing right, with a step every half
+/// second: its leap passes (2, 2) and lands on (3, 2).
+fn crouched_jumper(g: &mut Game) {
+    let mut rng = StdRng::seed_from_u64(0);
+    let mut j = Snark::enter(SnarkKind::Hopper, at(1, 2), Dir::Left, 0.5, &T, &mut rng)
+        .with_extras(Extras::NONE.with(Ability::Jumper));
+    j.crouch = Some(Dir::Right);
+    g.snarks.push(j);
+}
+
+fn caught(g: &Game) -> bool {
+    g.lives() == 2 && matches!(g.phase(), Phase::Explaining(_)) && g.snarks().is_empty()
+}
+
+/// A leap that lands on the Nommer is a catch.
+#[test]
+fn a_jumper_landing_on_the_nommer_is_a_catch() {
+    let mut g = playing(Mode::Multiples, 1, 3);
+    put_nommer(&mut g, at(3, 2));
+    crouched_jumper(&mut g);
+    run(&mut g, 0.55);
+    assert!(caught(&g));
+}
+
+/// A leap over a standing Nommer is a catch too: the cell it jumps over
+/// counts, not only the one it lands on.
+#[test]
+fn a_leap_over_the_nommer_catches_it() {
+    let mut g = playing(Mode::Multiples, 1, 3);
+    put_nommer(&mut g, at(2, 2));
+    crouched_jumper(&mut g);
+    run(&mut g, 0.55);
+    assert!(caught(&g));
+
+    // The same leap with the Nommer off its path catches nothing.
+    let mut g = playing(Mode::Multiples, 1, 3);
+    put_nommer(&mut g, at(2, 3));
+    crouched_jumper(&mut g);
+    run(&mut g, 0.55);
+    assert_eq!(g.lives(), 3);
+    assert_eq!(g.snarks()[0].motion.to, at(3, 2));
+}
+
+/// The Nommer stepping into the cell a leap crosses is caught whichever
+/// of the two moves first in the frame.
+#[test]
+fn a_nommer_stepping_into_a_leap_is_caught_in_either_order() {
+    // The Nommer steps first; the leap then passes over it.
+    let mut g = playing(Mode::Multiples, 1, 3);
+    put_nommer(&mut g, at(2, 1));
+    crouched_jumper(&mut g);
+    g.handle(Action::Move(Dir::Down));
+    assert_eq!(g.lives(), 3, "the Snark is only crouching");
+    run(&mut g, 0.55);
+    assert!(caught(&g), "the leap passed over the Nommer");
+
+    // The leap first; the Nommer then steps into the cell it crossed.
+    let mut g = playing(Mode::Multiples, 1, 3);
+    put_nommer(&mut g, at(2, 1));
+    crouched_jumper(&mut g);
+    run(&mut g, 0.55);
+    assert_eq!(g.lives(), 3);
+    assert_eq!(g.snarks()[0].motion.to, at(3, 2));
+    g.handle(Action::Move(Dir::Down));
+    assert!(caught(&g), "the Nommer walked into the leap");
+}
+
+/// A Snark that crouches does not scramble the cell it stays on.
+#[test]
+fn a_crouching_scrambler_leaves_its_own_cell_be() {
+    let left = at(0, 0);
+    let mut g = Game::new(GameConfig {
+        tuning: KEEN.clone(),
+        ..cfg(Mode::Primes, 4, 19)
+    });
+    g.handle(Action::Continue);
+    g.spawn_secs = 1e9;
+    put_nommer(&mut g, at(5, 4));
+    g.board
+        .set(left, Slot::new(&Rule::Primes, Value::Num(1000)));
+    let mut rng = StdRng::seed_from_u64(2);
+    g.snarks.push(
+        Snark::enter(SnarkKind::Drifter, left, Dir::Left, 0.5, &T, &mut rng)
+            .with_extras(Extras::NONE.with(Ability::Jumper).with(Ability::Scrambling)),
+    );
+    run(&mut g, 0.55);
+    assert!(g.snarks()[0].crouching, "it crouched on the spot");
+    assert_eq!(g.board.get(left).unwrap().cell.label, "1000");
+}
+
+/// `~` on a Mixed board gives the cell a new number under the rule and
+/// the badge it had.
+#[test]
+fn scrambling_keeps_a_mixed_cells_badge_and_rule() {
+    let mut g = playing(Mode::Mixed, 4, 2024);
+    put_nommer(&mut g, at(5, 4));
+    let left = at(0, 0);
+    let before = g.board.get(left).unwrap().clone();
+    assert!(before.cell.badge.is_some(), "a Mixed cell has a badge");
+    let mut rng = StdRng::seed_from_u64(2);
+    g.snarks.push(
+        Snark::enter(SnarkKind::Drifter, left, Dir::Left, 0.5, &T, &mut rng)
+            .with_extras(Extras::NONE.with(Ability::Scrambling)),
+    );
+    run(&mut g, 0.55);
+    assert_eq!(g.snarks()[0].motion.to, at(1, 0));
+    let after = g.board.get(left).unwrap();
+    assert_eq!(after.rule, before.rule);
+    assert!(after.cell.badge.is_some());
+}
+
+/// A cell the Nommer has eaten leaves a ghost, not a number: `~` has
+/// nothing to scramble there and the ghost stays as it was.
+#[test]
+fn scrambling_leaves_ghosts_alone() {
+    let left = at(0, 0);
+    let mut g = playing(Mode::Primes, 4, 19);
+    put_nommer(&mut g, at(5, 4));
+    g.board.set(left, Slot::new(&Rule::Primes, Value::Num(7)));
+    g.board.eat_correct(left);
+    assert_eq!(g.board.ghost_at(left), Some("7"));
+    let mut rng = StdRng::seed_from_u64(2);
+    g.snarks.push(
+        Snark::enter(SnarkKind::Drifter, left, Dir::Left, 0.5, &T, &mut rng)
+            .with_extras(Extras::NONE.with(Ability::Scrambling)),
+    );
+    run(&mut g, 0.55);
+    assert_eq!(g.snarks()[0].motion.to, at(1, 0));
+    assert!(g.board.get(left).is_none(), "no live number appeared");
+    assert_eq!(g.board.ghost_at(left), Some("7"));
+}
+
+/// A Snark that starts its way off the board drops a crouch it was in.
+#[test]
+fn a_crouch_ends_when_the_snark_starts_to_exit() {
+    let walls = Walls::none(6, 5);
+    let s = around(&walls, at(0, 0), &[], &KEEN);
+    let mut rng = StdRng::seed_from_u64(1);
+    let mut j = snark(SnarkKind::Hopper, at(2, 2), Dir::Right, &[Ability::Jumper]);
+    j.step(&s, &mut rng);
+    assert!(j.view().crouching);
+    j.moves_left = 0;
+    j.step(&s, &mut rng);
+    assert!(!j.view().crouching);
+    assert_eq!(manhattan(at(2, 2), j.pos), 1, "a step, not a leap");
+}
+
 /// Played out on walled boards with several Jumpers of every kind, every
 /// leap comes straight after a crouch on the cell it leaps from, lands on
 /// the board, and lands where no other Snark is.

@@ -263,7 +263,9 @@ impl Tuning {
         // Written so a NaN fails each check too.
         use std::cmp::Ordering::{Equal, Greater, Less};
         let gap = &r.gap_secs;
-        if !matches!(gap.min.partial_cmp(&gap.max), Some(Less | Equal)) {
+        if !(gap.min.is_finite() && gap.max.is_finite()) {
+            bad.push("reviver.gap_secs must be finite".to_string());
+        } else if !matches!(gap.min.partial_cmp(&gap.max), Some(Less | Equal)) {
             bad.push("reviver.gap_secs: min above max".to_string());
         }
         if !matches!(gap.min.partial_cmp(&0.0), Some(Greater)) {
