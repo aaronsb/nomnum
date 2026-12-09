@@ -16,13 +16,14 @@ mod walls;
 
 use std::time::Duration;
 
-use nomnum_tuning::Tuning;
+use nomnum_tuning::{RuleKind, Tuning};
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 use rand::{RngExt, SeedableRng};
 
 use board::Board;
 use hints::Gaze;
+use rules::Rules;
 use snark::Snark;
 use walls::Walls;
 
@@ -59,6 +60,18 @@ impl Mode {
             Mode::Primes => "Primes",
             Mode::Equals => "Equals",
             Mode::Mixed => "Mixed",
+        }
+    }
+
+    /// The one kind of rule a single mode deals; `None` for Mixed, whose
+    /// boards deal several, a badge on each cell.
+    pub fn kind(self) -> Option<RuleKind> {
+        match self {
+            Mode::Multiples => Some(RuleKind::Multiples),
+            Mode::Factors => Some(RuleKind::Factors),
+            Mode::Primes => Some(RuleKind::Primes),
+            Mode::Equals => Some(RuleKind::Equals),
+            Mode::Mixed => None,
         }
     }
 }
@@ -109,8 +122,11 @@ pub use nomnum_builders::Rule;
 pub struct Cell {
     /// Text drawn in the cell, at most 9 columns: "21", "7+5", "36÷3".
     pub label: String,
-    /// Whether the cell fits the current rule.
+    /// Whether the cell fits its rule: the board's, or its badge's.
     pub correct: bool,
+    /// On a Mixed board, the rule this cell must fit, shown as a badge;
+    /// `None` on a board with one rule for every cell.
+    pub badge: Option<Rule>,
 }
 
 /// Where a sprite is, for smooth rendering: it is `progress` of the way
@@ -225,7 +241,7 @@ pub struct Game {
     lives: u8,
     /// Score at which the next extra life is due.
     next_life_at: u64,
-    rule: Rule,
+    rules: Rules,
     board: Board,
     nommer: Motion,
     nommer_secs: f32,
@@ -255,10 +271,10 @@ impl Game {
         let rng = StdRng::seed_from_u64(cfg.seed);
         let mut boards = StdRng::seed_from_u64(cfg.seed ^ BOARD_STREAM);
         let level = cfg.start_level;
-        let rule = rules::rule_for_level(cfg.mode, level, &cfg.tuning, &mut boards);
+        let rules = rules::rules_for_level(cfg.mode, level, &cfg.tuning, &mut boards);
         let mut walls = StdRng::seed_from_u64(cfg.seed ^ WALL_STREAM);
         let mut board = Board::generate(
-            &rule,
+            &rules,
             level,
             i32::from(cfg.grid_w),
             i32::from(cfg.grid_h),
@@ -280,7 +296,7 @@ impl Game {
             score: 0,
             lives,
             next_life_at,
-            rule,
+            rules,
             board,
             nommer: still(Pos::default()),
             nommer_secs: 0.0,
@@ -366,8 +382,15 @@ impl Game {
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
+    /// The level's rule; on a Mixed board, the first of its badges'
+    /// rules (see [`Game::rules`]).
     pub fn rule(&self) -> &Rule {
-        &self.rule
+        &self.rules.list()[0]
+    }
+    /// Every rule on the board, in the order the rule line lists them: the
+    /// one rule of a single mode, or each badge kind of a Mixed board.
+    pub fn rules(&self) -> &[Rule] {
+        self.rules.list()
     }
     pub fn mode(&self) -> Mode {
         self.cfg.mode
@@ -483,18 +506,18 @@ impl Game {
     fn next_level(&mut self) {
         self.level += 1;
         let tuning = &self.cfg.tuning;
-        let mut rule = rules::rule_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
-        // Avoid the same rule twice running when there is a choice.
+        let mut next = rules::rules_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
+        // Avoid the same rules twice running when there is a choice.
         for _ in 0..4 {
-            if rule != self.rule {
+            if next != self.rules {
                 break;
             }
-            rule = rules::rule_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
+            next = rules::rules_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
         }
         let (w, h) = (self.board.w, self.board.h);
-        self.board = Board::generate(&rule, self.level, w, h, tuning, &mut self.boards);
+        self.board = Board::generate(&next, self.level, w, h, tuning, &mut self.boards);
         self.board.walls = deal_walls(&self.board, self.level, tuning, &mut self.walls);
-        self.rule = rule;
+        self.rules = next;
         self.reset_level_state();
     }
 
@@ -548,7 +571,7 @@ impl Game {
                 self.level_clear();
             }
         } else {
-            let text = self.rule.explain(&slot.value);
+            let text = rules::wrong_text(&slot.rule, &slot.value, slot.cell.badge.is_some());
             // On easier levels the box's Continue crosses the number out.
             if self.level <= self.cfg.tuning.marks.auto_mark_through_level {
                 self.proven = Some(pos);
@@ -686,15 +709,23 @@ impl Game {
         let left = self.snarks[i].step(&around, &mut self.rng);
         let (kind, pos) = (self.snarks[i].kind, self.snarks[i].pos);
 
-        if kind == SnarkKind::Scrambler && self.board.get(left).is_some() {
+        // A Scrambler rewrites the number it leaves under the same rule,
+        // and on a Mixed board the same badge.
+        if kind == SnarkKind::Scrambler
+            && let Some((rule, badged)) = self
+                .board
+                .get(left)
+                .map(|s| (s.rule, s.cell.badge.is_some()))
+        {
             let tuning = &self.cfg.tuning;
             let correct = self
                 .boards
                 .random_bool(tuning.snarks.scrambler_correct_chance);
             let value =
                 self.board
-                    .fresh_value(&self.rule, self.level, correct, tuning, &mut self.boards);
-            self.board.set(left, board::Slot::new(&self.rule, value));
+                    .fresh_value(&rule, self.level, correct, tuning, &mut self.boards);
+            self.board
+                .set(left, board::Slot::dealt(&rule, value, badged));
             if self.board.remaining() == 0 {
                 self.level_clear();
                 return true;

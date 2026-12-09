@@ -1,40 +1,98 @@
-//! Rules: choosing a rule for a level, and the texts for Snark catches.
-//! What fits a rule, why a value misses it and how cells are built live
-//! in the `nomnum-builders` crate.
+//! Rules: choosing a level's rules, and the texts for wrong eats and
+//! Snark catches. What fits a rule, why a value misses it and how cells
+//! are built live in the `nomnum-builders` crate.
 
-use nomnum_builders::{equals_target, pick_weighted};
-use nomnum_tuning::Tuning;
+use nomnum_builders::{Value, equals_target, pick_weighted};
+use nomnum_tuning::{RuleKind, Tuning};
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt};
 
 use super::{Mode, Rule, SnarkKind};
 
-/// The mode a level uses: Mixed rotates Multiples → Factors → Primes →
-/// Equals, one per level.
-pub(crate) fn mode_for_level(mode: Mode, level: u32) -> Mode {
-    match mode {
-        Mode::Mixed => [Mode::Multiples, Mode::Factors, Mode::Primes, Mode::Equals]
-            [((level.max(1) - 1) % 4) as usize],
-        m => m,
+/// What a board deals: one rule for every cell, or on a Mixed board a
+/// badge on each cell with the rule that cell must fit, one rule for each
+/// kind the level deals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Rules {
+    One(Rule),
+    Badges(Vec<Rule>),
+}
+
+impl Rules {
+    /// Every rule on the board, in legend order.
+    pub(crate) fn list(&self) -> &[Rule] {
+        match self {
+            Rules::One(rule) => std::slice::from_ref(rule),
+            Rules::Badges(rules) => rules,
+        }
+    }
+
+    /// Whether each cell wears a badge with its own rule.
+    pub(crate) fn badged(&self) -> bool {
+        matches!(self, Rules::Badges(_))
     }
 }
 
-/// A rule for `level` (1-based) of `mode`. The table in MULTIPLES OF n and
-/// the target in FACTORS OF t are drawn by the level's recipe weights; an
-/// Equals target is one the recipe's builders can reach.
-pub(crate) fn rule_for_level(mode: Mode, level: u32, tuning: &Tuning, rng: &mut StdRng) -> Rule {
+/// The rules for `level` (1-based) of `mode`: the mode's own rule, or in
+/// Mixed one rule for each kind the tuning deals at that level, drawn as
+/// that kind's own mode draws it but with a number its badge can show.
+pub(crate) fn rules_for_level(mode: Mode, level: u32, tuning: &Tuning, rng: &mut StdRng) -> Rules {
+    match mode.kind() {
+        Some(kind) => Rules::One(rule_for_level(kind, level, tuning, rng)),
+        None => Rules::Badges(
+            tuning
+                .mixed_kinds(level.max(1))
+                .iter()
+                .map(|&kind| rule_up_to(kind, level, tuning.mixed.badge_max, tuning, rng))
+                .collect(),
+        ),
+    }
+}
+
+/// A rule of `kind` for `level` (1-based). The table in MULTIPLES OF n
+/// and the target in FACTORS OF t are drawn by the level's recipe weights;
+/// an Equals target is one the recipe's builders can reach.
+pub(crate) fn rule_for_level(
+    kind: RuleKind,
+    level: u32,
+    tuning: &Tuning,
+    rng: &mut StdRng,
+) -> Rule {
+    rule_up_to(kind, level, u32::MAX, tuning, rng)
+}
+
+/// [`rule_for_level`], drawing the table in MULTIPLES OF n and the target
+/// in FACTORS OF t from those up to `max` alone. An Equals target never
+/// passes the tuning's `mixed.badge_max` ([`Tuning::validate`] checks).
+fn rule_up_to(kind: RuleKind, level: u32, max: u32, tuning: &Tuning, rng: &mut StdRng) -> Rule {
     let level = level.max(1);
-    match mode_for_level(mode, level) {
-        Mode::Multiples => {
+    let up_to = |choices: Vec<(u32, u32)>| -> Vec<(u32, u32)> {
+        choices.into_iter().filter(|&(n, _)| n <= max).collect()
+    };
+    match kind {
+        RuleKind::Multiples => {
             let (lo, _) = tuning.multiples_range(level);
-            Rule::MultiplesOf(pick_weighted(&tuning.multiples_tables(level), rng).unwrap_or(lo))
+            let tables = up_to(tuning.multiples_tables(level));
+            Rule::MultiplesOf(pick_weighted(&tables, rng).unwrap_or(lo))
         }
-        Mode::Factors => Rule::FactorsOf(
-            pick_weighted(&tuning.factors_targets(level), rng)
+        RuleKind::Factors => Rule::FactorsOf(
+            pick_weighted(&up_to(tuning.factors_targets(level)), rng)
                 .unwrap_or(tuning.factors.fallback_target),
         ),
-        Mode::Primes => Rule::Primes,
-        Mode::Equals | Mode::Mixed => Rule::Equals(equals_target(level, tuning, rng)),
+        RuleKind::Primes => Rule::Primes,
+        RuleKind::Equals => Rule::Equals(equals_target(level, tuning, rng)),
+    }
+}
+
+/// What the box says after a wrong eat of `value`, which misses `rule`.
+/// A badged cell names its badge first, since the same number may fit
+/// another cell's.
+pub(crate) fn wrong_text(rule: &Rule, value: &Value, badged: bool) -> String {
+    let why = rule.explain(value);
+    if badged {
+        format!("{} badge: {why}", rule.badge())
+    } else {
+        why
     }
 }
 

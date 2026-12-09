@@ -64,6 +64,7 @@ pub struct Tuning {
     pub hints: Hints,
     pub marks: Marks,
     pub walls: Walls,
+    pub mixed: Mixed,
     pub recipes: Recipes,
 }
 
@@ -537,6 +538,75 @@ impl Default for Walls {
     }
 }
 
+/// A kind of rule, as Mixed lists the ones its boards deal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleKind {
+    Multiples,
+    Factors,
+    Primes,
+    Equals,
+}
+
+impl RuleKind {
+    pub const ALL: [RuleKind; 4] = [
+        RuleKind::Multiples,
+        RuleKind::Factors,
+        RuleKind::Primes,
+        RuleKind::Equals,
+    ];
+}
+
+/// Mixed: every cell wears a badge with the rule it must fit, and one
+/// board deals several kinds of rule, each with one number for the whole
+/// board (one ×n, one ÷t, one =t).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mixed {
+    /// The kinds a board deals, by level: the first stage starts at
+    /// level 1 and each lasts until the next one's `from_level`. Each
+    /// lists two to four different kinds, in the order the rule line's
+    /// legend shows them.
+    pub stages: Vec<MixedStage>,
+    /// Largest number a badge shows. A badge has room for two digits
+    /// beside a resting sprite, so a Mixed board draws each rule's number
+    /// as that rule's own mode does, from the choices up to this one. The
+    /// defaults leave out only FACTORS OF 100.
+    pub badge_max: u32,
+}
+
+/// The kinds of rule a Mixed board deals from one level on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixedStage {
+    /// First level the stage applies to.
+    pub from_level: u32,
+    pub kinds: Vec<RuleKind>,
+}
+
+impl Default for Mixed {
+    fn default() -> Self {
+        use RuleKind::*;
+        let stage = |from_level, kinds: &[RuleKind]| MixedStage {
+            from_level,
+            kinds: kinds.to_vec(),
+        };
+        Mixed {
+            stages: vec![
+                stage(1, &[Multiples, Equals]),
+                stage(3, &[Multiples, Factors, Equals]),
+                stage(5, &[Multiples, Factors, Primes, Equals]),
+            ],
+            badge_max: MAX_BADGE,
+        }
+    }
+}
+
+/// Fewest and most kinds of rule one Mixed board deals.
+pub const MIXED_KINDS: RangeInclusive<usize> = 2..=4;
+
+/// Largest `mixed.badge_max` [`Tuning::validate`] accepts: two digits.
+pub const MAX_BADGE: u32 = 99;
+
 /// Largest wall share [`Tuning::validate`] accepts. A connected 6×5 board
 /// keeps at least 29 of its 49 inner edges open, so at most 20 (0.41) can
 /// be walls; well below that the board stays a playfield, not a corridor.
@@ -708,6 +778,7 @@ impl Tuning {
             w.density_first <= w.density_max,
             "walls.density_first must not exceed walls.density_max",
         );
+        self.check_mixed(&mut bad);
         bad.extend(self.recipes.problems());
 
         // The formulas only run when the fields they divide or subtract by
@@ -744,6 +815,7 @@ impl Tuning {
                     &format!("primes_max below 2 at level {level}"),
                 );
                 self.check_tables(level, &mut bad);
+                self.check_badges(level, &mut bad);
                 let targets = self.factors_targets(level);
                 need(
                     &mut bad,
@@ -753,6 +825,86 @@ impl Tuning {
             }
         }
         if bad.is_empty() { Ok(()) } else { Err(bad) }
+    }
+
+    /// Checks the Mixed stages: they start at level 1 and run in rising
+    /// order, and each deals two to four different kinds; and that a
+    /// badge's number has two digits at most.
+    fn check_mixed(&self, bad: &mut Vec<String>) {
+        if self.mixed.badge_max > MAX_BADGE {
+            bad.push(format!(
+                "mixed.badge_max must be at most {MAX_BADGE}: a badge has room for two digits"
+            ));
+        }
+        if self.factors.fallback_target > self.mixed.badge_max {
+            bad.push("factors.fallback_target must not exceed mixed.badge_max".to_string());
+        }
+        let stages = &self.mixed.stages;
+        if stages.first().map(|s| s.from_level) != Some(1) {
+            bad.push("mixed.stages must start at level 1".to_string());
+        }
+        if stages
+            .windows(2)
+            .any(|p| p[1].from_level <= p[0].from_level)
+        {
+            bad.push("mixed.stages must start at rising levels".to_string());
+        }
+        for s in stages {
+            let at = format!("mixed.stages from level {}", s.from_level);
+            if !MIXED_KINDS.contains(&s.kinds.len()) {
+                bad.push(format!(
+                    "{at}: deals {} kinds, not {} to {}",
+                    s.kinds.len(),
+                    MIXED_KINDS.start(),
+                    MIXED_KINDS.end()
+                ));
+            }
+            if s.kinds
+                .iter()
+                .enumerate()
+                .any(|(i, k)| s.kinds[..i].contains(k))
+            {
+                bad.push(format!("{at}: a kind is listed twice"));
+            }
+        }
+    }
+
+    /// Checks that every kind a Mixed board deals at `level` has a number
+    /// its badge can show: a table and a fallback up to `mixed.badge_max`
+    /// for Multiples, and Equals targets that never pass it, since an
+    /// Equals target is drawn by what the builders can reach. Factors
+    /// fall back to `factors.fallback_target`, checked once.
+    fn check_badges(&self, level: u32, bad: &mut Vec<String>) {
+        let max = self.mixed.badge_max;
+        for kind in self.mixed_kinds(level) {
+            let ok = match kind {
+                RuleKind::Multiples => {
+                    self.multiples_range(level).0 <= max
+                        && self
+                            .multiples_tables(level)
+                            .iter()
+                            .any(|&(n, w)| n <= max && w > 0)
+                }
+                RuleKind::Equals => self.equals_range(level).1 <= i64::from(max),
+                RuleKind::Factors | RuleKind::Primes => true,
+            };
+            if !ok {
+                bad.push(format!(
+                    "mixed.badge_max leaves {kind:?} no number at level {level}"
+                ));
+            }
+        }
+    }
+
+    /// The kinds of rule a Mixed board deals at `level` (≥ 1), in legend
+    /// order. Empty only for stages [`Tuning::validate`] refuses.
+    pub fn mixed_kinds(&self, level: u32) -> &[RuleKind] {
+        self.mixed
+            .stages
+            .iter()
+            .rev()
+            .find(|s| s.from_level <= level)
+            .map_or(&[], |s| &s.kinds)
     }
 
     /// Points for a correct eat at `level`.
@@ -1000,6 +1152,70 @@ mod tests {
         fails(
             |t| t.factors.target_low_first = 500,
             "factors range is empty",
+        );
+    }
+
+    /// Mixed deals two kinds at first and four from level 5, and a Mixed
+    /// stage the game can't deal is named.
+    #[test]
+    fn mixed_stages_are_checked() {
+        use RuleKind::*;
+        let t = Tuning::default();
+        let counts: Vec<usize> = (1..=8).map(|l| t.mixed_kinds(l).len()).collect();
+        assert_eq!(counts, [2, 2, 3, 3, 4, 4, 4, 4]);
+        assert_eq!(t.mixed_kinds(99), RuleKind::ALL);
+
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(
+            |t| t.mixed.stages.clear(),
+            "mixed.stages must start at level 1",
+        );
+        fails(
+            |t| t.mixed.stages[0].from_level = 2,
+            "mixed.stages must start at level 1",
+        );
+        fails(
+            |t| t.mixed.stages[2].from_level = 3,
+            "mixed.stages must start at rising levels",
+        );
+        fails(
+            |t| t.mixed.stages[0].kinds = vec![Primes],
+            "deals 1 kinds, not 2 to 4",
+        );
+        fails(
+            |t| t.mixed.stages[2].kinds.push(Primes),
+            "deals 5 kinds, not 2 to 4",
+        );
+        fails(
+            |t| t.mixed.stages[1].kinds = vec![Factors, Factors],
+            "a kind is listed twice",
+        );
+        fails(
+            |t| t.mixed.badge_max = 100,
+            "mixed.badge_max must be at most 99",
+        );
+        // Too small for the Equals targets a level reaches, or for every
+        // table of a level.
+        fails(
+            |t| t.mixed.badge_max = 40,
+            "mixed.badge_max leaves Equals no number at level",
+        );
+        fails(
+            |t| {
+                t.mixed.stages[0].kinds = vec![Multiples, Primes];
+                t.mixed.badge_max = 1;
+                t.factors.fallback_target = 1;
+            },
+            "mixed.badge_max leaves Multiples no number at level 1",
+        );
+        fails(
+            |t| t.factors.fallback_target = 120,
+            "factors.fallback_target must not exceed mixed.badge_max",
         );
     }
 
