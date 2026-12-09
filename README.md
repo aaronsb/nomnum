@@ -69,6 +69,8 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | `--autoplay` | Let the computer play, game after game, until you press a key; then you are at the title screen. Works with `--mode`, `--level` and `--seed` |
 | `--dump-sfx <dir>` | Write every sound effect and tune as a WAV file, plus 30 s of the ambience and 3 minutes of one level's music, then exit |
 
+**Meet the Snarks**, on the main menu after "How to play", is a field guide to everything that moves on the board. Every kind of Snark walks an empty board, one of them wearing each extra trick's badge, with the Reviver floating by, the Helper's friend wandering about and the power-ups on a shelf along the bottom. Steer the magnifying glass over one with the arrows and press Enter to read its field notes: how fast it moves, when it first turns up, what it can learn and how to beat it, all from the game's own numbers. Esc closes the notes, and again goes back to the menu.
+
 "Difficulty" in Settings picks Normal, Hard or Extra hard. Hard gives the Snarks their extra tricks sooner and brings the Reviver, which un-eats numbers; on Extra hard the tricks come sooner still, and a wrong answer hatches into a Snark a few seconds after you step off it. The mode screen shows the difficulty, and each high score says which one it was played on.
 
 Leave the title or a menu screen alone for 30 seconds and the computer plays a short demo game, with the sound effects off; press any key to get back to where you were.
