@@ -39,7 +39,17 @@ pub struct Cli {
 }
 
 /// Mode names on the command line, matching `Mode::ALL`.
-const MODE_NAMES: [&str; 5] = ["multiples", "factors", "primes", "equals", "mixed"];
+const MODE_NAMES: [&str; 9] = [
+    "multiples",
+    "factors",
+    "primes",
+    "equals",
+    "mixed",
+    "addition",
+    "subtraction",
+    "multiplication",
+    "division",
+];
 
 fn mode_parser() -> impl TypedValueParser<Value = Mode> {
     PossibleValuesParser::new(MODE_NAMES).map(|s| {
@@ -83,6 +93,21 @@ mod tests {
             let cli = Cli::try_parse_from(["nomnum", "--mode", &name]).unwrap();
             assert_eq!(cli.mode, Some(mode));
         }
+    }
+
+    /// The operation modes take their own names on the command line.
+    #[test]
+    fn parses_the_operation_modes() {
+        for (name, mode) in [
+            ("addition", Mode::Addition),
+            ("subtraction", Mode::Subtraction),
+            ("multiplication", Mode::Multiplication),
+            ("division", Mode::Division),
+        ] {
+            let cli = Cli::try_parse_from(["nomnum", "--mode", name, "--level", "3"]).unwrap();
+            assert_eq!(cli.mode, Some(mode), "{name}");
+        }
+        assert!(Cli::try_parse_from(["nomnum", "--mode", "add"]).is_err());
     }
 
     #[test]

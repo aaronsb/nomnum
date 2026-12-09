@@ -593,6 +593,59 @@ mod tests {
         }
     }
 
+    /// An operation mode's rule line, and its level intro, show its badge
+    /// and the rule naming its operation; the board's labels use that
+    /// operation. The Addition game's play screen is a snapshot.
+    #[test]
+    fn live_operation_games() {
+        use crate::game::{Action, GameConfig};
+        use crate::gfx::{ColorDepth, Palette};
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let st = UiStyle::new(Theme::Color);
+        let ctx = PlayCtx {
+            layout: LAYOUT,
+            palette: &palette,
+            time: 0.0,
+            smooth: true,
+            border_seed: None,
+            sound_note: None,
+            notice: None,
+            name_entry: None,
+            style: &st,
+        };
+        for (mode, verb) in [
+            (Mode::Addition, "ADD TO MAKE"),
+            (Mode::Subtraction, "TAKE AWAY TO MAKE"),
+            (Mode::Multiplication, "MULTIPLY TO MAKE"),
+            (Mode::Division, "DIVIDE TO MAKE"),
+        ] {
+            let mut game = Game::new(GameConfig {
+                mode,
+                start_level: 3,
+                seed: 7,
+                grid_w: LAYOUT.grid_w,
+                grid_h: LAYOUT.grid_h,
+                tuning: nomnum_tuning::Tuning::default(),
+                hints: true,
+                difficulty: crate::game::Challenge::Normal,
+            });
+            let rule = game.rules()[0];
+            let line = format!("{} {}", rule.badge(), rule.title());
+            assert!(rule.title().starts_with(verb), "{line}");
+            let intro = draw(80, 24, |area, buf| render_play(area, buf, &game, &ctx));
+            // In the intro's box, below the rule line, which shows it too.
+            let boxed = intro.lines().skip(2).any(|r| r.contains(&line));
+            assert!(boxed, "{mode:?} intro\n{intro}");
+            game.handle(Action::Continue);
+            let text = draw(80, 24, |area, buf| render_play(area, buf, &game, &ctx));
+            let rows: Vec<&str> = text.lines().collect();
+            assert!(rows[1].contains(&line), "{mode:?}\n{text}");
+            if mode == Mode::Addition {
+                assert_snapshot("play_addition", &text);
+            }
+        }
+    }
+
     /// A new level's board colours land with its intro: behind "Level N"
     /// the board is already in level N's scheme, and level 1 is scheme 0.
     #[test]

@@ -25,17 +25,22 @@ pub fn render(
         buf,
         vec![Line::styled("High scores", st.title)],
     );
-    let tabs: Vec<Span> = Mode::ALL
-        .into_iter()
-        .flat_map(|m| {
-            let style = if m == mode { st.selected } else { st.dim };
-            [
-                Span::styled(format!(" {} ", m.name()), style),
-                Span::raw(" "),
-            ]
-        })
-        .collect();
-    centered_lines(row(area, 3), buf, vec![Line::from(tabs)]);
+    // A row of tabs for the rule modes and one for the operation modes,
+    // since all nine side by side pass 80 columns.
+    for (dy, operation) in [(3, false), (4, true)] {
+        let tabs: Vec<Span> = Mode::ALL
+            .into_iter()
+            .filter(|m| m.is_operation() == operation)
+            .flat_map(|m| {
+                let style = if m == mode { st.selected } else { st.dim };
+                [
+                    Span::styled(format!(" {} ", m.name()), style),
+                    Span::raw(" "),
+                ]
+            })
+            .collect();
+        centered_lines(row(area, dy), buf, vec![Line::from(tabs)]);
+    }
 
     let mut lines = vec![
         Line::styled(
@@ -72,7 +77,7 @@ pub fn render(
     }
     let body = centered(area, 60, lines.len() as u16);
     let body = Rect {
-        y: area.y + 5,
+        y: area.y + 6,
         ..body
     }
     .intersection(area);
