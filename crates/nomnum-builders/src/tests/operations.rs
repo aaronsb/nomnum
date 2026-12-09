@@ -176,11 +176,11 @@ fn table_fact(op: Op, e: &Expr, tables: &[i64], most: i64) -> bool {
     }
 }
 
-/// Multiplication and Division grow the same way, by their tables: ×2 ×5
-/// ×10 on levels 1 and 2, then ×3 and ×4, then up to ×9, then ×11 and
-/// ×12 and a two-digit number times, or answer over, a one-digit one.
-/// Every cell, right or wrong, keeps to the level's tables: a × times 10
-/// at most, a ÷ by one of them.
+/// Multiplication and Division grow the same way, by their tables: ×2 ×3
+/// ×4 ×5 ×10 on levels 1 and 2, then ×6 ×9 and ×11 join, then every table
+/// to ×11, then ×12 and a two-digit number times, or answer over, a
+/// one-digit one. Every cell, right or wrong, keeps to the level's
+/// tables: a × times 10 at most, a ÷ by one of them.
 #[test]
 fn times_and_division_grow_by_their_tables() {
     for (op, most) in [(Op::Mul, 10), (Op::Div, 10)] {
@@ -194,15 +194,15 @@ fn times_and_division_grow_by_their_tables() {
                 }
             }
         };
-        keeps(1..=2, &[2, 5, 10]);
-        keeps(3..=4, &[2, 3, 4, 5, 10]);
-        keeps(5..=7, &[2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        keeps(1..=2, &[2, 3, 4, 5, 10]);
+        keeps(3..=4, &[2, 3, 4, 5, 6, 9, 10, 11]);
+        keeps(5..=7, &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
         let late = cells_at(op, 9);
-        let elevens = late
+        let twelves = late
             .iter()
-            .filter(|(_, e, c)| *c && table_fact(op, e, &[11, 12], 12))
+            .filter(|(_, e, c)| *c && table_fact(op, e, &[12], 12))
             .count();
-        assert!(elevens > 0, "{op:?}: ×11 and ×12 by level 9");
+        assert!(twelves > 0, "{op:?}: ×12 by level 9");
         let big = late
             .iter()
             .filter(|(_, e, c)| {
@@ -217,26 +217,184 @@ fn times_and_division_grow_by_their_tables() {
     }
 }
 
-/// A + or − board shows at least five different right answers at every
-/// level, not one sum over and over: the target is drawn for variety.
+type Counts = std::collections::BTreeMap<i64, u32>;
+
+/// How often each target comes up in `n` draws at `level`.
+fn target_counts(op: Op, level: u32, n: u64) -> Counts {
+    let mut counts = Counts::new();
+    for seed in 0..n {
+        *counts
+            .entry(operation_target(op, level, &T, &mut rng(seed)))
+            .or_default() += 1;
+    }
+    counts
+}
+
+/// The share of the draws in `counts` whose target satisfies `f`.
+fn share(counts: &Counts, f: impl Fn(i64) -> bool) -> f64 {
+    let all: u32 = counts.values().sum();
+    let hit: u32 = counts.iter().filter(|(t, _)| f(**t)).map(|(_, c)| *c).sum();
+    f64::from(hit) / f64::from(all)
+}
+
+/// Whether `t` is a product of the 2 3 4 5 or 10 table and a number to
+/// 10, as every board of the first stage is.
+fn small_table_product(t: i64) -> bool {
+    [2, 3, 4, 5, 10]
+        .into_iter()
+        .any(|n| t % n == 0 && (2..=10).contains(&(t / n)))
+}
+
+/// Multiplication targets follow the tables' weights, not the most
+/// composite numbers: asking for variety once piled 91% of the first
+/// stage onto 20, 30 and 40, and left the ×6 to ×9 tables 1% of the
+/// fifth stage (their weights ask for a quarter) and ×11 none of the
+/// eighth.
 #[test]
-fn sums_and_differences_vary() {
-    for op in [Op::Add, Op::Sub] {
+fn multiplication_targets_follow_the_tables() {
+    let first = target_counts(Op::Mul, 1, 2000);
+    let round = share(&first, |t| [20, 30, 40].contains(&t));
+    assert!(round < 0.4, "20, 30 and 40 are {round:.2} of level 1");
+    assert!(first.len() >= 15, "level 1 draws only {first:?}");
+    // The products only the newer tables make: ×6 to ×9 and ×11.
+    for level in [3, 5] {
+        let counts = target_counts(Op::Mul, level, 2000);
+        let new = share(&counts, |t| !small_table_product(t));
+        assert!(new >= 0.1, "×6 to ×11 are {new:.2} of level {level}");
+    }
+    // Level 8 turns to the two-digit products, ×12 and ×11 among them,
+    // the odd multiples of 11 too (33, 55, 77, 99: few right answers
+    // each, so they come up only when a board's eight draws find no
+    // varied target).
+    let eighth = target_counts(Op::Mul, 8, 20_000);
+    let odd_elevens: Vec<_> = eighth
+        .keys()
+        .filter(|t| **t % 11 == 0 && (**t / 11) % 2 == 1)
+        .collect();
+    assert!(!odd_elevens.is_empty(), "no odd ×11 at level 8: {eighth:?}");
+    assert!(eighth.keys().any(|t| t % 12 == 0 && t / 12 > 10), "×12");
+    assert!(eighth.keys().any(|t| t % 11 == 0 && t / 11 > 10), "11×11");
+}
+
+/// Division turns the same tables round: every table of the level is a
+/// divisor of its right answers, the new ones included, and by level 8
+/// ÷11 and ÷12 turn up, ÷11 over an odd answer too.
+#[test]
+fn division_uses_every_table_of_the_level() {
+    let divisors = |level: u32| -> Counts {
+        let mut seen = Counts::new();
+        for (_, e, correct) in cells_at(Op::Div, level) {
+            if correct {
+                *seen.entry(pair(&e).1).or_default() += 1;
+            }
+        }
+        seen
+    };
+    for (level, tables) in [
+        (1, vec![2, 3, 4, 5, 10]),
+        (3, vec![2, 3, 4, 5, 6, 9, 10, 11]),
+        (5, vec![2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+    ] {
+        let seen = divisors(level);
+        for n in tables {
+            assert!(seen.contains_key(&n), "level {level}: no ÷{n} in {seen:?}");
+        }
+    }
+    let late = cells_at(Op::Div, 8);
+    for d in [11, 12] {
+        assert!(
+            late.iter().any(|(_, e, c)| *c && pair(e).1 == d),
+            "no right ÷{d} at level 8"
+        );
+    }
+    assert!(
+        late.iter().any(|(_, e, c)| {
+            let (a, d) = pair(e);
+            *c && d == 11 && (a / d) % 2 == 1
+        }),
+        "no right ÷11 over an odd answer at level 8"
+    );
+    // ÷6 to ÷9 are a fair part of level 5's right answers, as their
+    // tables are of its Multiplication.
+    let five = divisors(5);
+    let new = share(&five, |d| (6..=9).contains(&d));
+    assert!(new >= 0.2, "÷6 to ÷9 are {new:.2} of level 5: {five:?}");
+}
+
+/// What a stage's `answers` say is what its targets draw: the stage's
+/// heaviest builders reach every target in the range, and 2,000 draws
+/// land on every one of them. (A range with a hole, as Addition's 11 to
+/// 30 once had at 17 to 19, states targets it never draws, since few
+/// builders reach them with five right answers.)
+#[test]
+fn stated_answers_are_the_targets_drawn() {
+    for op in [Op::Add, Op::Sub, Op::Div] {
+        for stage in ops::stages(op, &T) {
+            let a = stage.answers.expect("answers");
+            let at = stage.from_level;
+            let ctx = ops::Ctx::new(op, at, &T);
+            let range: BTreeSet<i64> = (i64::from(a.min)..=i64::from(a.max)).collect();
+            for t in &range {
+                assert!(
+                    ops::variety(*t, &ctx).is_some(),
+                    "{op:?} from level {at}: the heaviest builders miss {t}"
+                );
+            }
+            let drawn: BTreeSet<i64> = target_counts(op, at, 2000).into_keys().collect();
+            assert_eq!(drawn, range, "{op:?} from level {at}: drawn and stated");
+        }
+    }
+}
+
+/// The different right answers a board shows.
+fn right_labels(cells: &[(Expr, bool)]) -> usize {
+    cells
+        .iter()
+        .filter(|(_, c)| *c)
+        .map(|(e, _)| e.label())
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+/// A + − or ÷ board shows at least five different right answers at every
+/// level, not one sum over and over: the target is drawn for variety. A ×
+/// board does too from level 8, but for the odd multiples of ×11 (33, 55,
+/// 77, 99, two to four right answers each and rare); before that a target
+/// has at most four (a table fact has two ways round, and no product has
+/// more than two factor pairs of a table and a number to 10), so the
+/// least a × board shows there is two, never the one label of `2×2` or
+/// `7×7`.
+#[test]
+fn boards_show_different_right_answers() {
+    let mut late = (0, 0);
+    for op in OPS {
         for level in 1..=20 {
             for seed in 0..20 {
                 let (t, cells) = board(op, level, seed);
-                let right: HashSet<String> = cells
-                    .iter()
-                    .filter(|(_, c)| *c)
-                    .map(|(e, _)| e.label())
-                    .collect();
-                assert!(
-                    right.len() >= 5,
-                    "{op:?} level {level}, {t}: only {right:?}"
-                );
+                // The target's right answers, and what the board shows of them.
+                let ways = ops::variety(t, &ops::Ctx::new(op, level, &T)).unwrap_or(0);
+                let n = right_labels(&cells);
+                if op != Op::Mul {
+                    assert!(ways >= 5, "{op:?} level {level}, {t}: {ways} ways");
+                    assert!(n >= 5, "{op:?} level {level}, {t}: only {n}");
+                    continue;
+                }
+                assert!(ways >= 2 && n >= 2, "{op:?} level {level}, {t}: {n}");
+                if level < 8 {
+                    assert!(ways <= 4 && n <= 4, "{op:?} level {level}, {t}: {n}");
+                } else {
+                    late.0 += 1;
+                    late.1 += usize::from(n >= 5 && ways >= 5);
+                }
             }
         }
     }
+    assert!(
+        late.1 * 100 >= late.0 * 95,
+        "{} of {} boards",
+        late.1,
+        late.0
+    );
 }
 
 /// The average target over many draws at `level`.
@@ -324,14 +482,16 @@ fn the_design_examples() {
     wrong(Op::Add, 1, 12, "7+6");
     wrong(Op::Mul, 5, 24, "4×7");
     wrong(Op::Div, 5, 6, "35÷5");
-    // A carry slip, ten out, and a wrong division fact.
-    wrong(Op::Add, 5, 42, "27+5");
+    // A carry slip (37+5 is 42, read as 32), a borrow slip (30−19 is 11,
+    // read as 21) and a wrong division fact.
+    wrong(Op::Add, 5, 32, "37+5");
+    wrong(Op::Sub, 5, 21, "30−19");
     wrong(Op::Div, 5, 6, "42÷6");
 }
 
 /// Every slip turns up, each the kind it says: a near miss is one number
 /// off by one or two, or a dividend a divisor or two out; a carry slip is
-/// ten out and carries or borrows, in + and − only, from the second stage;
+/// ten over (+) or under (−) and carries or borrows, in + and − only, from the second stage;
 /// a wrong fact divides a right answer's dividend by another number, in ÷
 /// only.
 #[test]
@@ -361,7 +521,10 @@ fn each_slip_keeps_its_operation() {
                             assert!(matches!(op, Op::Add | Op::Sub), "{e}");
                             assert!(ctx.tier >= 2, "{e} at level {level}");
                             assert!(equals::carries(&e), "{e}");
-                            assert_eq!((v - t).abs(), 10, "{e} for {t}");
+                            // Only one way is a slip: + dropped a carry (a
+                            // ten over), − made no borrow (a ten under).
+                            let ten = if op == Op::Add { 10 } else { -10 };
+                            assert_eq!(v - t, ten, "{e} for {t}");
                         }
                         // x is a right answer's dividend: x ÷ (x/t) is t.
                         Slip::WrongFact => {

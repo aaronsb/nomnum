@@ -1731,7 +1731,12 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 10] = [
 /// Digests of [`DIGEST_GAMES`], 3600 frames each. The tenth, an Addition
 /// game from level 3, was added with the operation modes; the other nine
 /// kept their digests, since the operation modes leave the other modes'
-/// rules, boards and random streams as they were. Seven were recorded
+/// rules, boards and random streams as they were. The tenth was recorded
+/// again when a carry slip went one way only (+ ten over, − ten under)
+/// and a target became the first draw with enough right answers instead
+/// of the best of eight, which moves the Addition board and its random
+/// stream; the first nine and every board-blind digest stayed as they
+/// were. Seven were recorded
 /// again when gates, pockets, power-ups and the bonus dash came at level
 /// 4 (`gates.from_level`): every game that plays level 4 or above moved,
 /// since a pocket's walls and shut gates turn the bots and the Snarks,
@@ -1794,7 +1799,7 @@ const DIGESTS: [u64; 10] = [
     0xb162_b4df_340a_0f69,
     0x26e5_f2ed_7097_9e7e,
     0x616b_46b5_3e68_2684,
-    0xee50_5a3e_58b6_efa4,
+    0xff51_56e1_beab_011a,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {

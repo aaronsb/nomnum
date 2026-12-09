@@ -364,17 +364,23 @@ pub struct Operations {
     /// `4×7` for 24, `35÷5` for 6.
     pub near_miss: u32,
     /// A sum or difference that is right only with a carry or borrow
-    /// slip, ten out: `27+5` for 42. Only from a recipe stage of tier 2
-    /// on: a first stage keeps to small facts.
+    /// slip, a ten out: for Addition a sum a ten over the target, its
+    /// carry dropped (`37+5` is 42, read as 32); for Subtraction a
+    /// difference a ten under it, its borrow not made (`30−19` is 11,
+    /// read as 21). Only from a recipe stage of tier 2 on: a first stage
+    /// keeps to small facts.
     pub carry_slip: u32,
     /// A right answer's dividend over another divisor, a wrong division
     /// fact: `42÷6` for 6.
     pub wrong_fact: u32,
     /// Fewest different right answers a target should have among its
-    /// stage's builders. A target with fewer is redrawn a few times, and
-    /// failing that the draw with the most stands; a times-table stage
-    /// with only ×2 ×5 ×10 has at most four for any target, so there the
-    /// best of the draws stands.
+    /// stage's builders. A target with fewer is redrawn a few times (the
+    /// first draw with enough stands); failing that, the first with at
+    /// least two stands, which drops only the one-label boards such as
+    /// 2×2. A Multiplication target has at most four right answers
+    /// before level 8 (a table fact has two ways round, and a product
+    /// has two factor pairs of a table and a number to 10 at most), so
+    /// those stages settle for the second rule.
     pub variety: u32,
 }
 
@@ -384,7 +390,7 @@ impl Default for Operations {
             near_miss: 4,
             carry_slip: 2,
             wrong_fact: 3,
-            variety: 6,
+            variety: 5,
         }
     }
 }
@@ -1494,8 +1500,8 @@ mod tests {
 
     /// The operation modes grow by level: their answers and tables never
     /// shrink from one level to the next, and the times tables come in as
-    /// the design says: ×2 ×5 ×10, then ×3 ×4, then up to ×9, then ×11
-    /// and ×12.
+    /// the design says: ×2 ×3 ×4 ×5 ×10, then ×6 ×9 ×11, then every table
+    /// to ×11, then ×12, each stage weighing its newest tables most.
     #[test]
     fn operation_recipes_grow_by_level() {
         let t = Tuning::default();
@@ -1522,15 +1528,23 @@ mod tests {
             s.tables.iter().map(|(n, _)| *n).collect()
         };
         for stages in [&t.recipes.multiplication, &t.recipes.division] {
-            assert_eq!(tables(stages, 1), [2, 5, 10]);
-            assert_eq!(tables(stages, 2), [2, 5, 10]);
-            assert_eq!(tables(stages, 3), [2, 3, 4, 5, 10]);
-            assert_eq!(tables(stages, 5), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+            assert_eq!(tables(stages, 1), [2, 3, 4, 5, 10]);
+            assert_eq!(tables(stages, 2), [2, 3, 4, 5, 10]);
+            assert_eq!(tables(stages, 3), [2, 3, 4, 5, 6, 9, 10, 11]);
+            assert_eq!(tables(stages, 5), (2..=11).collect::<Vec<_>>());
             assert_eq!(tables(stages, 8), (2..=12).collect::<Vec<_>>());
+            let weight = |level, n| {
+                let s = Recipes::stage(stages, level).unwrap();
+                s.tables.iter().find(|(m, _)| *m == n).unwrap().1
+            };
+            assert_eq!([2, 3, 4, 5, 10].map(|n| weight(1, n)), [1; 5]);
+            assert_eq!([6, 9, 11].map(|n| weight(3, n)), [3; 3]);
+            assert_eq!([5, 7, 8].map(|n| weight(5, n)), [1, 3, 3]);
+            assert_eq!([6, 11, 12].map(|n| weight(8, n)), [2, 2, 3]);
         }
-        // Small sums first: level 1 asks for 6 to 14.
+        // Small sums first: level 1 asks for 8 to 14.
         let first = Recipes::stage(&t.recipes.addition, 1).unwrap();
-        assert_eq!(first.answers, Some(Span::new(6, 14)));
+        assert_eq!(first.answers, Some(Span::new(8, 14)));
     }
 
     #[test]

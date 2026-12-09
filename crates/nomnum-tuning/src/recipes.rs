@@ -320,13 +320,13 @@ fn addition() -> Vec<Stage> {
             1,
             &[("add_facts", 3), ("make_ten", 2), ("near_doubles", 2)],
         )
-        .with_answers(6, 14),
+        .with_answers(8, 14),
         Stage::new(
             3,
             2,
             &[("make_ten", 4), ("add_facts", 2), ("near_doubles", 1)],
         )
-        .with_answers(11, 30),
+        .with_answers(11, 16),
         Stage::new(
             5,
             3,
@@ -389,19 +389,20 @@ fn tables(w: impl Fn(u32) -> u32) -> Vec<(u32, u32)> {
 }
 
 /// The times tables by stage, shared by Multiplication and Division: ×2
-/// ×5 ×10, then ×3 and ×4 join, then up to ×9, then ×11 and ×12. Each
-/// stage weighs its newest tables most. The stages have no builders yet.
+/// ×3 ×4 ×5 ×10, then ×6 ×9 and ×11 join, then every table to ×11, then
+/// ×12. Each stage weighs its newest tables most. The stages have no
+/// builders yet.
 fn table_stages() -> [Stage; 4] {
     let at = |from_level, w: fn(u32) -> u32, times_max| {
         Stage::new(from_level, 1, &[]).with_tables(&tables(w), times_max)
     };
     [
-        at(1, |n| u32::from([2, 5, 10].contains(&n)), 10),
+        at(1, |n| u32::from([2, 3, 4, 5, 10].contains(&n)), 10),
         at(
             3,
             |n| match n {
-                3 | 4 => 3,
-                2 | 5 | 10 => 1,
+                6 | 9 | 11 => 3,
+                2..=5 | 10 => 1,
                 _ => 0,
             },
             10,
@@ -409,9 +410,9 @@ fn table_stages() -> [Stage; 4] {
         at(
             5,
             |n| match n {
-                6..=9 => 3,
-                3 | 4 => 2,
-                2 | 5 | 10 => 1,
+                7 | 8 => 3,
+                6 | 9 | 11 => 2,
+                2..=5 | 10 => 1,
                 _ => 0,
             },
             10,
@@ -419,8 +420,8 @@ fn table_stages() -> [Stage; 4] {
         at(
             8,
             |n| match n {
-                11 | 12 => 3,
-                6..=9 => 2,
+                12 => 3,
+                11 | 6..=9 => 2,
                 _ => 1,
             },
             MAX_TABLE,
@@ -459,7 +460,7 @@ fn division() -> Vec<Stage> {
             4,
             &[("divide_big", 3), ("divide_table", 2), ("division_fact", 1)],
         )
-        .with_answers(6, 25),
+        .with_answers(10, 25),
     ]
 }
 

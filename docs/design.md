@@ -24,7 +24,7 @@ The board is a grid of cells, each holding a number or an expression. It is 6 co
 | Mixed | ×7 MULTIPLES OF 7 · ÷36 FACTORS OF 36, a legend of the badges on the board | 21 wearing ×7, 9 wearing ÷36 | two kinds of badge at first, four from level 5 (see below); each kind as its own mode |
 | Addition | ADD TO MAKE 12 | 7+5, 9+3 | small facts, then crossing a ten, then two digits plus one, then two plus two (see Operation modes) |
 | Subtraction | TAKE AWAY TO MAKE 7 | 15−8, 12−5 | facts within 20, then borrowing, then two digits take away one or two |
-| Multiplication | MULTIPLY TO MAKE 24 | 3×8, 4×6 | the 2, 5 and 10 tables, then 3 and 4, then up to 9, then 11 and 12 and two digits times one |
+| Multiplication | MULTIPLY TO MAKE 24 | 3×8, 4×6 | the 2, 3, 4, 5 and 10 tables, then 6, 9 and 11, then every table to 11, then 12 and two digits times one |
 | Division | DIVIDE TO MAKE 6 | 30÷5, 42÷7 | the inverse facts, growing as Multiplication's tables do, then a two-digit answer |
 
 **Board generation.** About 40% of cells are correct, with at least 7 correct per 30 cells (scale for larger boards). Problem builders make every cell: a builder takes the target, a difficulty tier and a random stream, and returns a right answer or a wrong one built to tempt, each checked by evaluation before it is used. Equals expressions use whole numbers only: no step below zero, ÷ and ½ only when they come out even. Labels must fit in 9 columns. The rule, the board and the values a Scrambler leaves draw from a random stream of their own, seeded from the game seed, so how boards are made never shifts the Snarks.
@@ -50,8 +50,8 @@ Their recipes (`recipes.addition`, `subtraction`, `multiplication`, `division` i
 
 | Mode | From level | Targets | Builders, by weight |
 |---|---|---|---|
-| Addition | 1 | 6–14 | facts `7+5` (two numbers 2–10) 3, make-ten `7+3` 2, near doubles `6+7` 2 |
-| | 3 | 11–30 | make-ten crossing a ten `8+7`, `17+5` 4, facts 2, near doubles 1 |
+| Addition | 1 | 8–14 | facts `7+5` (two numbers 2–10) 3, make-ten `7+3` 2, near doubles `6+7` 2 |
+| | 3 | 11–16 | make-ten crossing a ten `8+7` 4, facts 2, near doubles 1 |
 | | 5 | 25–70 | two digits plus one `34+7`, crossing a ten or not, 4; make-ten 2; near doubles 1 |
 | | 8 | 40–99 | two digits plus two `47+38` 4, two plus one 2, make-ten 1, near doubles 1 |
 | | 11 | 60–150 | two plus two 4, two plus one 1, near doubles 1 |
@@ -59,18 +59,20 @@ Their recipes (`recipes.addition`, `subtraction`, `multiplication`, `division` i
 | | 3 | 5–30 | two digits take away one `43−7`, borrowing or not, 4; facts 2; subtract-to-target `30−6` 2 |
 | | 5 | 10–60 | two digits take away two `72−38` 4, two take away one 2, subtract-to-target 1 |
 | | 8 | 15–85 | two take away two 4, two take away one 1, subtract-to-target 1 |
-| Multiplication | 1 | ×2 ×5 ×10, times 2–10 | table facts `5×4` |
-| | 3 | ×3 ×4 join, weighing 3 to the others' 1 | table facts |
-| | 5 | ×2 to ×10, ×6 to ×9 weighing most | table facts |
-| | 8 | ×2 to ×12, ×11 and ×12 weighing most, times 2–12 | table facts 3, two digits times one `13×4` 3, the Equals times fact 1 |
-| Division | 1 | answers 2–10, ÷2 ÷5 ÷10 | table facts turned round `30÷5` |
-| | 3 | answers 2–10, ÷3 ÷4 join | table facts |
-| | 5 | answers 2–10, ÷2 to ÷10 | table facts 3, the Equals division fact 1 |
-| | 8 | answers 6–25, ÷2 to ÷12 | a two-digit answer `84÷4` 3, table facts 2, the Equals division fact 1 |
+| Multiplication | 1 | ×2 ×3 ×4 ×5 ×10, times 2–10, all weighing 1 | table facts `5×4` |
+| | 3 | ×6 ×9 ×11 join, weighing 3 to the others' 1 | table facts |
+| | 5 | ×7 ×8 join; ×2 to ×11, ×7 ×8 weighing 3, ×6 ×9 ×11 2, the rest 1 | table facts |
+| | 8 | ×12 joins; ×2 to ×12, ×12 weighing 3, ×6 to ×9 and ×11 2, the rest 1, times 2–12 | table facts 3, two digits times one `13×4` 3, the Equals times fact 1 |
+| Division | 1 | answers 2–10, ÷2 ÷3 ÷4 ÷5 ÷10 | table facts turned round `30÷5` |
+| | 3 | answers 2–10, ÷6 ÷9 ÷11 join | table facts |
+| | 5 | answers 2–10, ÷2 to ÷11 | table facts 3, the Equals division fact 1 |
+| | 8 | answers 10–25, ÷2 to ÷12 | a two-digit answer `84÷4` 3, table facts 2, the Equals division fact 1 |
 
-Make-ten, near doubles, subtract-to-target and the times and division facts are the Equals builders, used as they are because each already makes one operation; the rest are builders of their own. Subtract-to-target waits for level 3, since it takes away from as high as 22, and the Equals times fact for level 8, since it runs to ×12. A target is redrawn, up to eight times, until the stage's heaviest builders all reach it and the stage's builders have at least six different right answers for it (`operations.variety`); failing that, the draw with the most stands. So an Addition board does not ask for 28, whose right answers on level 3 are little more than `19+9`, and a times-table board of the 2, 5 and 10 tables, where no target has more than four, takes the best of its draws.
+Make-ten, near doubles, subtract-to-target and the times and division facts are the Equals builders, used as they are because each already makes one operation; the rest are builders of their own. Subtract-to-target waits for level 3, since it takes away from as high as 22, and the Equals times fact for level 8, since it runs to ×12. A target is redrawn, up to eight times, until the stage's heaviest builders all reach it, and the first draw whose builders have at least five different right answers for it (`operations.variety`) stands; failing that, the first reached with at least two stands, which drops only the one-label boards (`2×2`, `7×7`). It takes the first that suffices, not the best: the most varied target is a highly composite one, and always taking it once piled nine boards in ten of Multiplication's first stage onto 20, 30 and 40 and left the new tables their products 1% of a draw. So an Addition board does not ask for 28, whose right answers are little more than `19+9`. Each stage's `answers` are the targets it draws, every one: the heaviest builders reach all of them and each has five right answers or more (Addition from level 3 stops at 16 for that reason, since 17 to 19 have fewer than five and 19 and 29 no make-ten at all; Division from level 8 starts at 10, where the two-digit answers begin).
 
-A wrong answer keeps the operation and the shape of its builder's right ones, with one slip (weights in `operations`): a near miss, one number off by one or two (`7+6` for 12, `4×7` for 24), or for ÷ the number divided off by the divisor once or twice, a neighbouring fact (`35÷5` for 6); a carry or borrow slip, a sum or difference ten out that carries or borrows (`27+5` for 42), from level 3 on; and for ÷ a wrong division fact, a right answer's number divided by another (`42÷6` for 6). A slip stands only if the result is one of its builder's own right answers for what it is worth, so it keeps to the level's numbers: `6×4` is no near miss on a board of the 2, 5 and 10 tables. It lands between a third of the target and about twice it, as in Equals. No step goes below zero, and every ÷ comes out whole.
+Every Addition, Subtraction and Division board shows at least five different right answers, at every level. A Multiplication board cannot before level 8: a table fact has two ways round and no product has more than two factor pairs of a table and a number to 10, so its targets have at most four right answers, and the least a board shows is two. From level 8, the two-digit products add many, and all but the odd multiples of ×11 (33, 55, 77 and 99, with two to four) have five or more; those come up rarely, only when a board's eight draws find no varied target.
+
+A wrong answer keeps the operation and the shape of its builder's right ones, with one slip (weights in `operations`): a near miss, one number off by one or two (`7+6` for 12, `4×7` for 24), or for ÷ the number divided off by the divisor once or twice, a neighbouring fact (`35÷5` for 6); a carry or borrow slip, from level 3 on, in one direction each: for Addition a sum a ten over the target whose carry was dropped (`37+5` is 42, read as 32), for Subtraction a difference a ten under whose borrow was not made (`30−19` is 11, read as 21); and for ÷ a wrong division fact, a right answer's number divided by another (`42÷6` for 6). A slip stands only if the result is one of its builder's own right answers for what it is worth, so it keeps to the level's numbers: `6×4` is no near miss on a board of the 2, 3, 4, 5 and 10 tables. It lands between a third of the target and about twice it, as in Equals. No step goes below zero, and every ÷ comes out whole.
 
 **The rule line** is a legend of the rules on the board, each after its badge, in its badge colour: `×7 MULTIPLES OF 7 · ÷36 FACTORS OF 36`. It takes the widest form that fits the line: every rule in full; then each rule's name without the number its badge already shows (`×12 MULTIPLES · ÷96 FACTORS · P PRIMES · =60 EQUALS`); then the badges alone. On the 60-column line of an 80-column screen two and three kinds fit in full and four take the shorter form.
 
