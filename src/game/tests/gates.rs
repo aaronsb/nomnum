@@ -6,6 +6,85 @@ use crate::game::snark::{DIRS, Surroundings};
 use crate::game::walls::{Edge, Walls};
 use nomnum_tuning::{HELPER_PRIMES, PowerUp};
 
+/// The Gates bot's next move: a power-up it can reach, else a shut gate
+/// to bump, else as [`Bot::Seek`].
+pub(super) fn gates_move(g: &Game) -> Option<Dir> {
+    let here = g.nommer().to;
+    let walls = &g.board.walls;
+    let moves = walls.distances(here);
+    let dist = |p: Pos| moves[(p.y * g.board.w + p.x) as usize];
+    let toward = |t: Pos| walls.first_steps(here, t).first().copied();
+    if let Some(item) = g
+        .items
+        .iter()
+        .filter_map(|it| Some((it.cell, dist(it.cell)?)))
+        .min_by_key(|(_, d)| *d)
+    {
+        return toward(item.0);
+    }
+    // The near side of the nearest shut gate, and the way to bump.
+    let gate = g
+        .gates
+        .iter()
+        .filter(|t| t.state == GateState::Closed)
+        .flat_map(|t| {
+            let (a, b) = (t.edge.cell, t.edge.cell.step(t.edge.side));
+            [(a, t.edge.side), (b, t.edge.side.opposite())]
+        })
+        .filter_map(|(p, d)| Some((p, d, dist(p)?)))
+        .min_by_key(|(_, _, n)| *n);
+    match gate {
+        Some((p, d, _)) if p == here => Some(d),
+        Some((p, _, _)) => toward(p),
+        None => bot_move(g, Bot::Seek),
+    }
+}
+
+/// Whether the scripted player waits in a gate box: at a gate it has
+/// missed already, until the right answer shows.
+pub(super) fn box_waits(g: &Game) -> bool {
+    let (Phase::Gate, Some(b)) = (g.phase(), &g.gate_box) else {
+        return false;
+    };
+    let gate = &g.gates[b.gate];
+    gate.wrong > 0 && g.gate_box().unwrap().showing != gate.problem.answer
+}
+
+/// Gates, power-ups, effects, the gate box and the Helpers' friends for
+/// a digest line, while there are any (from `gates.from_level`): nothing
+/// otherwise, so a game that never meets a gate hashes as it did before
+/// gates. Seconds go in to three decimals, as the Reviver's position does.
+pub(super) fn gate_part(g: &Game) -> String {
+    let e = g.effects;
+    if g.gates.is_empty() && g.items.is_empty() && !e.any() && g.helpers.is_empty() {
+        return String::new();
+    }
+    let gates: Vec<String> = g
+        .gates
+        .iter()
+        .map(|t| format!("{:?}{:?}{}:{}", t.edge, t.state, t.wrong, t.problem.label()))
+        .collect();
+    let gate_box = g
+        .gate_box
+        .as_ref()
+        .map(|b| format!("{}:{:?}:{:.3}", b.gate, b.order, b.secs))
+        .unwrap_or_default();
+    let helpers: Vec<String> = g
+        .helpers
+        .iter()
+        .map(|h| {
+            format!(
+                "{:?}>{:?}:{}:{:.3}",
+                h.motion.from, h.pos, h.left, h.elapsed
+            )
+        })
+        .collect();
+    format!(
+        "|{gates:?}|{:?}|{:.3},{:.3},{}|{gate_box}|{helpers:?}",
+        g.items, e.freeze_secs, e.peek_secs, e.shield
+    )
+}
+
 const fn at(x: i32, y: i32) -> Pos {
     Pos { x, y }
 }
