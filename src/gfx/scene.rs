@@ -640,12 +640,14 @@ impl Widget for SceneWidget<'_> {
         );
         for p in &scene.power_ups {
             if let Some(n) = p.badge {
-                // Right-aligned to column 7 of the cell's top row.
+                // Right-aligned to column 7 of the cell's row 1: inside the
+                // sprite space, clear of the grid line and walls on row 0,
+                // the margin columns 8 and 9 and the label row.
                 let digits = n.to_string();
                 let right = p.cell.x as u16 * CELL_COLS + 7;
-                let row = p.cell.y as u16 * CELL_ROWS;
+                let row = p.cell.y as u16 * CELL_ROWS + 1;
                 for (i, ch) in digits.chars().rev().enumerate() {
-                    text.mark(buf, (right - i as u16, row), ch, ink, pink);
+                    text.badge(buf, (right - i as u16, row), ch, ink, pink);
                 }
             }
         }

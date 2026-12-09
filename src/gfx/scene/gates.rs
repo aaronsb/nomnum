@@ -191,8 +191,8 @@ mod tests {
     }
 
     /// Each power-up draws its own sprite in its cell's sprite space, no two
-    /// alike; a Helper wears its badge, its number black on pink, at the top
-    /// right of the sprite, and no other power-up wears one.
+    /// alike; a Helper wears its badge, its number black on pink, at the right
+    /// of the sprite's second row, and no other power-up wears one.
     #[test]
     fn power_ups_sit_in_their_cells() {
         let p = palette();
@@ -215,7 +215,7 @@ mod tests {
             assert!(!seen.contains(&fb), "{kind:?} looks like another");
             seen.push(fb);
             let buf = render(&s);
-            let row = CELL_ROWS;
+            let row = CELL_ROWS + 1;
             let text: String = (CELL_COLS + 6..CELL_COLS + 8)
                 .map(|x| buf[(x, row)].symbol().to_string())
                 .collect();
@@ -238,6 +238,41 @@ mod tests {
                 .collect();
             assert!(label.contains("27"), "{kind:?}: {label:?}");
         }
+    }
+
+    /// A Helper's badge sits inside the cell's sprite space, below the
+    /// grid line: in a walled pocket the wall around the cell shows as it
+    /// does without the Helper, and only the badge's own two terminal cells
+    /// differ.
+    #[test]
+    fn a_helper_badge_leaves_the_pocket_walls_alone() {
+        let walled = |badge: Option<u32>| {
+            let mut s = empty();
+            s.walls = vec![
+                (Pos { x: 1, y: 0 }, Dir::Down),
+                (Pos { x: 1, y: 1 }, Dir::Down),
+                (Pos { x: 0, y: 1 }, Dir::Right),
+                (Pos { x: 1, y: 1 }, Dir::Right),
+            ];
+            s.power_ups.push(PowerUpView {
+                cell: Pos { x: 1, y: 1 },
+                kind: PowerUp::Helper,
+                badge,
+            });
+            render(&s)
+        };
+        let (with, without) = (walled(Some(13)), walled(None));
+        let (w, h) = (with.area.width, with.area.height);
+        let differ: Vec<(u16, u16)> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|p| with[*p] != without[*p])
+            .collect();
+        let row = CELL_ROWS + 1;
+        assert_eq!(
+            differ,
+            [(CELL_COLS + 6, row), (CELL_COLS + 7, row)],
+            "only the two digits change, none on the wall's rows"
+        );
     }
 
     /// The Helper's friend walks as a sprite of its own and wears the count
