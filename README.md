@@ -2,6 +2,10 @@
 
 A math arcade game for the Linux terminal: steer the Nommer around a grid, eat every number or sum that fits the rule, and dodge the Snarks.
 
+![nomnum autoplay: the Nommer eats numbers that fit the rule while Snarks roam](docs/nomnum.gif)
+
+The GIF is nomnum playing itself with `--autoplay`, recorded by `tools/record_gif.py`.
+
 nomnum turns quick mental arithmetic into a game. Each level shows one rule (multiples of 7, factors of 36, primes, or expressions equal to 24 such as 16+8, (2+4)×4 or ½ of 48), and every wrong answer stops play and explains why it was wrong. The wrong answers are built to tempt: 27 among the multiples of 7, 19+5 when the rule is 34. The board is drawn in sextant pixel glyphs, and the sound comes from a small built-in chiptune synth whose music speeds up when only a few answers are left.
 
 ## Run it locally
@@ -62,7 +66,7 @@ Settings are saved in `~/.config/nomnum/config.toml` and high scores in `~/.loca
 
 ## Develop
 
-`make check` runs formatting, clippy and the tests. `make sfx` writes the sounds to `target/sfx`. [docs/design.md](docs/design.md) is the design. `tools/ansi2png.py` renders a `tmux capture-pane -e -p` capture to a PNG with sextants drawn as pixels, for checking screens on a machine without a sextant font.
+`make check` runs formatting, clippy and the tests. `make sfx` writes the sounds to `target/sfx`. [docs/design.md](docs/design.md) is the design. `tools/ansi2png.py` renders a `tmux capture-pane -e -p` capture to a PNG with sextants drawn as pixels, for checking screens on a machine without a sextant font. `tools/record_gif.py` records an `--autoplay` game in a private tmux server and writes `docs/nomnum.gif` (made with `tools/record_gif.py --seed 1 --mode mixed --level 6 --secs 20 --skip 1.5`).
 
 ## License
 
