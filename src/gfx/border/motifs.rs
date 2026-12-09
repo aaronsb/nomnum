@@ -71,6 +71,7 @@ pub struct MotifArt {
 const NO_GLYPHS: &[&str] = &[];
 
 /// A curling vine: a pixel stem, floral-heart leaves and florettes.
+#[rustfmt::skip]
 const VINES: MotifArt = MotifArt {
     name: "vines",
     glyph_inks: &[('❦', 'l'), ('✿', 'a'), ('❀', 'a')],
@@ -88,14 +89,29 @@ const VINES: MotifArt = MotifArt {
     bottom: None,
     side: Some(Art {
         px: &[
-            "...m....", "...m....", "...m....", "...m....", "...m....", "...m....", "....m...",
-            "....m...", "....m...", "....m...", "....m...", "....m...",
+            "...m....",
+            "...m....",
+            "...m....",
+            "...m....",
+            "...m....",
+            "...m....",
+            "....m...",
+            "....m...",
+            "....m...",
+            "....m...",
+            "....m...",
+            "....m...",
         ],
         glyphs: &["..❦.", "....", ".✿..", "...."],
     }),
     corner: Art {
         px: &[
-            "........", "........", "........", "...mmmmm", "...m....", "...m....",
+            "........",
+            "........",
+            "........",
+            "...mmmmm",
+            "...m....",
+            "...m....",
         ],
         glyphs: &[".❀❦.", "...."],
     },
@@ -118,6 +134,7 @@ const VINES: MotifArt = MotifArt {
 };
 
 /// Florettes on short stems, standing on a line of ground.
+#[rustfmt::skip]
 const FLOWERS: MotifArt = MotifArt {
     name: "flowers",
     glyph_inks: &[('✿', 'a'), ('❀', 'l'), ('❁', 'a')],
@@ -125,20 +142,40 @@ const FLOWERS: MotifArt = MotifArt {
     bottom: Some(FLOWER_BED),
     side: Some(Art {
         px: &[
-            ".......m", "....mmmm", ".....m.m", ".......m", ".......m", ".......m", ".......m",
-            "....mmmm", "....m..m", ".......m", ".......m", ".......m",
+            ".......m",
+            "....mmmm",
+            ".....m.m",
+            ".......m",
+            ".......m",
+            ".......m",
+            ".......m",
+            "....mmmm",
+            "....m..m",
+            ".......m",
+            ".......m",
+            ".......m",
         ],
         glyphs: &[".✿..", "....", ".❀..", "...."],
     }),
     corner: Art {
         px: &[
-            "........", "........", "........", "....m...", "...mm...", "mmmmmmmm",
+            "........",
+            "........",
+            "........",
+            "....m...",
+            "...mm...",
+            "mmmmmmmm",
         ],
         glyphs: &["..❁.", "...."],
     },
     bottom_corner: Some(Art {
         px: &[
-            ".......m", ".......m", ".......m", "....m..m", "...mm..m", "mmmmmmmm",
+            ".......m",
+            ".......m",
+            ".......m",
+            "....m..m",
+            "...mm..m",
+            "mmmmmmmm",
         ],
         glyphs: &["..❁.", "...."],
     }),
@@ -160,6 +197,7 @@ const FLOWERS: MotifArt = MotifArt {
 };
 
 /// The flower motif's top and bottom: upright on both.
+#[rustfmt::skip]
 const FLOWER_BED: Art = Art {
     px: &[
         "............",
@@ -174,6 +212,7 @@ const FLOWER_BED: Art = Art {
 
 /// Plumbing: a fat pixel pipe along the board with couplings, and a
 /// thin box-drawn line beside it, joined at each coupling.
+#[rustfmt::skip]
 const PIPES: MotifArt = MotifArt {
     name: "pipes",
     glyph_inks: &[
@@ -198,14 +237,29 @@ const PIPES: MotifArt = MotifArt {
     bottom: None,
     side: Some(Art {
         px: &[
-            "....llm.", "....llm.", "....llm.", "....llm.", "....llm.", "....llm.", "....llm.",
-            "....llm.", "....llm.", "....aaa.", "....aaa.", "....aaa.",
+            "....llm.",
+            "....llm.",
+            "....llm.",
+            "....llm.",
+            "....llm.",
+            "....llm.",
+            "....llm.",
+            "....llm.",
+            "....llm.",
+            "....aaa.",
+            "....aaa.",
+            "....aaa.",
         ],
         glyphs: &[".┃..", ".┃..", ".┃..", ".┣.."],
     }),
     corner: Art {
         px: &[
-            "........", "........", "........", "....aaaa", "....aaaa", "....aaaa",
+            "........",
+            "........",
+            "........",
+            "....aaaa",
+            "....aaaa",
+            "....aaaa",
         ],
         glyphs: &[".┏━━", ".┃.."],
     },
@@ -227,19 +281,21 @@ const PIPES: MotifArt = MotifArt {
     smooth: None,
 };
 
-/// A wall of falling-block pieces, two rows deep, every block its own
-/// square: L and J, two long bars, a square. The sides are the same
-/// pieces stood on end.
+/// A wall of falling-block pieces, two rows deep: L and J, two long
+/// bars and a square, each piece's blocks joined and a gap between
+/// pieces. The sides are the same pieces stood on end; a square in each
+/// corner.
+#[rustfmt::skip]
 const TETROMINOES: MotifArt = MotifArt {
     name: "tetrominoes",
     glyph_inks: &[],
     top: Art {
         px: &[
-            "aaa.aaa.aaa.mmm.lll.lll.lll.lll.mmm.mmm.",
-            "aaa.aaa.aaa.mmm.lll.lll.lll.lll.mmm.mmm.",
-            "........................................",
-            "aaa.mmm.mmm.mmm.aaa.aaa.aaa.aaa.mmm.mmm.",
-            "aaa.mmm.mmm.mmm.aaa.aaa.aaa.aaa.mmm.mmm.",
+            "aaaaaaaaaaa.mmm.lllllllllllllll.mmmmmmm.",
+            "aaaaaaaaaaa.mmm.lllllllllllllll.mmmmmmm.",
+            "aaa.........mmm.................mmmmmmm.",
+            "aaa.mmmmmmmmmmm.aaaaaaaaaaaaaaa.mmmmmmm.",
+            "aaa.mmmmmmmmmmm.aaaaaaaaaaaaaaa.mmmmmmm.",
             "........................................",
         ],
         glyphs: NO_GLYPHS,
@@ -247,17 +303,47 @@ const TETROMINOES: MotifArt = MotifArt {
     bottom: None,
     side: Some(Art {
         px: &[
-            "aaa.aaa.", "aaa.aaa.", "........", "aaa.mmm.", "aaa.mmm.", "........", "aaa.mmm.",
-            "aaa.mmm.", "........", "mmm.mmm.", "mmm.mmm.", "........", "lll.aaa.", "lll.aaa.",
-            "........", "lll.aaa.", "lll.aaa.", "........", "lll.aaa.", "lll.aaa.", "........",
-            "lll.aaa.", "lll.aaa.", "........", "mmm.mmm.", "mmm.mmm.", "........", "mmm.mmm.",
-            "mmm.mmm.", "........",
+            "aaaaaaa.",
+            "aaaaaaa.",
+            "aaa.....",
+            "aaa.mmm.",
+            "aaa.mmm.",
+            "aaa.mmm.",
+            "aaa.mmm.",
+            "aaa.mmm.",
+            "....mmm.",
+            "mmmmmmm.",
+            "mmmmmmm.",
+            "........",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "lll.aaa.",
+            "........",
+            "mmmmmmm.",
+            "mmmmmmm.",
+            "mmmmmmm.",
+            "mmmmmmm.",
+            "mmmmmmm.",
+            "........",
         ],
         glyphs: NO_GLYPHS,
     }),
     corner: Art {
         px: &[
-            "lll.lll.", "lll.lll.", "........", "lll.lll.", "lll.lll.", "........",
+            "lllllll.",
+            "lllllll.",
+            "lllllll.",
+            "lllllll.",
+            "lllllll.",
+            "........",
         ],
         glyphs: NO_GLYPHS,
     },
@@ -270,31 +356,44 @@ const TETROMINOES: MotifArt = MotifArt {
 };
 
 /// Bats on the wing among the stars, a full moon in each corner.
+#[rustfmt::skip]
 const BATS: MotifArt = MotifArt {
     name: "bats",
     glyph_inks: &[('✦', 'a'), ('✧', 'l')],
     top: Art {
         px: &[
-            "....................l..l........",
-            "............l.......llll.......l",
-            "............lll....llllll....lll",
-            ".............llllllllllllllllll.",
-            "..............llll.llllll.llll..",
-            "...............l..l..ll..l..l...",
+            "..............l..l..............",
+            "......l.......llll.......l......",
+            "......lll....llllll....lll......",
+            ".......llllllllllllllllll.......",
+            "........llll.llllll.llll........",
+            ".........l..l..ll..l..l.........",
         ],
-        glyphs: &[".✦..............", "...✧............"],
+        glyphs: &[".✦..............", "..............✧."],
     },
     bottom: None,
     side: Some(Art {
         px: &[
-            "........", "l..ll..l", "ll.ll.ll", "llllllll", ".l.ll.l.", "........", "........",
-            "........", "........",
+            "........",
+            "........",
+            "........",
+            "........",
+            "l..ll..l",
+            "ll.ll.ll",
+            "llllllll",
+            ".l.ll.l.",
+            "........",
         ],
-        glyphs: &["....", "....", "..✦."],
+        glyphs: &["..✦.", "....", "...."],
     }),
     corner: Art {
         px: &[
-            "..wwww..", ".wwlwww.", "wwwwwwww", "wwwwwwww", ".wwwlww.", "..wwww..",
+            "..wwww..",
+            ".wwlwww.",
+            "wwwwwwww",
+            "wwwwwwww",
+            ".wwwlww.",
+            "..wwww..",
         ],
         glyphs: NO_GLYPHS,
     },
@@ -307,6 +406,7 @@ const BATS: MotifArt = MotifArt {
 };
 
 /// The tree motif's top and bottom: upright on both.
+#[rustfmt::skip]
 const ORCHARD: Art = Art {
     px: &[
         "..mm.....llll...",
@@ -320,14 +420,21 @@ const ORCHARD: Art = Art {
 };
 
 /// The tree motif's corners: a big apple tree.
+#[rustfmt::skip]
 const APPLE_TREE: Art = Art {
     px: &[
-        "..mmmm..", ".mmmmam.", "mmammmmm", ".mmmmmm.", "....dd..", "....dd..",
+        "..mmmm..",
+        ".mmmmam.",
+        "mmammmmm",
+        ".mmmmmm.",
+        "....dd..",
+        "....dd..",
     ],
     glyphs: NO_GLYPHS,
 };
 
 /// A row of pines and round trees; a cottage in the middle.
+#[rustfmt::skip]
 const TREES: MotifArt = MotifArt {
     name: "trees",
     glyph_inks: &[],
@@ -335,8 +442,18 @@ const TREES: MotifArt = MotifArt {
     bottom: Some(ORCHARD),
     side: Some(Art {
         px: &[
-            "..mm....", ".mmmm...", "..mm....", ".mmmm...", "mmmmmm..", "..dd....", ".llll...",
-            "llalll..", "llllll..", ".llll...", "..dd....", "..dd....",
+            "..mm....",
+            ".mmmm...",
+            "..mm....",
+            ".mmmm...",
+            "mmmmmm..",
+            "..dd....",
+            ".llll...",
+            "llalll..",
+            "llllll..",
+            ".llll...",
+            "..dd....",
+            "..dd....",
         ],
         glyphs: NO_GLYPHS,
     }),
@@ -360,6 +477,7 @@ const TREES: MotifArt = MotifArt {
 };
 
 /// Harlequin glass: diamonds of three colours on dark leading.
+#[rustfmt::skip]
 const STAINED_GLASS: MotifArt = MotifArt {
     name: "stained glass",
     glyph_inks: &[],
@@ -378,7 +496,12 @@ const STAINED_GLASS: MotifArt = MotifArt {
     side: None,
     corner: Art {
         px: &[
-            "dddwwddd", "ddwwwwdd", "dwwwwwwd", "dwwwwwwd", "ddwwwwdd", "dddwwddd",
+            "dddwwddd",
+            "ddwwwwdd",
+            "dwwwwwwd",
+            "dwwwwwwd",
+            "ddwwwwdd",
+            "dddwwddd",
         ],
         glyphs: NO_GLYPHS,
     },
@@ -393,6 +516,7 @@ const STAINED_GLASS: MotifArt = MotifArt {
 /// A dry-stone wall of round boulders, lit from above on the top and
 /// bottom and from the left down the sides; gems in the corners and the
 /// middle.
+#[rustfmt::skip]
 const ROCKS: MotifArt = MotifArt {
     name: "rocks",
     glyph_inks: &[('✦', 'a')],
@@ -410,15 +534,32 @@ const ROCKS: MotifArt = MotifArt {
     bottom: None,
     side: Some(Art {
         px: &[
-            "..llmm..", ".lllmmm.", "llllmmmm", "llllmmmm", ".lllmmm.", "..llmm..", "..mmdd..",
-            ".mmmddd.", "mmmmdddd", "mmmmdddd", "mmmmdddd", "mmmmdddd", "mmmmdddd", ".mmmddd.",
+            "..llmm..",
+            ".lllmmm.",
+            "llllmmmm",
+            "llllmmmm",
+            ".lllmmm.",
+            "..llmm..",
+            "..mmdd..",
+            ".mmmddd.",
+            "mmmmdddd",
+            "mmmmdddd",
+            "mmmmdddd",
+            "mmmmdddd",
+            "mmmmdddd",
+            ".mmmddd.",
             "..mmdd..",
         ],
         glyphs: NO_GLYPHS,
     }),
     corner: Art {
         px: &[
-            "..llll..", ".llllll.", "llllllll", "mmmmmmmm", ".mmmmmm.", "..mmmm..",
+            "..llll..",
+            ".llllll.",
+            "llllllll",
+            "mmmmmmmm",
+            ".mmmmmm.",
+            "..mmmm..",
         ],
         glyphs: &[".✦..", "...."],
     },

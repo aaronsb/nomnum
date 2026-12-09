@@ -40,6 +40,33 @@ fn panel(buf: &mut Buffer, x: u16, y: u16, motif: usize, scene: &Scene, palette:
     .render(board, buf);
 }
 
+/// A contact sheet: each motif (a row) round a 4×3 board in each column's
+/// palette and scheme, labelled.
+fn sheet(motifs: &[usize], columns: &[(String, Palette, u8)]) -> Buffer {
+    let (gw, gh) = (4, 3);
+    let (pw, ph) = (
+        gw * CELL_COLS + 2 * RING_COLS,
+        gh * CELL_ROWS + 2 * RING_ROWS,
+    );
+    let area = Rect::new(
+        0,
+        0,
+        columns.len() as u16 * (pw + 2),
+        motifs.len() as u16 * (ph + 2),
+    );
+    let mut buf = Buffer::empty(area);
+    buf.set_style(area, Style::new().bg(Color::Black));
+    for (row, &m) in motifs.iter().enumerate() {
+        for (col, (label, palette, k)) in columns.iter().enumerate() {
+            let (x, y) = (col as u16 * (pw + 2), row as u16 * (ph + 2));
+            let name = format!("{} · {label}", MOTIFS[m].name);
+            buf.set_string(x, y, name, Style::new().fg(Color::White));
+            panel(&mut buf, x, y + 1, m, &mini_scene(gw, gh, *k), palette);
+        }
+    }
+    buf
+}
+
 /// Contact sheets of every motif in every scheme, through the real
 /// renderer, as ANSI text for `tools/ansi2png.py`:
 ///
@@ -49,7 +76,9 @@ fn panel(buf: &mut Buffer, x: u16, y: u16, motif: usize, scene: &Scene, palette:
 /// ```
 ///
 /// `sheet_<k>.ans` holds four motifs (rows) in three schemes (columns),
-/// on a 4×3 board; `full_<motif>.ans` one motif round a full 6×5 board.
+/// on a 4×3 board; `modes_<k>.ans` the same in 256 colours, on the green
+/// screen and in 16 colours; `full_<motif>.ans` one motif round a full
+/// 6×5 board.
 #[test]
 #[ignore = "writes preview files; set NOMNUM_PREVIEW_DIR"]
 fn contact_sheet() {
@@ -57,31 +86,39 @@ fn contact_sheet() {
     let dir = std::path::Path::new(&root).join("borders");
     std::fs::create_dir_all(&dir).expect("make preview dir");
     let palette = truecolor();
-    let (gw, gh) = (4, 3);
-    let (pw, ph) = (
-        gw * CELL_COLS + 2 * RING_COLS,
-        gh * CELL_ROWS + 2 * RING_ROWS,
-    );
-    let n = MOTIFS.len();
-    let per_sheet = 4;
-    let scheme_sets: [[u8; 3]; 2] = [[0, 1, 2], [3, 4, 5]];
-    let mut sheet = 0;
-    for schemes in scheme_sets {
-        for first in (0..n).step_by(per_sheet) {
-            let motifs: Vec<usize> = (first..n.min(first + per_sheet)).collect();
-            let area = Rect::new(0, 0, 3 * (pw + 2), motifs.len() as u16 * (ph + 2));
-            let mut buf = Buffer::empty(area);
-            buf.set_style(area, Style::new().bg(Color::Black));
-            for (row, &m) in motifs.iter().enumerate() {
-                for (col, &k) in schemes.iter().enumerate() {
-                    let (x, y) = (col as u16 * (pw + 2), row as u16 * (ph + 2));
-                    let name = format!("{} · {}", MOTIFS[m].name, SCHEMES[k as usize].name);
-                    buf.set_string(x, y, name, Style::new().fg(Color::White));
-                    panel(&mut buf, x, y + 1, m, &mini_scene(gw, gh, k), &palette);
-                }
-            }
-            std::fs::write(dir.join(format!("sheet_{sheet}.ans")), to_ansi(&buf)).expect("write");
-            sheet += 1;
+    let column = |k: u8| (SCHEMES[k as usize].name.to_string(), palette, k);
+    let sets = [
+        ("sheet", [0, 1, 2].map(column)),
+        ("sheet", [3, 4, 5].map(column)),
+        (
+            "modes",
+            [
+                (
+                    "256 colours, plum".into(),
+                    Palette::new(ColorDepth::Ansi256, Theme::Color),
+                    3,
+                ),
+                (
+                    "green screen".into(),
+                    Palette::new(ColorDepth::TrueColor, Theme::Green),
+                    1,
+                ),
+                (
+                    "16 colours".into(),
+                    Palette::new(ColorDepth::Ansi16, Theme::Color),
+                    0,
+                ),
+            ],
+        ),
+    ];
+    let mut count = std::collections::HashMap::new();
+    for (stem, columns) in &sets {
+        for first in (0..MOTIFS.len()).step_by(4) {
+            let motifs: Vec<usize> = (first..MOTIFS.len().min(first + 4)).collect();
+            let buf = sheet(&motifs, columns);
+            let k = count.entry(stem).or_insert(0);
+            std::fs::write(dir.join(format!("{stem}_{k}.ans")), to_ansi(&buf)).expect("write");
+            *k += 1;
         }
     }
     for (m, motif) in MOTIFS.iter().enumerate() {
