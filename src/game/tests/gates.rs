@@ -1,7 +1,8 @@
 //! Gates, pockets, power-ups and the bonus dash.
 
 use super::*;
-use crate::game::gates::{GateBox, GateState, Item};
+use crate::game::gates::{GateBox, GateState, Helper, Item};
+use crate::game::reviver::Reviver;
 use crate::game::snark::{DIRS, Surroundings};
 use crate::game::walls::{Edge, Walls};
 use nomnum_tuning::{HELPER_PRIMES, PowerUp};
@@ -888,6 +889,66 @@ fn the_bonus_dash_drops_the_walls_and_times_out() {
     assert_eq!(g.phase(), &Phase::LevelClear);
     assert!(g.take_events().contains(&GameEvent::LevelClear));
     assert_eq!(g.score(), score + T.clear_bonus(4));
+}
+
+/// The dash starts with the level's effects over: Helpers leave with the
+/// level, pending entry warnings are gone, Freeze and Peek end (a Shield
+/// waits for its catch, across levels), and the Reviver and armed cells
+/// are cleared; none of them comes back while the dash runs.
+#[test]
+fn the_dash_starts_with_the_level_effects_over() {
+    let mut g = gate_game(1);
+    let right: Vec<Pos> = cells(&g)
+        .into_iter()
+        .filter(|(_, s)| s.cell.correct)
+        .map(|(p, _)| p)
+        .collect();
+    let (last, first) = right.split_last().unwrap();
+    for p in first {
+        put_nommer(&mut g, *p);
+        g.handle(Action::Eat);
+    }
+    let mut rng = StdRng::seed_from_u64(4);
+    g.reviver = Reviver::enter(&g.board, &mut rng);
+    assert!(g.reviver.is_some(), "a ghost for it to fly to");
+    g.helpers.push(Helper {
+        pos: at(2, 2),
+        motion: still(at(2, 2)),
+        elapsed: 0.0,
+        frame: 0,
+        left: 3,
+        leaving: false,
+    });
+    g.warnings.push(Warning {
+        cell: at(5, 4),
+        edge: Dir::Down,
+        kind: SnarkKind::Drifter,
+        remaining: 1.0,
+    });
+    g.hatches
+        .push(crate::game::hatch::Hatch::arm(at(5, 0), 0.5));
+    g.effects = Effects {
+        freeze_secs: 3.0,
+        peek_secs: 2.0,
+        shield: true,
+    };
+    put_nommer(&mut g, *last);
+    g.handle(Action::Eat);
+    assert_eq!(g.phase(), &Phase::BonusDash);
+    assert!(g.helpers().is_empty(), "Helpers leave with the level");
+    assert!(g.warnings().is_empty());
+    assert!(g.reviver().is_none() && g.hatches.is_empty());
+    assert!(g.peeking().is_empty());
+    assert_eq!(
+        g.effects(),
+        Effects {
+            shield: true,
+            ..Effects::default()
+        },
+        "Freeze and Peek end, the Shield stays"
+    );
+    run(&mut g, 2.0);
+    assert!(g.helpers().is_empty() && g.warnings().is_empty() && g.reviver().is_none());
 }
 
 /// Grabbing the last power-up ends the dash at once, and each one

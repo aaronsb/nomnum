@@ -1819,14 +1819,14 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot, Challenge); 9] = [
 /// they were recorded when the problem builders took over board
 /// generation.
 const DIGESTS: [u64; 9] = [
-    0x0ff3_be4f_2212_51c0,
-    0x9cd5_b84a_f81d_a929,
+    0xe738_4683_d0fb_c532,
+    0x6d7d_7ec0_5dfe_7603,
     0x3be2_a05f_0e16_f2c7,
-    0x2ca6_7999_86d9_e083,
+    0x8cc2_91a4_f9d3_b843,
     0x2ce3_43cb_11b6_af1f,
     0x536f_c166_c95e_e780,
     0xb162_b4df_340a_0f69,
-    0x5057_358b_c673_d7d8,
+    0x26e5_f2ed_7097_9e7e,
     0x616b_46b5_3e68_2684,
 ];
 

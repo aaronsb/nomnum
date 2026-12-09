@@ -4,7 +4,7 @@
 
 use nomnum_tuning::PowerUp;
 
-use super::gates::Helper;
+use super::gates::{Effects, Helper};
 use super::{
     Game, GameEvent, GateBoxView, GateView, HelperView, Motion, Phase, Pos, PowerUpView, still,
 };
@@ -203,12 +203,24 @@ impl Game {
     }
 
     /// The last right answer is gone: the bonus dash if a power-up is
-    /// left to grab, else the level is clear.
+    /// left to grab, else the level is clear. The dash starts with the
+    /// level's Helpers, warnings, Freeze and Peek over.
     pub(super) fn board_cleared(&mut self) {
         if self.items.is_empty() {
             self.level_clear();
             return;
         }
+        // The level's play is over: Helpers leave with it, nothing is
+        // still to come in, Freeze and Peek end (a Shield waits for its
+        // catch), and the Reviver and armed cells go.
+        self.helpers.clear();
+        self.warnings.clear();
+        self.reviver = None;
+        self.hatches.clear();
+        self.effects = Effects {
+            shield: self.effects.shield,
+            ..Effects::default()
+        };
         self.board.walls.drop_all();
         self.gate_box = None;
         self.phase = Phase::BonusDash;
