@@ -993,6 +993,187 @@ fn hints_off_never_gaze() {
     assert_eq!(g.gaze.still_secs, 0.0, "the timer does not run");
 }
 
+// ---- marks ----
+
+/// A PRIMES game in play at `level`, the Nommer on a wrong 4 at (2, 2)
+/// beside a right 7 at (3, 2).
+fn mark_game(level: u32) -> Game {
+    let mut g = playing(Mode::Primes, level, 50);
+    put_nommer(&mut g, Pos { x: 2, y: 2 });
+    g.board
+        .set(Pos { x: 2, y: 2 }, Slot::new(&Rule::Primes, Value::Num(4)));
+    g.board
+        .set(Pos { x: 3, y: 2 }, Slot::new(&Rule::Primes, Value::Num(7)));
+    g
+}
+
+#[test]
+fn x_toggles_a_guess_mark() {
+    let mut g = mark_game(1);
+    let here = Pos { x: 2, y: 2 };
+    assert_eq!(g.mark(here), None);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Guess));
+    assert!(g.marked(here));
+    assert_eq!(g.take_events(), [GameEvent::Marked]);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), None);
+    assert_eq!(g.take_events(), [GameEvent::Unmarked]);
+    assert_eq!((g.lives(), g.score()), (3, 0), "marking is free");
+}
+
+#[test]
+fn a_marked_cell_cannot_be_eaten() {
+    for (cell, correct) in [(Pos { x: 2, y: 2 }, false), (Pos { x: 3, y: 2 }, true)] {
+        let mut g = mark_game(1);
+        put_nommer(&mut g, cell);
+        g.handle(Action::ToggleMark);
+        g.take_events();
+        let (left, cell_before) = (g.remaining(), g.cell(cell).cloned());
+        g.handle(Action::Eat);
+        assert!(g.take_events().is_empty(), "correct={correct}");
+        assert_eq!(g.phase(), &Phase::Playing);
+        assert_eq!((g.lives(), g.score(), g.remaining()), (3, 0, left));
+        assert_eq!(g.cell(cell).cloned(), cell_before);
+        assert!(!g.nommer_chomping());
+        assert_eq!(g.mark(cell), Some(Mark::Guess));
+    }
+}
+
+#[test]
+fn marking_an_empty_cell_does_nothing() {
+    let mut g = mark_game(1);
+    let here = Pos { x: 2, y: 2 };
+    g.board.take(here);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), None);
+    assert!(g.take_events().is_empty());
+}
+
+#[test]
+fn marks_freeze_outside_playing() {
+    let mut g = mark_game(1);
+    let here = Pos { x: 2, y: 2 };
+    g.handle(Action::TogglePause);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), None);
+    g.handle(Action::TogglePause);
+    g.handle(Action::ToggleMark);
+    g.handle(Action::TogglePause);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Guess));
+    assert_eq!(g.take_events(), [GameEvent::Marked]);
+}
+
+#[test]
+fn a_scrambler_clears_either_mark() {
+    for mark in [Mark::Guess, Mark::Proven] {
+        let mut g = playing(Mode::Primes, 4, 19);
+        put_nommer(&mut g, Pos { x: 5, y: 4 });
+        let left = Pos { x: 0, y: 0 };
+        g.board
+            .set(left, Slot::new(&Rule::Primes, Value::Num(1000)));
+        g.board.set_mark(left, Some(mark));
+        assert_eq!(g.mark(left), Some(mark));
+        let mut rng = StdRng::seed_from_u64(2);
+        g.snarks.push(Snark::enter(
+            SnarkKind::Scrambler,
+            left,
+            Dir::Up,
+            0.5,
+            &T,
+            &mut rng,
+        ));
+        run(&mut g, 0.55);
+        assert_ne!(g.cell(left).unwrap().label, "1000", "a new value");
+        assert_eq!(g.mark(left), None, "{mark:?}");
+    }
+}
+
+#[test]
+fn a_level_clear_clears_all_marks() {
+    let mut g = playing(Mode::Factors, 2, 8);
+    let wrong: Vec<Pos> = cells(&g)
+        .into_iter()
+        .filter(|(_, s)| !s.cell.correct)
+        .map(|(p, _)| p)
+        .take(2)
+        .collect();
+    for &p in &wrong {
+        put_nommer(&mut g, p);
+        g.handle(Action::ToggleMark);
+    }
+    g.board.set_mark(wrong[1], Some(Mark::Proven));
+    eat_all_correct(&mut g);
+    assert_eq!(g.phase(), &Phase::LevelClear);
+    for p in wrong {
+        assert!(g.cell(p).is_some(), "the wrong values stay");
+        assert_eq!(g.mark(p), None);
+    }
+}
+
+#[test]
+fn a_wrong_eat_proves_the_mark_through_level_five() {
+    let here = Pos { x: 2, y: 2 };
+    let mut g = mark_game(5);
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::WrongEat]);
+    assert_eq!(g.mark(here), None, "not while the box is up");
+    g.handle(Action::Continue);
+    assert_eq!(g.mark(here), Some(Mark::Proven));
+
+    // Locked: X does nothing, and it can't be eaten.
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Proven));
+    g.handle(Action::Eat);
+    assert!(g.take_events().is_empty());
+    assert_eq!((g.phase(), g.lives()), (&Phase::Playing, 2));
+}
+
+#[test]
+fn no_proven_mark_after_level_five() {
+    let here = Pos { x: 2, y: 2 };
+    let mut g = mark_game(6);
+    g.handle(Action::Eat);
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &Phase::Playing);
+    assert_eq!(g.mark(here), None);
+    // The player's own cross still works.
+    g.take_events();
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Guess));
+    assert_eq!(g.take_events(), [GameEvent::Marked]);
+}
+
+#[test]
+fn a_caught_nommer_proves_nothing() {
+    // Only a wrong eat proves a number wrong; a Snark catch leaves the
+    // cell under the Nommer as it was.
+    let here = Pos { x: 2, y: 2 };
+    let mut g = mark_game(1);
+    g.snarks.push(Snark::enter(
+        SnarkKind::Hopper,
+        Pos { x: 3, y: 2 },
+        Dir::Up,
+        5.0,
+        &T,
+        &mut StdRng::seed_from_u64(0),
+    ));
+    g.handle(Action::Move(Dir::Right));
+    g.handle(Action::Continue);
+    assert_eq!(g.mark(here), None);
+    assert_eq!(g.mark(Pos { x: 3, y: 2 }), None);
+}
+
+#[test]
+fn a_marked_right_answer_can_still_draw_the_gaze() {
+    let right = Pos { x: 3, y: 2 };
+    let mut g = hint_game(&[right]);
+    g.board.set_mark(right, Some(Mark::Guess));
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
 // ---- determinism ----
 
 /// FNV-1a over bytes: a digest that stays the same across Rust versions,

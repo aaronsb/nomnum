@@ -28,7 +28,9 @@ The board is a grid of cells, each holding a number or an expression. It is 6 co
 **Moving and eating.** Each key press moves the Nommer one cell (no wrap at edges). Space or Enter eats the cell it sits on. Eating an empty cell does nothing.
 
 - Correct: the cell empties; score += 5 × level.
-- Wrong: lose a life, play freezes, and a box explains the mistake. The wrong value stays on the board.
+- Wrong: lose a life, play freezes, and a box explains the mistake. The wrong value stays on the board. Through level 5 (`marks.auto_mark_through_level` in `nomnum-tuning`), closing the box crosses that number out with a red X, a proven mark; from level 6 on the number is left as it was.
+
+**Crossing out.** X crosses out the number the Nommer stands on, like a flag in minesweeper, and X again clears the cross; it does nothing on an empty cell, on a proven mark, or outside play. A crossed-out number cannot be eaten: Space does nothing there, with no sound and no life lost. Crossing out scores nothing and costs nothing. A guess draws a small grey X in the cell's sprite space and a proven mark a red one; either way the label is dimmed to grey, and sprites draw over the X. A Scrambler that replaces a number clears its cross, either kind, and clearing a level clears them all. Crosses do not affect hints: a crossed-out right answer can still catch the Nommer's eye.
 
 Example explanations:
 
@@ -135,6 +137,7 @@ Screens: startup check (sextant test + audio device pick), title (animated sexta
 |---|---|
 | Arrows, WASD, hjkl | Move |
 | Space, Enter | Eat |
+| X | Cross out a number, or clear the cross |
 | P | Pause |
 | M | Music on or off |
 | N | Sound effects on or off |

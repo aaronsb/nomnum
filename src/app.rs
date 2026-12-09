@@ -70,7 +70,7 @@ impl MusicState {
 /// eat or catch that caused it already made a sound.
 pub fn sfx_for(event: GameEvent) -> Option<Sfx> {
     Some(match event {
-        GameEvent::Moved => Sfx::Move,
+        GameEvent::Moved | GameEvent::Marked | GameEvent::Unmarked => Sfx::Move,
         GameEvent::CorrectEat => Sfx::Correct,
         GameEvent::WrongEat => Sfx::Wrong,
         GameEvent::SnarkWarning => Sfx::Warning,

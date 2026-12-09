@@ -17,7 +17,7 @@ use super::packer::SEXTANTS;
 use super::palette::{ColorDepth, Palette, Theme};
 use super::scene::{Scene, SceneWidget};
 use super::sprites::SNARK_KINDS;
-use crate::game::{Dir, Motion, Pos, SnarkKind, SnarkView};
+use crate::game::{Dir, Mark, Motion, Pos, SnarkKind, SnarkView};
 
 fn rgb(c: Color) -> (u8, u8, u8) {
     match c {
@@ -151,6 +151,12 @@ fn preview() {
         &scene,
         &Palette::new(ColorDepth::TrueColor, Theme::Green),
     );
+
+    // Crossed-out numbers: a guess beside a proven one.
+    let mut marked = scene.clone();
+    marked.set_mark(0, 0, Some(Mark::Guess));
+    marked.set_mark(1, 0, Some(Mark::Proven));
+    show_scene("board_marks", &marked, &palette);
 
     // Every sprite frame in a row: Nommer idle, blink, chomps, then the
     // Snarks' two frames each, and one Drifter on the move.

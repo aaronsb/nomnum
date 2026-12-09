@@ -51,6 +51,7 @@ pub struct Tuning {
     pub timings: Timings,
     pub music: Music,
     pub hints: Hints,
+    pub marks: Marks,
 }
 
 /// Points.
@@ -429,6 +430,24 @@ impl Default for Hints {
         Hints {
             radius: 3,
             delay_secs: Span::new(2.0, 5.0),
+        }
+    }
+}
+
+/// Crossing numbers out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Marks {
+    /// Last level on which a wrong eat crosses the number out by itself,
+    /// once its explanation is closed; from the next level on, only the
+    /// player's own crosses remain.
+    pub auto_mark_through_level: u32,
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Marks {
+            auto_mark_through_level: 5,
         }
     }
 }

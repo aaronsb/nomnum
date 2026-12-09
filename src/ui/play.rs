@@ -167,9 +167,9 @@ pub fn render_parts(
         &[
             ("Arrows", "move"),
             ("Space", "eat"),
+            ("X", "cross out"),
             ("P", "pause"),
-            ("M", "music"),
-            ("N", "effects"),
+            ("M/N", "sound"),
             ("Q", "menu"),
         ],
         st,

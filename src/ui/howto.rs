@@ -44,6 +44,10 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
             Span::styled("  Wrong: ", st.bad),
             t("you lose a life, and a box shows you why."),
         ]),
+        Line::from(vec![
+            key("X"),
+            t(": cross out a number you think is wrong."),
+        ]),
         Line::from(t("Eat every number that fits the rule to clear the level.")),
         Line::raw(""),
         Line::from(vec![

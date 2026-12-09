@@ -7,6 +7,7 @@
     Walk onto a number and press Space to eat it.
       Right: you score points.
       Wrong: you lose a life, and a box shows you why.
+    X: cross out a number you think is wrong.
     Eat every number that fits the rule to clear the level.
 
     Snarks sneak in from the edges. A flashing mark shows where one is
@@ -16,7 +17,6 @@
 
     Arrows, WASD or hjkl move   Space/Enter eat
     P pause   M sound on/off   Q back to the menu
-
 
 
 

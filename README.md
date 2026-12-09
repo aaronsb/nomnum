@@ -33,6 +33,7 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 |---|---|
 | WASD, arrows, hjkl | Move one cell |
 | Space, Enter | Eat the number you're on, or close a message |
+| X | Cross out the number you're on, or clear the cross |
 | P | Pause |
 | M | Music on or off |
 | N | Sound effects on or off |
