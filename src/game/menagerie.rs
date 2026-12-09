@@ -21,8 +21,8 @@ use rand::{RngExt, SeedableRng};
 use super::snark::{DIRS, Snark, Surroundings};
 use super::walls::Walls;
 use super::{
-    Ability, Dir, Extras, HelperView, Motion, Pos, PowerUp, PowerUpView, ReviverView, SnarkKind,
-    SnarkView,
+    Ability, Dir, Extras, Footstep, HelperView, Motion, Pos, PowerUp, PowerUpView, ReviverView,
+    SnarkKind, SnarkView,
 };
 
 /// The level whose pace the Snarks walk at.
@@ -117,6 +117,9 @@ pub struct Menagerie {
     reviver_wait: f32,
     glass: Motion,
     glass_secs: f32,
+    /// The steps taken since they were last taken, for their sounds: the
+    /// same [`Footstep`]s the game notes, so the same sounds play.
+    footsteps: Vec<Footstep>,
 }
 
 impl Menagerie {
@@ -168,6 +171,7 @@ impl Menagerie {
             reviver_wait: REVIVER_FIRST,
             glass: still(start),
             glass_secs: 0.0,
+            footsteps: Vec::new(),
         }
     }
 
@@ -247,6 +251,11 @@ impl Menagerie {
         self.tick_reviver(dt);
     }
 
+    /// The steps the creatures took since the last call, oldest first.
+    pub fn take_footsteps(&mut self) -> Vec<Footstep> {
+        std::mem::take(&mut self.footsteps)
+    }
+
     pub fn snarks(&self) -> Vec<SnarkView> {
         self.snarks.iter().map(Snark::view).collect()
     }
@@ -294,10 +303,27 @@ impl Menagerie {
             s.elapsed = s.elapsed.min(s.step_secs);
         } else if s.elapsed >= s.step_secs {
             s.elapsed -= s.step_secs;
+            let left = s.pos;
             self.step_snark(i);
+            self.note_footstep(i, left);
         }
         let s = &mut self.snarks[i];
         s.motion.progress = (s.elapsed / s.step_secs).min(1.0);
+    }
+
+    /// Notes the sound of Snark `i`'s step, as the game does: a crouch, a
+    /// leap, or a step onto another cell from `left`; a step not taken
+    /// makes none.
+    fn note_footstep(&mut self, i: usize, left: Pos) {
+        let s = &self.snarks[i];
+        let step = if s.crouch.is_some() {
+            Some(Footstep::Crouch)
+        } else if s.leapt_over().is_some() {
+            Some(Footstep::Leap)
+        } else {
+            (s.pos != left).then_some(Footstep::Snark(s.kind))
+        };
+        self.footsteps.extend(step);
     }
 
     /// One step of Snark `i` by its own code, chasing the glass where it
@@ -375,6 +401,7 @@ impl Menagerie {
                     };
                     f.pos = to;
                     f.frame ^= 1;
+                    self.footsteps.push(Footstep::Friend);
                 }
                 None => f.motion = still(f.pos),
             }
@@ -416,6 +443,7 @@ impl Menagerie {
         };
         let (dx, dy) = (x1 - x0, y1 - y0);
         let len = dx.hypot(dy);
+        self.footsteps.push(Footstep::Reviver);
         self.reviver = Some(Float {
             x: x0,
             y: y0,
@@ -542,6 +570,43 @@ mod tests {
             assert!(moved.iter().all(|m| *m), "seed {seed}: {moved:?}");
             assert!(revived, "seed {seed}: no Reviver");
             assert!(leapt, "seed {seed}: the Jumper never leapt");
+        }
+    }
+
+    /// The creatures make the game's own step sounds: over a few minutes
+    /// every kind of step is noted, each taken once, and every Snark's
+    /// step in the pen is a step it took.
+    #[test]
+    fn the_creatures_note_their_steps() {
+        let mut m = field(4);
+        for _ in 0..6 {
+            m.move_glass(Dir::Down);
+            m.move_glass(Dir::Right);
+        }
+        let mut heard: Vec<Footstep> = vec![];
+        for _ in 0..(180 * 60) {
+            m.tick(TICK);
+            heard.extend(m.take_footsteps());
+        }
+        assert!(m.take_footsteps().is_empty(), "taken steps stay taken");
+        let mut want = vec![
+            Footstep::Snark(SnarkKind::Drifter),
+            Footstep::Snark(SnarkKind::Hopper),
+            Footstep::Snark(SnarkKind::Stalker),
+            Footstep::Snark(SnarkKind::Scrambler),
+            Footstep::Crouch,
+            Footstep::Leap,
+            Footstep::Friend,
+            Footstep::Reviver,
+        ];
+        want.retain(|w| !heard.contains(w));
+        assert!(want.is_empty(), "never heard {want:?}");
+        // A creature held still under the glass makes no sound.
+        m.glass = still(m.friend.pos);
+        m.take_footsteps();
+        for _ in 0..(3 * 60) {
+            m.tick(TICK);
+            assert!(!m.take_footsteps().contains(&Footstep::Friend));
         }
     }
 

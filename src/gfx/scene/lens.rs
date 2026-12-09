@@ -119,13 +119,28 @@ impl Lens {
             .any(|x| self.glass(x, py) || self.rim(x, py) || self.handle(x, py))
     }
 
-    /// The terminal cell the tag hangs on: on the rim, up and to the
-    /// right at 45° on screen, opposite the handle.
-    pub fn tag_cell(&self) -> (i32, i32) {
+    /// The terminal cell the tag of `len` characters starts on, in a
+    /// board `board` terminal cells across and down: on the rim, up and to
+    /// the right at 45° on screen, opposite the handle. Where that would
+    /// fall off the board (the top row, the right column) it hangs on
+    /// the next corner of the rim that fits: lower left, upper left,
+    /// lower right; and failing all four, is pushed inside.
+    pub fn tag_cell(&self, board: (u16, u16), len: usize) -> (u16, u16) {
         let (cx, cy) = self.centre();
-        let x = cx + (RX + RIM / 2.0) * FRAC_1_SQRT_2;
-        let y = cy - (RY + RIM / 2.0) * FRAC_1_SQRT_2;
-        ((x / 2.0).floor() as i32, (y / 3.0).floor() as i32)
+        let at = |sx: f32, sy: f32| {
+            let x = cx + sx * (RX + RIM / 2.0) * FRAC_1_SQRT_2;
+            let y = cy + sy * (RY + RIM / 2.0) * FRAC_1_SQRT_2;
+            ((x / 2.0).floor() as i32, (y / 3.0).floor() as i32)
+        };
+        let (w, h) = (i32::from(board.0), i32::from(board.1));
+        let len = len.max(1) as i32;
+        let fits = |&(x, y): &(i32, i32)| x >= 0 && y >= 0 && x + len <= w && y < h;
+        let corners = [at(1.0, -1.0), at(-1.0, 1.0), at(-1.0, -1.0), at(1.0, 1.0)];
+        let (x, y) = corners.iter().find(|c| fits(c)).unwrap_or(&corners[0]);
+        (
+            (*x).clamp(0, (w - len).max(0)) as u16,
+            (*y).clamp(0, (h - 1).max(0)) as u16,
+        )
     }
 
     /// Draws the glass over `fb`: the focused cell magnified inside the
@@ -313,8 +328,8 @@ mod tests {
         });
         let buf = render(&scene, false);
         assert_ne!(buf[(27, 4)].symbol(), "^", "the badge under the glass");
-        let (tx, ty) = scene.lens.as_ref().unwrap().tag_cell();
-        let tag = &buf[(tx as u16, ty as u16)];
+        let (tx, ty) = scene.lens.as_ref().unwrap().tag_cell(scene.size(), 1);
+        let tag = &buf[(tx, ty)];
         assert_eq!(tag.symbol(), "^");
         assert_eq!(tag.bg, palette.color(idx::PURPLE));
         let smooth = render(&scene, true);
@@ -330,5 +345,39 @@ mod tests {
         };
         assert_eq!(mosaics(&buf), 0);
         assert!(mosaics(&smooth) >= 4, "{}", mosaics(&smooth));
+    }
+
+    /// The tag is never lost off the board: with the glass in the top row
+    /// or the right column, or both, it still shows, whole, on the
+    /// board.
+    #[test]
+    fn the_tag_stays_on_the_board_at_its_edges() {
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        for (gx, gy) in [(5, 0), (0, 0), (5, 4), (0, 4), (3, 0), (5, 2)] {
+            let mut scene = Scene::new(6, 5);
+            scene.nommer = at(-5, -5);
+            scene.lens = Some(Lens {
+                motion: at(gx, gy),
+                tag: Some(LensTag {
+                    text: "?".into(),
+                    ink: idx::BLACK,
+                    paper: idx::PURPLE,
+                }),
+            });
+            let (w, h) = scene.size();
+            let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+            SceneWidget {
+                scene: &scene,
+                palette: &palette,
+                smooth: false,
+            }
+            .render(buf.area, &mut buf);
+            let drawn = buf
+                .content()
+                .iter()
+                .filter(|c| c.symbol() == "?" && c.bg == palette.color(idx::PURPLE))
+                .count();
+            assert_eq!(drawn, 1, "the tag at ({gx}, {gy})");
+        }
     }
 }

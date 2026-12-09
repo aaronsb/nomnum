@@ -132,24 +132,40 @@ fn the_notes_follow_the_tuning() {
         &t,
         "a step every 1.03 s at level 1, 0.4 s at level 10",
     );
-    says(Snark(SnarkKind::Drifter), &t, "First seen: level 1");
+    says(Snark(SnarkKind::Drifter), &t, "floater, from level 1");
     says(
         Snark(SnarkKind::Drifter),
         &t,
-        "^ ! ~ ? from level 6 on Normal (Hard 4, Extra hard 3)",
+        "Can learn: ? at 6, ~ at 7, ! at 8, ^ at 9 on Normal; sooner on Hard and Extra hard",
     );
     says(
         Snark(SnarkKind::Stalker),
         &t,
-        "a step every 1.44 s at level 1, 0.56 s at level 10",
+        "a step every 1.25 s at level 3, 0.56 s at level 10",
     );
-    // A Hopper takes no ?, the only extra level 6 offers on Normal.
+    // The pace is the one it is first met at.
+    says(
+        Snark(SnarkKind::Scrambler),
+        &t,
+        "a step every 0.82 s at level 4, 0.4 s at level 10",
+    );
+    // A Hopper never takes the ? that level 6 offers on Normal, and a
+    // Stalker never the !.
     says(
         Snark(SnarkKind::Hopper),
         &t,
-        "^ ! ~ from level 7 on Normal (Hard 5, Extra hard 4)",
+        "Can learn: ~ at 7, ! at 8, ^ at 9 on Normal; sooner on Hard and Extra hard",
     );
-    says(Snark(SnarkKind::Scrambler), &t, "Can learn: ^ ! from");
+    says(
+        Snark(SnarkKind::Stalker),
+        &t,
+        "Can learn: ? at 6, ~ at 7, ^ at 9 on Normal",
+    );
+    says(
+        Snark(SnarkKind::Scrambler),
+        &t,
+        "Can learn: ! at 8, ^ at 9 on Normal",
+    );
     says(
         Specimen::Ability(crate::game::Ability::Jumper),
         &t,
@@ -179,7 +195,7 @@ fn the_notes_follow_the_tuning() {
     says(
         PowerUp(crate::game::PowerUp::Helper),
         &t,
-        "2 to 7 from level 1, 2 to 11 from 7, 2 to 13 from 10",
+        "2 to 7 from level 4, 2 to 11 from 7, 2 to 13 from 10",
     );
     says(Friend, &t, "a step every 0.4 s");
 
@@ -199,9 +215,14 @@ fn the_notes_follow_the_tuning() {
         &tuned,
         "a step every 1.93 s at level 1",
     );
-    says(Snark(SnarkKind::Hopper), &tuned, "First seen: level 5");
-    // Now level 6 offers a Hopper its !.
-    says(Snark(SnarkKind::Hopper), &tuned, "from level 6 on Normal");
+    says(Snark(SnarkKind::Hopper), &tuned, "big feet, from level 5");
+    // The Hopper is met at level 5 now, and level 6 offers it its !.
+    says(Snark(SnarkKind::Hopper), &tuned, "at level 5, ");
+    says(
+        Snark(SnarkKind::Hopper),
+        &tuned,
+        "Can learn: ! at 6, ~ at 7, ^ at 9 on Normal",
+    );
     says(
         Specimen::Ability(crate::game::Ability::Jumper),
         &tuned,
@@ -296,6 +317,23 @@ fn it_draws_at_every_depth_and_size() {
                     let buf = screen(w, h, &palette, None, smooth);
                     let has_rim = buf.content().iter().any(|c| c.fg == rim || c.bg == rim);
                     assert!(has_rim, "{depth:?} {theme:?} {w}x{h} {smooth}");
+                    // The glass itself is what changes cells: the same
+                    // screen with the board drawn again, without it, is
+                    // not the same screen.
+                    let board = play_rects(buf.area, NORMAL, true).board;
+                    let mut bare = buf.clone();
+                    let mut no_glass = scene(&field(), NORMAL, 0.0);
+                    no_glass.lens = None;
+                    SceneWidget {
+                        scene: &no_glass,
+                        palette: &palette,
+                        smooth,
+                    }
+                    .render(board, &mut bare);
+                    assert!(
+                        buf.content() != bare.content(),
+                        "the glass changes no cell: {depth:?} {theme:?} {w}x{h} {smooth}"
+                    );
                     assert!(
                         buf.content().iter().all(|c| c.bg != Color::Reset),
                         "{depth:?} {theme:?} {w}x{h}"

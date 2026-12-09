@@ -5,13 +5,13 @@
             │ █▀▄ █▀█ ▀█▀ █▀▀ ▀█▀ █▀▀ █▀█                          │
             │ █ █ █▀▄  █  █▀   █  █▀  █▀▄                          │
           🬂🬂│ ▀▀  ▀ ▀ ▀▀▀ ▀    ▀  ▀▀▀ ▀ ▀                          │🬂🬂
-            │ a spiky one-eyed floater                             │
+            │ a spiky one-eyed floater, from level 1               │
             │                                                      │
             │ ╭──────────────╮  Pace: a step every 1.03 s at level │
           🬂🬂│ │     🬹🬹🬹🬹     │    1, 0.4 s at level 10             │🬂🬂
-            │ │  🬭🬭🬭🬭🬭🬭🬭🬭🬭🬭  │  First seen: level 1                │
-            │ │ 🬹    🬂🬂    🬹 │  Can learn: ^ ! ~ ? from level 6 on │
-            │ │ 🬭   🬭🬭🬭🬭   🬭 │    Normal (Hard 4, Extra hard 3)    │
+            │ │  🬭🬭🬭🬭🬭🬭🬭🬭🬭🬭  │  Can learn: ? at 6, ~ at 7, ! at 8, │
+            │ │ 🬹    🬂🬂    🬹 │    ^ at 9 on Normal; sooner on Hard │
+            │ │ 🬭   🬭🬭🬭🬭   🬭 │    and Extra hard                   │
           🬂🬂│ │ 🬂🬂        🬂🬂 │  How it moves: Goes straight. At a  │🬂🬂
             │ │  🬎  🬎🬎🬎🬎  🬎  │    wall it turns right (or left),   │
             │ ╰──────────────╯    and 12 steps later heads off.    │

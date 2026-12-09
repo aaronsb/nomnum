@@ -425,7 +425,7 @@ impl App {
         self.steps += 1;
         let play = match &mut self.screen {
             Screen::Play(play) => play,
-            Screen::Bestiary(b) => return b.field.tick(dt),
+            Screen::Bestiary(b) => return b.tick(dt),
             _ => return,
         };
         match self.attract.demo.as_mut() {
@@ -442,6 +442,7 @@ impl App {
         let scoring = self.attract.demo.is_none();
         let (events, steps) = match &mut self.screen {
             Screen::Play(play) => (play.game.take_events(), play.game.take_footsteps()),
+            Screen::Bestiary(b) => (vec![], b.take_footsteps()),
             _ => (vec![], vec![]),
         };
         let sounds = self.effects_to_play(events);
@@ -555,12 +556,7 @@ impl App {
             }
             // The menus' tune, held under the explanation box's quiet cue
             // while the field notes are open.
-            Screen::Bestiary(b) => MusicState {
-                track: Some(Track::Title),
-                paused: false,
-                intensity: Intensity::Calm,
-                reflect: b.notes.is_some(),
-            },
+            Screen::Bestiary(b) => bestiary::music(b),
             _ => MusicState {
                 track: Some(Track::Title),
                 paused: false,
@@ -1003,8 +999,6 @@ impl App {
         }
     }
 
-    /// Draw `screen` alone, without the notice line, a confirm box or the
-    /// wallpaper.
     /// The time that drives blinks, flashes and wobbles, in seconds: the
     /// wall clock, except while the computer plays, when it is game time
     /// (the steps taken), so the same game draws the same frames.
@@ -1016,6 +1010,8 @@ impl App {
         }
     }
 
+    /// Draw `screen` alone, without the notice line, a confirm box or the
+    /// wallpaper.
     fn draw_screen(&self, screen: &Screen, area: Rect, buf: &mut Buffer) {
         let st = &self.style;
         let time = self.anim_time();
@@ -1064,19 +1060,7 @@ impl App {
                 scores::render(area, buf, mode, self.scores.top(mode), *highlight, st);
             }
             Screen::HowTo => howto::render(area, buf, st),
-            Screen::Bestiary(b) => {
-                let view = crate::ui::bestiary::BestiaryView {
-                    field: &b.field,
-                    layout: b.layout,
-                    palette: &self.palette,
-                    tuning: &self.tuning,
-                    time,
-                    smooth,
-                    notes: b.notes.map(|(spec, opened)| (spec, time - opened)),
-                    style: st,
-                };
-                crate::ui::bestiary::render(area, buf, &view);
-            }
+            Screen::Bestiary(b) => self.draw_bestiary(b, area, buf, time, smooth),
             Screen::Settings { sel } => {
                 let view = SettingsView {
                     selected: *sel,

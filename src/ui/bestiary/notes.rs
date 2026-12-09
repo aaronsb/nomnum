@@ -144,21 +144,15 @@ fn snark_notes(kind: SnarkKind, t: &Tuning) -> Notes {
         SnarkKind::Stalker => s.stalker_step_factor,
         _ => 1.0,
     };
+    // Its pace as it is first met, and as it is later.
+    let met = PACE_LEVEL.max(kind.first_level(t));
+    let later = LATER_LEVEL.max(met + 1);
     let pace = format!(
-        "a step every {} s at level {PACE_LEVEL}, {} s at level {LATER_LEVEL}",
-        secs(t.step_secs(PACE_LEVEL) * factor),
-        secs(t.step_secs(LATER_LEVEL) * factor),
+        "a step every {} s at level {met}, {} s at level {later}",
+        secs(t.step_secs(met) * factor),
+        secs(t.step_secs(later) * factor),
     );
-    let learns: Vec<String> = Ability::ALL
-        .into_iter()
-        .filter(|a| kind.takes(*a))
-        .map(|a| badge_glyph(a).to_string())
-        .collect();
-    let learns = format!(
-        "{} from {}",
-        learns.join(" "),
-        per_difficulty(|d| extras_from(t, d, kind, None))
-    );
+    let learns = learns(t, kind);
     let (name, aka, moves, beat) = match kind {
         SnarkKind::Drifter => (
             "DRIFTER",
@@ -201,15 +195,77 @@ fn snark_notes(kind: SnarkKind, t: &Tuning) -> Notes {
     };
     Notes {
         name,
-        aka: aka.into(),
+        aka: format!("{aka}, from level {}", kind.first_level(t)),
         facts: vec![
             ("Pace", pace),
-            ("First seen", format!("level {}", kind.first_level(t))),
             ("Can learn", learns),
             ("How it moves", moves),
         ],
         tip: ("How to beat it", beat),
     }
+}
+
+/// "? at 6, ~ at 7 on Normal; sooner on Hard and Extra hard": each badge
+/// the kind can take with the first level a stage offers it on the
+/// easiest difficulty that offers any, then the harder difficulties: in
+/// one "sooner" if every badge comes earlier on them, else listed on
+/// their own. Each pair and difficulty is held together by no-break
+/// spaces.
+fn learns(t: &Tuning, kind: SnarkKind) -> String {
+    let badges: Vec<Ability> = Ability::ALL
+        .into_iter()
+        .filter(|a| kind.takes(*a))
+        .collect();
+    let levels = |d: Challenge| -> Vec<(Ability, Option<u32>)> {
+        let mut each: Vec<_> = badges
+            .iter()
+            .map(|a| (*a, extras_from(t, d, kind, Some(*a))))
+            .collect();
+        each.sort_by_key(|(_, l)| l.unwrap_or(u32::MAX));
+        each
+    };
+    let list = |each: &[(Ability, Option<u32>)]| {
+        each.iter()
+            .filter_map(|(a, l)| {
+                l.map(|l| format!("{} at {l}", badge_glyph(*a)).replace(' ', NBSP))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut ds = Challenge::ALL
+        .into_iter()
+        .filter(|d| levels(*d).iter().any(|(_, l)| l.is_some()));
+    let Some(first) = ds.next() else {
+        return "never".into();
+    };
+    let base = levels(first);
+    let mut text = format!("{} on {}", list(&base), first.name().replace(' ', NBSP));
+    let (mut sooner, mut own) = (vec![], vec![]);
+    for d in ds {
+        let each = levels(d);
+        let earlier = base.iter().zip(&each).all(|((_, b), (_, l))| match (b, l) {
+            (Some(b), Some(l)) => l < b,
+            _ => false,
+        });
+        // The same badges in the same order, or the list could not be
+        // read against the first one.
+        if earlier && base.iter().map(|x| x.0).eq(each.iter().map(|x| x.0)) {
+            sooner.push(d.name().replace(' ', NBSP));
+        } else {
+            own.push(format!(
+                "on {}: {}",
+                d.name().replace(' ', NBSP),
+                list(&each)
+            ));
+        }
+    }
+    if !sooner.is_empty() {
+        text += &format!("; sooner on {}", and_list(&sooner));
+    }
+    for o in own {
+        text += &format!("; {o}");
+    }
+    text
 }
 
 fn ability_notes(a: Ability, t: &Tuning) -> Notes {
@@ -285,26 +341,27 @@ fn reviver_notes(t: &Tuning) -> Notes {
     };
     Notes {
         name: "REVIVER",
-        aka: format!("a ghost that floats through walls, badge {REVIVER_GLYPH}"),
+        aka: format!("a see-through floater that crosses walls, badge {REVIVER_GLYPH}"),
         facts: vec![
             ("Speed", format!("{} cells a second", secs(r.cells_per_sec))),
             ("Comes on", on),
             (
                 "How often",
                 format!(
-                    "every {} to {} s, if an eaten number left its ghost",
+                    "every {} to {} s, while a ghost waits",
                     secs(r.gap_secs.min),
                     secs(r.gap_secs.max)
                 ),
             ),
             (
                 "What it does",
-                "Floats to a ghost and makes it a right answer again. It never hurts you.".into(),
+                "Floats to a ghost (an eaten number's faint mark) and makes it right again.".into(),
             ),
         ],
         tip: (
             "Good to know",
-            "The number it brings back is right: eat it again for more points!".into(),
+            "The number it brings back is right: eat it again for more points! It never hurts you."
+                .into(),
         ),
     }
 }
@@ -377,16 +434,23 @@ fn power_up_notes(p: PowerUp, t: &Tuning) -> Notes {
 /// "2 to 7 from level 1, 2 to 11 from 7, ...": the primes a Helper's
 /// badge draws from at each stage.
 fn helper_badges(t: &Tuning) -> String {
-    let parts: Vec<String> = t
-        .power_ups
-        .helper_primes
+    let stages = &t.power_ups.helper_primes;
+    let found = t.gates.from_level;
+    let parts: Vec<String> = stages
         .iter()
         .enumerate()
-        .filter_map(|(i, s)| {
+        // A stage the next one has already replaced when Helpers first
+        // turn up is never seen.
+        .filter(|(i, _)| stages.get(i + 1).is_none_or(|n| n.from_level > found))
+        .enumerate()
+        .filter_map(|(i, (_, s))| {
             let lo = s.weights.iter().map(|w| w.0).min()?;
             let hi = s.weights.iter().map(|w| w.0).max()?;
+            // A Helper is found from the gates' first level, so no stage
+            // starts before it.
+            let from = s.from_level.max(found);
             let level = if i == 0 { "level " } else { "" };
-            Some(format!("{lo} to {hi} from {level}{}", s.from_level))
+            Some(format!("{lo} to {hi} from {level}{from}"))
         })
         .collect();
     parts.join(", ")

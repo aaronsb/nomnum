@@ -712,13 +712,11 @@ impl Widget for SceneWidget<'_> {
         if let Some(lens) = &scene.lens
             && let Some(tag) = &lens.tag
         {
-            let (cx, cy) = lens.tag_cell();
+            let len = tag.text.chars().count();
+            let (cx, cy) = lens.tag_cell(scene.size(), len);
             let (fg, bg) = (palette.color(tag.ink), palette.color(tag.paper));
             for (i, ch) in tag.text.chars().enumerate() {
-                let col = cx + i as i32;
-                if col >= 0 && cy >= 0 {
-                    text.badge(buf, (col as u16, cy as u16), ch, fg, bg);
-                }
+                text.badge(buf, (cx + i as u16, cy), ch, fg, bg);
             }
         }
     }

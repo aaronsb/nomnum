@@ -246,6 +246,30 @@ fn the_creatures_walk_on_game_steps() {
     assert!(!app.ticking());
 }
 
+/// The creatures' step sounds go to the audio as play's do (the Effects
+/// setting mutes them there, as it mutes play's), and none while the
+/// field notes are open, where the notes' own cue plays; the ones made
+/// meanwhile are dropped, not saved up.
+#[test]
+fn the_creatures_make_their_step_sounds() {
+    let mut app = opened("sounds");
+    let mut heard = 0;
+    for _ in 0..(10 * 60) {
+        app.step(TICK);
+        let steps = field_mut(&mut app).take_footsteps();
+        heard += app.steps_to_play(steps).len();
+    }
+    assert!(heard > 0, "no step sound in ten seconds");
+    // With the notes open, steps are taken from the field and dropped.
+    field_mut(&mut app).notes = Some((Specimen::Reviver, 0.0));
+    for _ in 0..(10 * 60) {
+        app.step(TICK);
+        assert!(field_mut(&mut app).take_footsteps().is_empty());
+    }
+    field_mut(&mut app).notes = None;
+    assert!(field_mut(&mut app).take_footsteps().is_empty());
+}
+
 /// The idle timer starts a demo here as on any menu, and a key ends it
 /// back on this screen as it was, the glass where it was.
 #[test]
