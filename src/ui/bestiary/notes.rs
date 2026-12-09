@@ -2,7 +2,7 @@
 //! looks, a few facts and a tip, every number read from the tuning.
 
 use nomnum_tuning::{Challenge, Tuning};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::super::UiStyle;
@@ -446,11 +446,14 @@ pub fn wrap<'a>(label: &str, text: &str, width: u16, key: Style, plain: Style) -
 }
 
 /// The facts as they wrap beside the portrait, and the tip under them.
+/// The labels are bold too, so they stand out on the green screen, where
+/// the accent is the text's own colour.
 pub fn laid_out<'a>(n: &Notes, st: &UiStyle) -> (Vec<Line<'a>>, Vec<Line<'a>>) {
+    let key = st.accent.add_modifier(Modifier::BOLD);
     let facts = n
         .facts
         .iter()
-        .flat_map(|(label, text)| wrap(label, text, FACTS_W, st.accent, st.text))
+        .flat_map(|(label, text)| wrap(label, text, FACTS_W, key, st.text))
         .collect();
     let tip = wrap(n.tip.0, &n.tip.1, TIP_W, st.title, st.text);
     (facts, tip)

@@ -1,7 +1,7 @@
 //! The magnifying glass of the Meet the Snarks screen: a round lens with
-//! a brass rim and a wooden handle, bigger than a grid cell, so its rim
-//! reaches over the cells round it. It focuses the one cell under its
-//! centre: inside the rim that cell shows twice as big, a sprite resting
+//! a brass rim, a dark line inside it, and a wooden handle, bigger than a
+//! grid cell, so its rim reaches over the cells round it. It focuses the
+//! one cell under its centre: inside the rim that cell shows twice as big, a sprite resting
 //! there filling the glass, with a glint on the glass. A badge of what is
 //! under it hangs as a tag on the rim, since a badge's text cannot be
 //! magnified; the badges of anything else the glass covers are hidden
@@ -30,6 +30,11 @@ const HANDLE_W: f32 = 3.5;
 pub const RIM_INK: u8 = idx::ORANGE;
 pub const HANDLE_INK: u8 = idx::BROWN;
 pub const GLINT_INK: u8 = idx::WHITE;
+/// A dark line round the inside of the rim, so the rim stands apart from
+/// what the glass shows, on the green screen too; and how far out it
+/// starts, 1.0 being the rim.
+pub const BEZEL_INK: u8 = idx::BLACK;
+const BEZEL: f32 = 0.92;
 
 /// The glass over the board, and the badge of what it focuses on.
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +141,8 @@ impl Lens {
             for px in x0..x1 {
                 if self.glint(px, py) {
                     fb.set(px, py, GLINT_INK);
+                } else if self.glass(px, py) && self.reach(px, py, 0.0) >= BEZEL {
+                    fb.set(px, py, BEZEL_INK);
                 } else if self.glass(px, py) {
                     let sx = fx + (px as f32 + 0.5 - fx) / ZOOM;
                     let sy = fy + (py as f32 + 0.5 - fy) / ZOOM;
