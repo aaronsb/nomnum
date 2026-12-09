@@ -1,0 +1,260 @@
+//! Oscillators and the voice pool. Everything here is allocation-free so
+//! it can run inside the audio callback.
+
+/// Sample rate used for offline rendering and WAV dumps.
+pub const RENDER_RATE: u32 = 44_100;
+/// Number of simultaneous voices.
+pub const VOICES: usize = 4;
+/// Click guard at step boundaries, in seconds.
+const RAMP_SECS: f32 = 0.0015;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wave {
+    Square,
+    Pulse,
+    Saw,
+    Triangle,
+    Noise,
+}
+
+/// One note: fixed pitch (`f0 == f1`) or a linear sweep. `f0 <= 0` is a rest.
+#[derive(Clone, Copy, Debug)]
+pub struct Step {
+    pub wave: Wave,
+    pub f0: f32,
+    pub f1: f32,
+    pub duty: f32,
+    pub ms: f32,
+}
+
+impl Step {
+    pub const fn note(wave: Wave, hz: f32, ms: f32) -> Step {
+        Step {
+            wave,
+            f0: hz,
+            f1: hz,
+            duty: 0.5,
+            ms,
+        }
+    }
+    pub const fn sweep(wave: Wave, from: f32, to: f32, ms: f32) -> Step {
+        Step {
+            wave,
+            f0: from,
+            f1: to,
+            duty: 0.5,
+            ms,
+        }
+    }
+    pub const fn duty(self, duty: f32) -> Step {
+        Step { duty, ..self }
+    }
+    pub const fn rest(ms: f32) -> Step {
+        Step::note(Wave::Square, 0.0, ms)
+    }
+}
+
+/// A sequence of steps played on one voice at a fixed level.
+#[derive(Clone, Copy, Debug)]
+pub struct Track {
+    pub level: f32,
+    pub steps: &'static [Step],
+}
+
+/// Two-sided PolyBLEP residual for a unit step discontinuity at phase 0.
+fn blep(t: f32, dt: f32) -> f32 {
+    if t < dt {
+        let x = t / dt;
+        2.0 * x - x * x - 1.0
+    } else if t > 1.0 - dt {
+        let x = (t - 1.0) / dt;
+        x * x + 2.0 * x + 1.0
+    } else {
+        0.0
+    }
+}
+
+/// Pulse wave with optional band-limiting (`bl`), phase in 0..1.
+pub fn pulse(phase: f32, dt: f32, duty: f32, bl: bool) -> f32 {
+    let mut v = if phase < duty { 1.0 } else { -1.0 };
+    if bl {
+        v += blep(phase, dt);
+        v -= blep((phase - duty).rem_euclid(1.0), dt);
+    }
+    v
+}
+
+fn saw(phase: f32, dt: f32) -> f32 {
+    2.0 * phase - 1.0 - blep(phase, dt)
+}
+
+fn triangle(phase: f32) -> f32 {
+    4.0 * (phase - 0.5).abs() - 1.0
+}
+
+#[derive(Clone, Copy)]
+struct Voice {
+    track: Option<Track>,
+    step: usize,
+    pos: u32,
+    step_len: u32,
+    phase: f32,
+    noise: u32,
+    noise_val: f32,
+    age: u32,
+}
+
+impl Voice {
+    const IDLE: Voice = Voice {
+        track: None,
+        step: 0,
+        pos: 0,
+        step_len: 0,
+        phase: 0.0,
+        noise: 0x1234_5678,
+        noise_val: 0.0,
+        age: 0,
+    };
+
+    fn start(&mut self, track: Track, sr: f32) {
+        self.track = Some(track);
+        self.step = 0;
+        self.pos = 0;
+        self.age = 0;
+        self.phase = 0.0;
+        self.step_len = Self::len(&track.steps[0], sr);
+    }
+
+    fn len(step: &Step, sr: f32) -> u32 {
+        ((step.ms * 0.001 * sr) as u32).max(1)
+    }
+
+    fn next(&mut self, sr: f32) -> f32 {
+        let Some(track) = self.track else {
+            return 0.0;
+        };
+        if self.pos >= self.step_len {
+            self.step += 1;
+            self.pos = 0;
+            match track.steps.get(self.step) {
+                Some(s) => self.step_len = Self::len(s, sr),
+                None => {
+                    self.track = None;
+                    return 0.0;
+                }
+            }
+        }
+        let step = track.steps[self.step];
+        let frac = self.pos as f32 / self.step_len as f32;
+        let f = step.f0 + (step.f1 - step.f0) * frac;
+        let ramp = (RAMP_SECS * sr).min(self.step_len as f32 * 0.5).max(1.0);
+        let gain = ((self.pos as f32 + 1.0) / ramp)
+            .min((self.step_len - self.pos) as f32 / ramp)
+            .min(1.0);
+        self.pos += 1;
+        self.age += 1;
+        if f <= 0.0 {
+            return 0.0;
+        }
+        let dt = (f / sr).min(0.5);
+        self.phase += dt;
+        let wrapped = self.phase >= 1.0;
+        if wrapped {
+            self.phase -= 1.0;
+        }
+        let p = self.phase;
+        let v = match step.wave {
+            Wave::Square => pulse(p, dt, 0.5, true),
+            Wave::Pulse => pulse(p, dt, step.duty.clamp(0.05, 0.95), true),
+            Wave::Saw => saw(p, dt),
+            Wave::Triangle => triangle(p),
+            Wave::Noise => {
+                if wrapped || self.age == 1 {
+                    self.noise ^= self.noise << 13;
+                    self.noise ^= self.noise >> 17;
+                    self.noise ^= self.noise << 5;
+                    self.noise_val = (self.noise as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                }
+                self.noise_val
+            }
+        };
+        v * track.level * gain
+    }
+}
+
+/// Keeps the mix inside +-1: linear below 0.8, smooth saturation above.
+fn soft_clip(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.8 {
+        x
+    } else {
+        x.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh())
+    }
+}
+
+/// The voice pool plus master controls.
+pub struct Synth {
+    voices: [Voice; VOICES],
+    sample_rate: f32,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+impl Synth {
+    pub fn new(sample_rate: u32) -> Synth {
+        Synth {
+            voices: [Voice::IDLE; VOICES],
+            sample_rate: sample_rate as f32,
+            volume: 1.0,
+            muted: false,
+        }
+    }
+
+    /// Start every track of an effect, stealing the oldest voices if full.
+    pub fn trigger(&mut self, sfx: super::Sfx) {
+        for track in super::sfx::tracks(sfx) {
+            if track.steps.is_empty() {
+                continue;
+            }
+            let idx = self
+                .voices
+                .iter()
+                .position(|v| v.track.is_none())
+                .unwrap_or_else(|| (0..VOICES).max_by_key(|&i| self.voices[i].age).unwrap_or(0));
+            self.voices[idx].start(*track, self.sample_rate);
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.voices.iter().any(|v| v.track.is_some())
+    }
+
+    pub fn next_sample(&mut self) -> f32 {
+        let mut sum = 0.0;
+        for v in &mut self.voices {
+            sum += v.next(self.sample_rate);
+        }
+        if self.muted {
+            0.0
+        } else {
+            soft_clip(sum * self.volume.clamp(0.0, 1.0))
+        }
+    }
+}
+
+/// Render one effect offline at `RENDER_RATE`, master volume 1.0.
+pub fn render(sfx: super::Sfx) -> Vec<f32> {
+    render_with(sfx, 1.0, false)
+}
+
+pub fn render_with(sfx: super::Sfx, volume: f32, muted: bool) -> Vec<f32> {
+    let mut s = Synth::new(RENDER_RATE);
+    s.volume = volume;
+    s.muted = muted;
+    s.trigger(sfx);
+    let mut out = Vec::new();
+    while s.active() && out.len() < RENDER_RATE as usize * 10 {
+        out.push(s.next_sample());
+    }
+    out
+}
