@@ -1,0 +1,645 @@
+//! Property tests over many seeds, targets and levels.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::LazyLock;
+
+use nomnum_tuning::{
+    EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS, PRIMES_BUILDERS, Recipes, Tuning,
+};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+
+use crate::equals::{self, Slip};
+use crate::*;
+
+static T: LazyLock<Tuning> = LazyLock::new(Tuning::default);
+
+fn rng(seed: u64) -> StdRng {
+    StdRng::seed_from_u64(seed)
+}
+
+fn equals_builders() -> Vec<Builder> {
+    Builder::ALL.into_iter().filter(|b| b.is_equals()).collect()
+}
+
+fn ask(rule: &Rule, level: u32, tier: u8) -> Ask<'_> {
+    Ask {
+        rule,
+        level,
+        tier,
+        tuning: &T,
+    }
+}
+
+/// Every node's value, worked out with no guards at all: signed, wide,
+/// and with ÷ and ½ rounding toward zero, so a guard the evaluator should
+/// have applied shows up as a negative or inexact step here.
+fn steps(e: &Expr, out: &mut Vec<(i128, bool)>) -> i128 {
+    let v = match e {
+        Expr::Num(n) => i128::from(*n),
+        Expr::Bin(op, a, b) => {
+            let (a, b) = (steps(a, out), steps(b, out));
+            match op {
+                Op::Add => a + b,
+                Op::Sub => a - b,
+                Op::Mul => a * b,
+                Op::Div => {
+                    out.push((a / b, a % b == 0));
+                    a / b
+                }
+            }
+        }
+        Expr::Square(a) => {
+            let a = steps(a, out);
+            a * a
+        }
+        Expr::Half(a) => {
+            let a = steps(a, out);
+            out.push((a / 2, a % 2 == 0));
+            a / 2
+        }
+    };
+    out.push((v, true));
+    v
+}
+
+/// Every intermediate result is whole and not negative.
+fn whole_all_the_way(e: &Expr) -> bool {
+    let mut out = Vec::new();
+    steps(e, &mut out);
+    out.iter().all(|(v, exact)| *v >= 0 && *exact)
+}
+
+fn check_label(e: &Expr) {
+    assert!(e.width() <= MAX_LABEL, "too wide: {e}");
+    assert!(whole_all_the_way(e), "negative or inexact step: {e}");
+    assert!(e.tidy(), "untidy: {e}");
+}
+
+// ---- expressions ----
+
+#[test]
+fn labels_use_the_game_glyphs_and_minimal_brackets() {
+    use Op::*;
+    let n = Expr::num;
+    let cases = [
+        (Expr::pair(16, Add, 8), "16+8", 24),
+        (Expr::pair(30, Sub, 6), "30−6", 24),
+        (Expr::pair(72, Div, 3), "72÷3", 24),
+        (Expr::bin(Add, Expr::pair(10, Add, 10), n(4)), "10+10+4", 24),
+        (Expr::bin(Add, Expr::pair(30, Sub, 8), n(2)), "30−8+2", 24),
+        (Expr::bin(Add, Expr::pair(5, Mul, 4), n(4)), "5×4+4", 24),
+        (Expr::bin(Mul, Expr::pair(2, Add, 4), n(4)), "(2+4)×4", 24),
+        (Expr::bin(Mul, n(4), Expr::pair(2, Add, 4)), "4×(2+4)", 24),
+        (Expr::bin(Sub, n(9), Expr::pair(4, Add, 2)), "9−(4+2)", 3),
+        (Expr::bin(Add, n(2), Expr::pair(2, Add, 3)), "2+2+3", 7),
+        (Expr::bin(Mul, n(2), Expr::pair(6, Div, 3)), "2×(6÷3)", 4),
+        (Expr::bin(Sub, Expr::square(n(5)), n(1)), "5²−1", 24),
+        (Expr::half(n(48)), "½ of 48", 24),
+        (Expr::square(Expr::pair(2, Add, 3)), "(2+3)²", 25),
+    ];
+    for (e, label, value) in cases {
+        assert_eq!(e.label(), label);
+        assert_eq!(e.eval(), Some(value), "{label}");
+    }
+}
+
+#[test]
+fn evaluation_is_exact_and_never_negative() {
+    use Op::*;
+    assert_eq!(Expr::pair(3, Sub, 5).eval(), None);
+    assert_eq!(Expr::pair(7, Div, 2).eval(), None);
+    assert_eq!(Expr::pair(7, Div, 0).eval(), None);
+    assert_eq!(Expr::half(Expr::num(7)).eval(), None);
+    // A negative step fails even when the end result would be positive.
+    let dip = Expr::bin(Add, Expr::pair(3, Sub, 5), Expr::num(10));
+    assert_eq!(dip.eval(), None);
+    assert_eq!(Expr::pair(i64::MAX, Add, 1).eval(), None);
+    assert!(!Expr::pair(1, Mul, 24).tidy());
+    assert!(!Expr::pair(24, Div, 1).tidy());
+    assert!(!Expr::pair(24, Add, 0).tidy());
+    assert!(Expr::pair(4, Mul, 6).tidy());
+}
+
+// ---- Equals builders ----
+
+/// Every right answer evaluates exactly to its target, fits a cell and
+/// steps through whole numbers only.
+#[test]
+fn every_correct_label_is_its_target() {
+    for b in equals_builders() {
+        for t in 1..=150 {
+            for tier in 1..=4 {
+                for seed in 0..6 {
+                    let rule = Rule::Equals(t);
+                    let Some(v) = b.correct(&ask(&rule, 1, tier), &mut rng(seed)) else {
+                        assert!(!equals::reaches(b, t, tier, &T), "{b:?} {t}");
+                        continue;
+                    };
+                    let Value::Expr(e) = &v else { panic!("{v:?}") };
+                    assert_eq!(e.eval(), Some(t), "{b:?}: {e}");
+                    assert!(rule.fits(&v));
+                    check_label(e);
+                }
+            }
+        }
+    }
+}
+
+/// No wrong answer is worth the target, and each fits a cell.
+#[test]
+fn no_distractor_is_its_target() {
+    for b in equals_builders() {
+        for t in 1..=150 {
+            for tier in 1..=4 {
+                for seed in 0..6 {
+                    let rule = Rule::Equals(t);
+                    let Some(v) = b.distractor(&ask(&rule, 1, tier), &mut rng(seed)) else {
+                        continue;
+                    };
+                    let Value::Expr(e) = &v else { panic!("{v:?}") };
+                    assert_ne!(e.eval(), Some(t), "{b:?}: {e}");
+                    assert!(e.eval().is_some(), "{b:?}: {e}");
+                    assert!(!rule.fits(&v));
+                    check_label(e);
+                }
+            }
+        }
+    }
+}
+
+/// Across the targets the game uses, each builder writes every one of
+/// its forms, and has a wrong answer for nearly every target.
+#[test]
+fn each_builder_produces_each_of_its_forms() {
+    for b in equals_builders() {
+        let mut seen = BTreeSet::new();
+        let mut wrong = 0;
+        for t in 5..=60 {
+            for seed in 0..10 {
+                if let Some((_, form)) = equals::build(b, t, 4, &T, &mut rng(seed)) {
+                    seen.insert(form);
+                }
+            }
+            let rule = Rule::Equals(t);
+            if b.distractor(&ask(&rule, 1, 4), &mut rng(t as u64))
+                .is_some()
+            {
+                wrong += 1;
+            }
+        }
+        let all: BTreeSet<&str> = equals::forms(b).iter().copied().collect();
+        assert_eq!(seen, all, "{b:?}");
+        assert!(
+            wrong >= 50,
+            "{b:?} has wrong answers for only {wrong} of 56 targets"
+        );
+    }
+}
+
+/// The examples from the design, for 24.
+#[test]
+fn the_design_examples_for_24() {
+    let mut labels: HashMap<Builder, HashSet<String>> = HashMap::new();
+    for b in equals_builders() {
+        for seed in 0..400 {
+            if let Some((e, _)) = equals::build(b, 24, 4, &T, &mut rng(seed)) {
+                labels.entry(b).or_default().insert(e.label());
+            }
+        }
+    }
+    let has = |b: Builder, label: &str| {
+        assert!(
+            labels[&b].contains(label),
+            "{b:?} never wrote {label}: {:?}",
+            labels[&b]
+        );
+    };
+    has(Builder::MakeTen, "16+8");
+    has(Builder::NearDoubles, "12+12");
+    has(Builder::NearDoubles, "11+13");
+    has(Builder::SubtractTo, "30−6");
+    has(Builder::Compensation, "19+5");
+    has(Builder::Compensation, "29−5");
+    has(Builder::Compensation, "33−9");
+    has(Builder::TimesFact, "4×6");
+    has(Builder::TimesFact, "3×8");
+    has(Builder::DivisionFact, "72÷3");
+    has(Builder::ThreeTerms, "10+10+4");
+    has(Builder::ThreeTerms, "30−8+2");
+    has(Builder::MultiplyAdd, "5×4+4");
+    has(Builder::Brackets, "(2+4)×4");
+    has(Builder::SquaresHalves, "5²−1");
+    has(Builder::SquaresHalves, "½ of 48");
+}
+
+/// Every kind of slip turns up, and each is the kind it says.
+#[test]
+fn each_slip_makes_its_kind_of_wrong_answer() {
+    let mut seen = HashSet::new();
+    for b in equals_builders() {
+        for t in 5..=60 {
+            for seed in 0..6 {
+                let Some((e, slip)) = equals::distractor_with_slip(b, t, 4, &T, &mut rng(seed))
+                else {
+                    continue;
+                };
+                let v = e.eval().unwrap();
+                match slip {
+                    Slip::Carry => {
+                        assert!(equals::carries(&e), "{e}");
+                        assert_eq!((v - t).abs(), 10, "{e} for {t}");
+                    }
+                    Slip::DoubleHalf => {
+                        let (Expr::Half(a) | Expr::Square(a)) = &e else {
+                            panic!("{e}")
+                        };
+                        assert_eq!(a.eval().map(|x| 2 * x), Some(t), "{e} for {t}");
+                    }
+                    Slip::OperandOff | Slip::SwapOp => {}
+                }
+                seen.insert(slip);
+            }
+        }
+    }
+    let all = [
+        Slip::OperandOff,
+        Slip::SwapOp,
+        Slip::Carry,
+        Slip::DoubleHalf,
+    ];
+    assert_eq!(seen, HashSet::from(all));
+
+    // 4+6 for 24 is a swap of 4×6; 19+5 is a carry slip for 34.
+    let mut swaps = HashSet::new();
+    let mut carries = HashSet::new();
+    for seed in 0..600 {
+        if let Some((e, Slip::SwapOp)) =
+            equals::distractor_with_slip(Builder::TimesFact, 24, 2, &T, &mut rng(seed))
+        {
+            swaps.insert(e.label());
+        }
+        if let Some((e, Slip::Carry)) =
+            equals::distractor_with_slip(Builder::Compensation, 34, 2, &T, &mut rng(seed))
+        {
+            carries.insert(e.label());
+        }
+    }
+    assert!(swaps.contains("4+6"), "{swaps:?}");
+    assert!(carries.contains("19+5"), "{carries:?}");
+}
+
+#[test]
+fn equals_explanations_cover_every_form() {
+    use Op::*;
+    let n = Expr::num;
+    let say = |t: i64, e: Expr| Rule::Equals(t).explain(&Value::Expr(e));
+    assert_eq!(say(12, Expr::pair(8, Add, 5)), "8+5 = 13, not 12.");
+    assert_eq!(
+        say(20, Expr::bin(Mul, Expr::pair(2, Add, 4), n(4))),
+        "(2+4)×4 = 24, not 20."
+    );
+    assert_eq!(say(25, Expr::half(n(48))), "½ of 48 = 24, not 25.");
+    assert_eq!(
+        say(24, Expr::half(n(12))),
+        "½ of 12 = 6, not 24. Half of 12 is 6; doubling it gives 24."
+    );
+    assert_eq!(
+        say(10, Expr::square(n(5))),
+        "5² = 25, not 10. 5² means 5×5, not 5×2."
+    );
+    assert_eq!(say(34, Expr::pair(19, Add, 5)), "19+5 = 24, not 34.");
+    // Every wrong answer the builders make explains itself briefly.
+    for b in equals_builders() {
+        for t in 5..=60 {
+            let rule = Rule::Equals(t);
+            if let Some(v) = b.distractor(&ask(&rule, 1, 4), &mut rng(t as u64)) {
+                let text = rule.explain(&v);
+                assert!(text.starts_with(&format!("{} = ", v.label())), "{text}");
+                assert!(text.chars().count() <= 100, "{text}");
+            }
+        }
+    }
+}
+
+// ---- targets and recipes ----
+
+/// The builder names in the tuning are exactly the builders here.
+#[test]
+fn recipe_names_are_the_builders() {
+    let names = |pred: fn(&str) -> bool| -> BTreeSet<&str> {
+        Builder::ALL
+            .iter()
+            .map(|b| b.name())
+            .filter(|n| pred(n))
+            .collect()
+    };
+    let all: BTreeSet<&str> = Builder::ALL.iter().map(|b| b.name()).collect();
+    let listed: BTreeSet<&str> = EQUALS_BUILDERS
+        .iter()
+        .chain(&MULTIPLES_BUILDERS)
+        .chain(&FACTORS_BUILDERS)
+        .chain(&PRIMES_BUILDERS)
+        .copied()
+        .collect();
+    assert_eq!(all, listed);
+    assert_eq!(
+        names(|n| EQUALS_BUILDERS.contains(&n)),
+        Builder::ALL
+            .iter()
+            .filter(|b| b.is_equals())
+            .map(|b| b.name())
+            .collect()
+    );
+    for b in Builder::ALL {
+        assert_eq!(Builder::from_name(b.name()), Some(b));
+    }
+}
+
+/// Every builder appears in its mode's recipe at some level.
+#[test]
+fn every_builder_is_reachable_at_some_level() {
+    for b in Builder::ALL {
+        let found = T.recipes.modes().into_iter().any(|(_, stages, _)| {
+            stages
+                .iter()
+                .any(|s| s.builders.get(b.name()).is_some_and(|w| *w > 0))
+        });
+        assert!(found, "{b:?} is in no recipe");
+    }
+}
+
+/// Every Equals level draws from at least two kinds of builder, and the
+/// chosen target lets at least two of them make right answers.
+#[test]
+fn every_equals_level_mixes_two_kinds() {
+    for level in 1..=40 {
+        let stage = Recipes::stage(&T.recipes.equals, level).unwrap();
+        assert!(stage.builders.len() >= 2, "level {level}");
+        for seed in 0..40 {
+            let t = equals_target(level, &T, &mut rng(seed));
+            let reach = stage
+                .builders
+                .keys()
+                .filter(|n| equals::reaches(Builder::from_name(n).unwrap(), t, stage.tier, &T))
+                .count();
+            assert!(reach >= 2, "level {level}, target {t}: {reach}");
+        }
+    }
+    // Level 1 has the four basics: make-ten, near doubles,
+    // subtract-to-target, and the times and division facts.
+    let first: BTreeSet<&str> = Recipes::stage(&T.recipes.equals, 1)
+        .unwrap()
+        .builders
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        first,
+        BTreeSet::from([
+            "division_fact",
+            "make_ten",
+            "near_doubles",
+            "subtract_to",
+            "times_fact"
+        ])
+    );
+}
+
+/// From the first level, an Equals board can ask for any of + − × ÷, in
+/// its right answers and in its wrong ones.
+#[test]
+fn level_one_uses_all_four_operations() {
+    let mut right = BTreeSet::new();
+    let mut wrong = BTreeSet::new();
+    for seed in 0..200 {
+        let mut r = rng(seed);
+        let rule = Rule::Equals(equals_target(1, &T, &mut r));
+        let mut dealer = Dealer::new(&rule, 1, &T, &mut r);
+        for i in 0..30 {
+            let correct = i % 3 == 0;
+            let label = dealer.cell(correct, &mut r).label();
+            let ops = if correct { &mut right } else { &mut wrong };
+            ops.extend(label.chars().filter(|c| "+−×÷".contains(*c)));
+        }
+    }
+    let all = BTreeSet::from(['+', '−', '×', '÷']);
+    assert_eq!(right, all, "right answers");
+    assert_eq!(wrong, all, "wrong answers");
+}
+
+/// The newest tier of each stage weighs the most.
+#[test]
+fn the_newest_tier_weighs_most() {
+    for (mode, stages, _) in T.recipes.modes() {
+        for pair in stages.windows(2) {
+            let (old, new) = (&pair[0], &pair[1]);
+            let fresh: Vec<u32> = new
+                .builders
+                .iter()
+                .filter(|(n, _)| !old.builders.contains_key(*n))
+                .map(|(_, w)| *w)
+                .collect();
+            let kept = new
+                .builders
+                .iter()
+                .filter(|(n, _)| old.builders.contains_key(*n))
+                .map(|(_, w)| *w)
+                .max()
+                .unwrap_or(0);
+            assert!(!fresh.is_empty(), "{mode} from {}", new.from_level);
+            assert!(
+                fresh.iter().all(|w| *w > kept),
+                "{mode} from {}: new {fresh:?}, old up to {kept}",
+                new.from_level
+            );
+        }
+    }
+}
+
+#[test]
+fn validate_catches_a_broken_recipe() {
+    let mut t = Tuning::default();
+    t.recipes.equals[0]
+        .builders
+        .insert("brackets_and_braces".into(), 1);
+    let errs = t.validate().unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.contains("brackets_and_braces")),
+        "{errs:?}"
+    );
+    // A ×1 table makes every number a right answer, and its near-misses
+    // underflow: a multiples range must start at 2.
+    let mut t = Tuning::default();
+    t.multiples.n_low_first = 1;
+    t.multiples.n_spread = 1;
+    let errs = t.validate().unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("multiples range starts below 2")),
+        "{errs:?}"
+    );
+}
+
+// ---- bare numbers ----
+
+fn bare_rules(level: u32) -> Vec<Rule> {
+    let mut rules: Vec<Rule> = (2..=12).map(Rule::MultiplesOf).collect();
+    rules.extend(
+        T.factors_targets(level)
+            .into_iter()
+            .map(|(t, _)| Rule::FactorsOf(t)),
+    );
+    rules.push(Rule::Primes);
+    rules
+}
+
+/// Right answers fit, wrong ones don't, for every bare-number builder.
+#[test]
+fn bare_numbers_fit_or_miss_as_asked() {
+    for level in [1, 3, 6, 12] {
+        for rule in bare_rules(level) {
+            for b in Builder::ALL.into_iter().filter(|b| !b.is_equals()) {
+                for seed in 0..8 {
+                    let a = ask(&rule, level, 2);
+                    if let Some(v) = b.correct(&a, &mut rng(seed)) {
+                        assert!(rule.fits(&v), "{rule:?} {v:?}");
+                    }
+                    if let Some(v) = b.distractor(&a, &mut rng(seed)) {
+                        assert!(!rule.fits(&v), "{b:?} {rule:?} {v:?}");
+                        assert!(v.label().chars().count() <= MAX_LABEL);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The tempting near-misses from the design.
+#[test]
+fn bare_near_misses_from_the_design() {
+    let made = |b: Builder, rule: Rule, level: u32| -> BTreeSet<u32> {
+        (0..300)
+            .filter_map(|s| match b.distractor(&ask(&rule, level, 2), &mut rng(s)) {
+                Some(Value::Num(x)) => Some(x),
+                _ => None,
+            })
+            .collect()
+    };
+    let near = made(Builder::MultipleNear, Rule::MultiplesOf(7), 1);
+    assert!(near.contains(&27) && near.contains(&44), "{near:?}");
+    // Nothing smaller than the table itself: 5 can't pass for a 7.
+    for n in 2..=12 {
+        let near = made(Builder::MultipleNear, Rule::MultiplesOf(n), 1);
+        assert!(near.iter().all(|x| *x > n), "×{n}: {near:?}");
+    }
+    assert!(made(Builder::MultipleOtherTable, Rule::MultiplesOf(7), 3).contains(&48));
+    assert!(made(Builder::FactorOfNeighbour, Rule::FactorsOf(36), 3).contains(&8));
+    assert!(made(Builder::FactorMultiple, Rule::FactorsOf(36), 1).contains(&24));
+    let odd = made(Builder::PrimeOddComposite, Rule::Primes, 12);
+    for x in [21, 27, 51, 91] {
+        assert!(odd.contains(&x), "{x}: {odd:?}");
+    }
+    assert!(!odd.contains(&49), "a prime's square is its own kind");
+    assert!(made(Builder::PrimeSquare, Rule::Primes, 12).contains(&49));
+    assert_eq!(
+        made(Builder::PrimeOne, Rule::Primes, 1),
+        BTreeSet::from([1])
+    );
+}
+
+#[test]
+fn bare_explanations_keep_their_style() {
+    let n = Value::Num;
+    assert_eq!(
+        Rule::MultiplesOf(7).explain(&n(27)),
+        "27 is not a multiple of 7: 7×3 = 21 and 7×4 = 28."
+    );
+    assert_eq!(
+        Rule::FactorsOf(36).explain(&n(8)),
+        "8 is not a factor of 36: 36 ÷ 8 = 4 remainder 4."
+    );
+    assert_eq!(Rule::Primes.explain(&n(91)), "91 is not prime: 91 = 7×13.");
+}
+
+/// Deals `count` right answers for a board of `rule` at `level`.
+fn deal(rule: &Rule, level: u32, count: usize, seed: u64) -> Vec<u32> {
+    let mut r = rng(seed);
+    let mut d = Dealer::new(rule, level, &T, &mut r);
+    (0..count)
+        .map(|_| match d.cell(true, &mut r) {
+            Value::Num(x) => x,
+            v => panic!("{v:?}"),
+        })
+        .collect()
+}
+
+/// A board's right answers are distinct first; a value repeats only once
+/// every one has been dealt, and then at most twice. 1 joins a Factors
+/// board at most once, and the target never does.
+#[test]
+fn bare_right_answers_are_distinct_first() {
+    let mut saw_one = false;
+    for level in 1..=14 {
+        for seed in 0..30 {
+            let mut rules = bare_rules(level);
+            rules.retain(|r| !matches!(r, Rule::MultiplesOf(_)) || seed < 11);
+            for rule in rules {
+                let mut r = rng(seed);
+                let distinct = Dealer::new(&rule, level, &T, &mut r)
+                    .distinct_correct()
+                    .unwrap();
+                // A normal board: about 12 right answers, never under 7.
+                let count = 12.min(distinct.max(7));
+                let got = deal(&rule, level, count, seed);
+                let mut times: HashMap<u32, usize> = HashMap::new();
+                for x in &got {
+                    *times.entry(*x).or_default() += 1;
+                }
+                let most = times.values().max().copied().unwrap_or(0);
+                assert!(most <= 2, "{rule:?} L{level}: {got:?}");
+                if count <= distinct {
+                    assert_eq!(most, 1, "{rule:?} L{level}: {got:?}");
+                }
+                if let Rule::FactorsOf(t) = rule {
+                    assert!(!got.contains(&t), "{t}: {got:?}");
+                    assert!(times.get(&1).copied().unwrap_or(0) <= 1, "{got:?}");
+                    saw_one |= got.contains(&1);
+                    assert!(times.len() >= distinct.min(6), "{t}: {got:?}");
+                }
+                if let Rule::MultiplesOf(_) = rule {
+                    assert!(times.len() >= 6, "{got:?}");
+                }
+            }
+        }
+    }
+    assert!(saw_one, "1 should turn up now and then as a lesson");
+}
+
+/// Big factors stay in the mix, not only the small ones.
+#[test]
+fn factor_boards_show_big_factors() {
+    let got = deal(&Rule::FactorsOf(36), 1, 8, 3);
+    assert!(got.iter().any(|x| *x >= 12), "{got:?}");
+}
+
+/// Prints each builder's right and wrong answers for a few targets, to
+/// eyeball: `cargo test -p nomnum-builders samples -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn print_builder_samples() {
+    for t in [10, 24, 37] {
+        println!("EQUALS {t}");
+        let rule = Rule::Equals(t);
+        for b in equals_builders() {
+            let a = ask(&rule, 7, 4);
+            let right: Vec<String> = (0..5)
+                .filter_map(|s| b.correct(&a, &mut rng(s)).map(|v| v.label()))
+                .collect();
+            let wrong: Vec<String> = (0..6)
+                .filter_map(|s| b.distractor(&a, &mut rng(s)).map(|v| v.label()))
+                .collect();
+            println!("  {:<15} right {right:?}  wrong {wrong:?}", b.name());
+        }
+    }
+}

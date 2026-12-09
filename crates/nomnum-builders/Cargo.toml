@@ -1,0 +1,13 @@
+[package]
+name = "nomnum-builders"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Problem builders for nomnum: solvable expressions and numbers for a rule, with tempting wrong answers"
+license = "MIT"
+repository = "https://github.com/aaronsb/nomnum"
+publish = false
+
+[dependencies]
+nomnum-tuning = { path = "../nomnum-tuning" }
+rand = "0.10.4"

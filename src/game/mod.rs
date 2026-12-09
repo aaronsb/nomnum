@@ -24,6 +24,9 @@ use board::Board;
 use hints::Gaze;
 use snark::Snark;
 
+/// Mixed into the game seed for the board stream (`Game::boards`).
+const BOARD_STREAM: u64 = 0x626f_6172_6473_5f72;
+
 /// Which kind of rule the levels draw from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,26 +96,9 @@ pub enum Mark {
     Proven,
 }
 
-/// The rule for the current level.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Rule {
-    MultiplesOf(u32),
-    FactorsOf(u32),
-    Primes,
-    Equals(i64),
-}
-
-impl Rule {
-    /// The rule line shown above the board, e.g. "MULTIPLES OF 7".
-    pub fn title(&self) -> String {
-        match self {
-            Rule::MultiplesOf(n) => format!("MULTIPLES OF {n}"),
-            Rule::FactorsOf(t) => format!("FACTORS OF {t}"),
-            Rule::Primes => "PRIMES".to_string(),
-            Rule::Equals(t) => format!("EQUALS {t}"),
-        }
-    }
-}
+/// The rule for the current level, with its title, fit and explanations:
+/// see the `nomnum-builders` crate.
+pub use nomnum_builders::Rule;
 
 /// One board cell that still holds a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,7 +204,12 @@ pub struct GameConfig {
 /// The whole game state.
 pub struct Game {
     cfg: GameConfig,
+    /// Snarks: spawns, steps and the gaps between them.
     rng: StdRng,
+    /// Rules and boards, including the values a Scrambler leaves: a stream
+    /// of its own, seeded from the game seed, so board generation never
+    /// shifts the Snarks.
+    boards: StdRng,
     phase: Phase,
     /// Seconds spent in a timed phase (LevelIntro, LevelClear, Intermission).
     phase_secs: f32,
@@ -254,16 +245,17 @@ impl Game {
             grid_h: cfg.grid_h.max(1),
             ..cfg
         };
-        let mut rng = StdRng::seed_from_u64(cfg.seed);
+        let rng = StdRng::seed_from_u64(cfg.seed);
+        let mut boards = StdRng::seed_from_u64(cfg.seed ^ BOARD_STREAM);
         let level = cfg.start_level;
-        let rule = Rule::for_level(cfg.mode, level, &cfg.tuning, &mut rng);
+        let rule = rules::rule_for_level(cfg.mode, level, &cfg.tuning, &mut boards);
         let board = Board::generate(
             &rule,
             level,
             i32::from(cfg.grid_w),
             i32::from(cfg.grid_h),
             &cfg.tuning,
-            &mut rng,
+            &mut boards,
         );
         let lives = cfg.tuning.lives.start;
         let next_life_at = cfg.tuning.lives.points_per_extra;
@@ -271,6 +263,7 @@ impl Game {
         let mut game = Game {
             cfg,
             rng,
+            boards,
             phase: Phase::LevelIntro,
             phase_secs: 0.0,
             level,
@@ -465,16 +458,16 @@ impl Game {
     fn next_level(&mut self) {
         self.level += 1;
         let tuning = &self.cfg.tuning;
-        let mut rule = Rule::for_level(self.cfg.mode, self.level, tuning, &mut self.rng);
+        let mut rule = rules::rule_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
         // Avoid the same rule twice running when there is a choice.
         for _ in 0..4 {
             if rule != self.rule {
                 break;
             }
-            rule = Rule::for_level(self.cfg.mode, self.level, tuning, &mut self.rng);
+            rule = rules::rule_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
         }
         let (w, h) = (self.board.w, self.board.h);
-        self.board = Board::generate(&rule, self.level, w, h, tuning, &mut self.rng);
+        self.board = Board::generate(&rule, self.level, w, h, tuning, &mut self.boards);
         self.rule = rule;
         self.reset_level_state();
     }
@@ -668,10 +661,12 @@ impl Game {
 
         if kind == SnarkKind::Scrambler && self.board.get(left).is_some() {
             let tuning = &self.cfg.tuning;
-            let correct = self.rng.random_bool(tuning.snarks.scrambler_correct_chance);
-            let value = self
-                .rule
-                .gen_value(self.level, correct, tuning, &mut self.rng);
+            let correct = self
+                .boards
+                .random_bool(tuning.snarks.scrambler_correct_chance);
+            let value =
+                self.board
+                    .fresh_value(&self.rule, self.level, correct, tuning, &mut self.boards);
             self.board.set(left, board::Slot::new(&self.rule, value));
             if self.board.remaining() == 0 {
                 self.level_clear();

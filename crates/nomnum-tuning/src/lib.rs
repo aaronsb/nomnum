@@ -21,6 +21,12 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+mod recipes;
+
+pub use recipes::{
+    EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS, PRIMES_BUILDERS, Recipes, Stage,
+};
+
 /// An inclusive range of values, drawn uniformly unless a field says
 /// otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +63,7 @@ pub struct Tuning {
     pub music: Music,
     pub hints: Hints,
     pub marks: Marks,
+    pub recipes: Recipes,
 }
 
 /// Points.
@@ -151,9 +158,17 @@ pub struct Multiples {
     pub n_spread: u32,
     /// Largest k in k×n: values run up to this many times n.
     pub max_multiplier: u32,
-    /// Chance (0–1) that a wrong value sits just off a multiple rather
-    /// than anywhere in the range.
-    pub near_miss_chance: f64,
+    /// Tables whose multiples show by a digit pattern (2: even, 5: ends in
+    /// 0 or 5, 10: ends in 0, 11: a repeated digit), so a player can spot
+    /// them without doing the math. Recipes weight them down after the
+    /// warm-up levels.
+    pub pattern_tables: Vec<u32>,
+    /// First level on which pattern tables must be rare.
+    pub pattern_rare_from: u32,
+    /// Largest share (0–1) of a level's table weight that pattern tables
+    /// may carry from `pattern_rare_from` on; [`Tuning::validate`] checks
+    /// it against the recipes.
+    pub pattern_share_max: f64,
 }
 
 impl Default for Multiples {
@@ -166,7 +181,9 @@ impl Default for Multiples {
             n_max: 12,
             n_spread: 3,
             max_multiplier: 12,
-            near_miss_chance: 0.6,
+            pattern_tables: vec![2, 5, 10, 11],
+            pattern_rare_from: 3,
+            pattern_share_max: 0.15,
         }
     }
 }
@@ -187,27 +204,28 @@ pub struct Factors {
     pub target_high_per_level: u32,
     /// Largest target at any level.
     pub target_high_max: u32,
-    /// Fewest divisors a target needs, so a board has enough factors.
+    /// Fewest divisors a target needs (1 and itself included), so that a
+    /// board's right answers are mostly different factors.
     pub min_divisors: usize,
     /// Target used if no number in range has enough divisors.
     pub fallback_target: u32,
-    /// Chance (0–1) that a wrong value is a lookalike: a multiple of a
-    /// real factor that does not divide the target.
-    pub lookalike_chance: f64,
+    /// Chance (0–1) that 1 joins a board's right answers, once, as a
+    /// lesson; the target itself never does.
+    pub one_answer_chance: f64,
 }
 
 impl Default for Factors {
     fn default() -> Self {
         Factors {
-            target_low_first: 12,
-            target_low_per_level: 6,
+            target_low_first: 24,
+            target_low_per_level: 4,
             target_low_max: 60,
-            target_high_first: 30,
-            target_high_per_level: 10,
+            target_high_first: 48,
+            target_high_per_level: 8,
             target_high_max: 100,
-            min_divisors: 6,
+            min_divisors: 8,
             fallback_target: 36,
-            lookalike_chance: 0.7,
+            one_answer_chance: 0.25,
         }
     }
 }
@@ -222,10 +240,6 @@ pub struct Primes {
     pub max_per_level: u32,
     /// Largest number on the board at any level.
     pub max_cap: u32,
-    /// Chance (0–1) that a wrong value is 1.
-    pub one_chance: f64,
-    /// Chance (0–1) that a wrong value other than 1 is odd.
-    pub odd_chance: f64,
 }
 
 impl Default for Primes {
@@ -234,8 +248,6 @@ impl Default for Primes {
             max_first: 29,
             max_per_level: 15,
             max_cap: 150,
-            one_chance: 0.06,
-            odd_chance: 0.75,
         }
     }
 }
@@ -256,24 +268,45 @@ pub struct Equals {
     pub target_high_per_level: i64,
     /// Largest target at any level.
     pub target_high_max: i64,
-    /// Level at which − joins (+ is always in play).
-    pub sub_level: u32,
-    /// Level at which × joins; from then on, targets that × can reach
-    /// are preferred.
-    pub mul_level: u32,
-    /// Level at which ÷ joins.
-    pub div_level: u32,
-    /// The numbers either side of × run over this range.
+    /// The numbers either side of ×, the number outside brackets and the
+    /// side of a square run over this range (from 2).
     pub times_factors: Span<i64>,
-    /// The number taken away in a − expression.
+    /// The number taken away in subtract-to-target (from 2).
     pub sub_amount: Span<i64>,
-    /// The divisor in a ÷ expression.
+    /// The divisor in a division fact (from 2); the tier caps it at 6, 8
+    /// and then 10.
     pub divisor: Span<i64>,
-    /// Chance (0–1) that a wrong value is a right pair of numbers with
-    /// the wrong operator, once there are two operators.
-    pub swap_chance: f64,
-    /// How far from the target a near-miss expression lands.
-    pub near_miss_offset: Span<i64>,
+    /// How an Equals board's wrong answers are made from a builder's
+    /// right one.
+    pub slips: Slips,
+}
+
+/// Weights of the slips an Equals wrong answer is built from. A slip
+/// that can't apply to a builder's expression passes to the others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Slips {
+    /// One number of a right answer off by one or two: `4×7` for 24.
+    pub operand_off: u32,
+    /// A right answer's numbers with another operator: `4+6` for 24.
+    pub swap_op: u32,
+    /// A sum or difference that is right only with a carry or borrow
+    /// slip: `19+5` (24) for 34 or 14.
+    pub carry_slip: u32,
+    /// Doubling where the label halves or squares: `½ of 12` or `12²`
+    /// for 24.
+    pub double_half: u32,
+}
+
+impl Default for Slips {
+    fn default() -> Self {
+        Slips {
+            operand_off: 4,
+            swap_op: 3,
+            carry_slip: 2,
+            double_half: 3,
+        }
+    }
 }
 
 impl Default for Equals {
@@ -285,14 +318,10 @@ impl Default for Equals {
             target_high_first: 13,
             target_high_per_level: 3,
             target_high_max: 60,
-            sub_level: 2,
-            mul_level: 3,
-            div_level: 4,
             times_factors: Span::new(2, 12),
             sub_amount: Span::new(1, 12),
             divisor: Span::new(2, 10),
-            swap_chance: 0.35,
-            near_miss_offset: Span::new(1, 3),
+            slips: Slips::default(),
         }
     }
 }
@@ -540,27 +569,13 @@ impl Tuning {
         );
         need(
             &mut bad,
-            chance(m.near_miss_chance),
-            "multiples.near_miss_chance must lie in 0..=1",
-        );
-
-        let f = &self.factors;
-        need(
-            &mut bad,
-            chance(f.lookalike_chance),
-            "factors.lookalike_chance must lie in 0..=1",
-        );
-
-        let p = &self.primes;
-        need(
-            &mut bad,
-            chance(p.one_chance),
-            "primes.one_chance must lie in 0..=1",
+            chance(m.pattern_share_max),
+            "multiples.pattern_share_max must lie in 0..=1",
         );
         need(
             &mut bad,
-            chance(p.odd_chance),
-            "primes.odd_chance must lie in 0..=1",
+            chance(self.factors.one_answer_chance),
+            "factors.one_answer_chance must lie in 0..=1",
         );
 
         let e = &self.equals;
@@ -568,7 +583,6 @@ impl Tuning {
             (&e.times_factors, "equals.times_factors"),
             (&e.sub_amount, "equals.sub_amount"),
             (&e.divisor, "equals.divisor"),
-            (&e.near_miss_offset, "equals.near_miss_offset"),
         ] {
             need(&mut bad, ordered(span), &format!("{name}: min above max"));
         }
@@ -576,11 +590,6 @@ impl Tuning {
             &mut bad,
             e.divisor.min >= 1,
             "equals.divisor must not include 0",
-        );
-        need(
-            &mut bad,
-            chance(e.swap_chance),
-            "equals.swap_chance must lie in 0..=1",
         );
 
         let k = &self.snarks;
@@ -634,6 +643,7 @@ impl Tuning {
             ordered(&self.hints.delay_secs),
             "hints.delay_secs: min above max",
         );
+        bad.extend(self.recipes.problems());
 
         // The formulas only run when the fields they divide or subtract by
         // are sound; then every level's range must come out the right way
@@ -645,6 +655,11 @@ impl Tuning {
                     &mut bad,
                     lo >= 1 && lo <= hi,
                     &format!("multiples range is empty at level {level}"),
+                );
+                need(
+                    &mut bad,
+                    self.multiples_range(level).0 >= 2,
+                    &format!("multiples range starts below 2 at level {level}"),
                 );
                 let (lo, hi) = self.factors_range(level);
                 need(
@@ -662,6 +677,13 @@ impl Tuning {
                     &mut bad,
                     self.primes_max(level) >= 2,
                     &format!("primes_max below 2 at level {level}"),
+                );
+                self.check_tables(level, &mut bad);
+                let targets = self.factors_targets(level);
+                need(
+                    &mut bad,
+                    targets.is_empty() || targets.iter().any(|(_, w)| *w > 0),
+                    &format!("recipes.factors: every target weighs 0 at level {level}"),
                 );
             }
         }
@@ -698,6 +720,55 @@ impl Tuning {
             (f.target_high_first + f.target_high_per_level * (level - 1)).min(f.target_high_max);
         let lo = (f.target_low_first + f.target_low_per_level * (level - 1)).min(f.target_low_max);
         (lo, hi)
+    }
+
+    /// The tables MULTIPLES OF n draws from at `level` (≥ 1), each with
+    /// its weight from the level's recipe.
+    pub fn multiples_tables(&self, level: u32) -> Vec<(u32, u32)> {
+        let (lo, hi) = self.multiples_range(level);
+        let stage = Recipes::stage(&self.recipes.multiples, level);
+        (lo..=hi)
+            .map(|n| (n, stage.map_or(1, |s| s.target_weight(n))))
+            .collect()
+    }
+
+    /// The targets FACTORS OF t draws from at `level` (≥ 1): those in
+    /// range with enough divisors, each with its weight from the level's
+    /// recipe. Empty if none has enough, and the fallback target is used.
+    pub fn factors_targets(&self, level: u32) -> Vec<(u32, u32)> {
+        let (lo, hi) = self.factors_range(level);
+        let stage = Recipes::stage(&self.recipes.factors, level);
+        (lo..=hi)
+            .filter(|t| (1..=*t).filter(|d| t % d == 0).count() >= self.factors.min_divisors)
+            .map(|t| (t, stage.map_or(1, |s| s.target_weight(t))))
+            .collect()
+    }
+
+    /// Checks the table weights at `level`: some table can be drawn, and
+    /// after the warm-up levels the pattern tables are rare.
+    fn check_tables(&self, level: u32, bad: &mut Vec<String>) {
+        let m = &self.multiples;
+        let tables = self.multiples_tables(level);
+        let total: u32 = tables.iter().map(|(_, w)| w).sum();
+        if total == 0 {
+            bad.push(format!(
+                "recipes.multiples: every table weighs 0 at level {level}"
+            ));
+            return;
+        }
+        let pattern: u32 = tables
+            .iter()
+            .filter(|(n, _)| m.pattern_tables.contains(n))
+            .map(|(_, w)| w)
+            .sum();
+        if level >= m.pattern_rare_from
+            && f64::from(pattern) > m.pattern_share_max * f64::from(total)
+        {
+            bad.push(format!(
+                "recipes.multiples: pattern tables weigh more than \
+                 multiples.pattern_share_max at level {level}"
+            ));
+        }
     }
 
     /// Largest number on a PRIMES board at `level` (≥ 1).
@@ -760,7 +831,7 @@ mod tests {
         let t = Tuning::default();
         assert_eq!(t.multiples_range(1), (2, 5));
         assert_eq!(t.multiples_range(30), (9, 12));
-        assert_eq!(t.factors_range(1), (12, 30));
+        assert_eq!(t.factors_range(1), (24, 48));
         assert_eq!(t.factors_range(20), (60, 100));
         assert_eq!(t.primes_max(1), 29);
         assert_eq!(t.primes_max(50), 150);
@@ -818,7 +889,10 @@ mod tests {
             |t| t.hints.delay_secs = Span::new(5.0, 2.0),
             "hints.delay_secs",
         );
-        fails(|t| t.primes.odd_chance = 1.5, "primes.odd_chance");
+        fails(
+            |t| t.factors.one_answer_chance = 1.5,
+            "factors.one_answer_chance",
+        );
         fails(
             |t| t.timings.intermission_every = 0,
             "timings.intermission_every",
@@ -828,6 +902,87 @@ mod tests {
             |t| t.factors.target_low_first = 500,
             "factors range is empty",
         );
+    }
+
+    /// A broken recipe is caught and named.
+    #[test]
+    fn broken_recipes_are_named() {
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(|t| t.recipes.primes.clear(), "recipes.primes is empty");
+        fails(
+            |t| {
+                t.recipes.equals[1].builders.clear();
+            },
+            "no builders",
+        );
+        fails(
+            |t| {
+                t.recipes.equals[0]
+                    .builders
+                    .insert("make_tea".to_string(), 2);
+            },
+            "unknown builder \"make_tea\"",
+        );
+        fails(
+            |t| {
+                // A Factors builder in an Equals recipe is unknown there.
+                t.recipes.equals[0]
+                    .builders
+                    .insert("factor_any".to_string(), 2);
+            },
+            "unknown builder \"factor_any\"",
+        );
+        fails(
+            |t| {
+                t.recipes.factors[0]
+                    .builders
+                    .insert("factor_any".to_string(), 0);
+            },
+            "weight must be above 0",
+        );
+        fails(
+            |t| t.recipes.equals[0].builders.retain(|k, _| k == "make_ten"),
+            "needs at least two builders",
+        );
+        fails(
+            |t| t.recipes.multiples[0].from_level = 2,
+            "start at level 1",
+        );
+        fails(|t| t.recipes.equals[2].from_level = 3, "rising levels");
+        fails(|t| t.recipes.primes[0].tier = 0, "tier must be at least 1");
+        fails(
+            |t| t.recipes.multiples[1].other_targets = 1,
+            "pattern tables weigh more",
+        );
+        fails(
+            |t| t.recipes.multiples[0].other_targets = 0,
+            "every table weighs 0",
+        );
+    }
+
+    #[test]
+    fn stages_apply_from_their_level() {
+        let t = Tuning::default();
+        let tier = |level| Recipes::stage(&t.recipes.equals, level).unwrap().tier;
+        assert_eq!(
+            [tier(1), tier(2), tier(3), tier(6), tier(7), tier(40)],
+            [1, 1, 2, 3, 4, 4]
+        );
+        // Pattern tables are warm-ups, then rare.
+        let w = |level, n| {
+            t.multiples_tables(level)
+                .into_iter()
+                .find(|(m, _)| *m == n)
+                .unwrap()
+                .1
+        };
+        assert_eq!((w(1, 5), w(1, 3)), (1, 1));
+        assert_eq!((w(3, 5), w(3, 3)), (1, 8));
     }
 
     #[test]
