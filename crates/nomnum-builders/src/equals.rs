@@ -350,13 +350,7 @@ fn slip_once<R: Rng + ?Sized>(
         }
         Slip::SwapOp => {
             let (base, _) = build(b, t, tier, tuning, rng)?;
-            // Tier 1 writes only + and −, so it swaps between those: a
-            // first level shows no × before its right answers do.
-            let ops: &[Op] = if tier <= 1 {
-                &[Op::Add, Op::Sub]
-            } else {
-                &Op::ALL
-            };
+            let ops: &[Op] = &Op::ALL;
             let mut swaps: Vec<(usize, Op)> = base
                 .nodes()
                 .iter()

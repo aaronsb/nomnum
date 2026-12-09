@@ -179,10 +179,18 @@ impl Default for Recipes {
             // Targets are chosen so the heaviest builders of the stage
             // can reach them.
             equals: vec![
+                // All four operations from the start: the times and
+                // division facts join the + and − builders on level 1.
                 Stage::new(
                     1,
                     1,
-                    &[("near_doubles", 3), ("subtract_to", 3), ("make_ten", 2)],
+                    &[
+                        ("near_doubles", 3),
+                        ("subtract_to", 3),
+                        ("make_ten", 2),
+                        ("times_fact", 2),
+                        ("division_fact", 2),
+                    ],
                 ),
                 Stage::new(
                     3,
@@ -191,7 +199,7 @@ impl Default for Recipes {
                         ("make_ten", 1),
                         ("near_doubles", 1),
                         ("subtract_to", 1),
-                        ("compensation", 3),
+                        ("compensation", 4),
                         ("times_fact", 3),
                         ("division_fact", 3),
                     ],

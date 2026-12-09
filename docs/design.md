@@ -29,12 +29,12 @@ The board is a grid of cells, each holding a number or an expression. It is 6 co
 
 | Tier, from level | Builders |
 |---|---|
-| 1, level 1 | make-ten `16+8`, near doubles `12+12` `11+13`, subtract-to-target `30−6` |
-| 2, level 3 | compensation `19+5` `33−9` `29−5`, times fact `4×6`, division fact `72÷3` |
+| 1, level 1 | make-ten `16+8`, near doubles `12+12` `11+13`, subtract-to-target `30−6`, times fact `4×6`, division fact `72÷3` (small divisors) |
+| 2, level 3 | compensation `19+5` `33−9` `29−5`; division facts reach larger numbers |
 | 3, level 5 | three terms `10+10+4` `30−8+2`, multiply then add `5×4+4`, brackets `(2+4)×4` |
 | 4, level 7 | squares and halves `5²−1` `½ of 48` |
 
-An Equals board always draws from at least two builders, and its target is one that the recipe's heaviest builders can reach. Its wrong answers take a builder's own shape with one slip: an operand off by one or two (`4×7`), a swapped operator (`4+6`), a carry slip (`19+5` shown for 34), or doubling where the label halves or squares (`½ of 12`, `12²` for 24). A wrong answer lands between a third and about twice the target, so it can pass for it; doubling slips are exempt. Level 1 swaps only between + and −.
+An Equals board always draws from at least two builders, and its target is one that the recipe's heaviest builders can reach. Its wrong answers take a builder's own shape with one slip: an operand off by one or two (`4×7`), a swapped operator (`4+6`), a carry slip (`19+5` shown for 34), or doubling where the label halves or squares (`½ of 12`, `12²` for 24). A wrong answer lands between a third and about twice the target, so it can pass for it; doubling slips are exempt. All four operations appear from level 1.
 
 Multiples, Factors and Primes keep bare numbers, since an expression would give the answer away. Their right answers come from the rule, each distinct one dealt before any repeats: a Factors board leaves out 1 and the target (1 joins now and then, once), and a rule with fewer distinct answers than the board's share gets fewer right cells, down to the minimum, rather than repeats. Their builders are the tempting wrong answers: for MULTIPLES OF 7, 27 next to 28, 44 next to 42, or 48 from the 6s and 8s; for FACTORS OF 36, 8 (a factor of 32) or 24 (a multiple of the factors 4 and 6); for PRIMES, odd composites such as 21, 27, 51 and 91, squares of primes such as 49, even numbers, and 1. The recipes also weight the rule's number: the Multiples table, and Factors targets, where ones whose factors run to 5s and 10s (40, 60, 100) weigh less than ones like 36, 42, 48 and 72.
 

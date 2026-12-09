@@ -386,7 +386,8 @@ fn every_equals_level_mixes_two_kinds() {
             assert!(reach >= 2, "level {level}, target {t}: {reach}");
         }
     }
-    // Level 1 is make-ten, near doubles and subtract-to-target.
+    // Level 1 has the four basics: make-ten, near doubles,
+    // subtract-to-target, and the times and division facts.
     let first: BTreeSet<&str> = Recipes::stage(&T.recipes.equals, 1)
         .unwrap()
         .builders
@@ -395,8 +396,36 @@ fn every_equals_level_mixes_two_kinds() {
         .collect();
     assert_eq!(
         first,
-        BTreeSet::from(["make_ten", "near_doubles", "subtract_to"])
+        BTreeSet::from([
+            "division_fact",
+            "make_ten",
+            "near_doubles",
+            "subtract_to",
+            "times_fact"
+        ])
     );
+}
+
+/// From the first level, an Equals board can ask for any of + − × ÷, in
+/// its right answers and in its wrong ones.
+#[test]
+fn level_one_uses_all_four_operations() {
+    let mut right = BTreeSet::new();
+    let mut wrong = BTreeSet::new();
+    for seed in 0..200 {
+        let mut r = rng(seed);
+        let rule = Rule::Equals(equals_target(1, &T, &mut r));
+        let mut dealer = Dealer::new(&rule, 1, &T, &mut r);
+        for i in 0..30 {
+            let correct = i % 3 == 0;
+            let label = dealer.cell(correct, &mut r).label();
+            let ops = if correct { &mut right } else { &mut wrong };
+            ops.extend(label.chars().filter(|c| "+−×÷".contains(*c)));
+        }
+    }
+    let all = BTreeSet::from(['+', '−', '×', '÷']);
+    assert_eq!(right, all, "right answers");
+    assert_eq!(wrong, all, "wrong answers");
 }
 
 /// The newest tier of each stage weighs the most.

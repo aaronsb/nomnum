@@ -212,9 +212,8 @@ fn pattern_tables_are_rare_after_the_warm_up() {
     assert!(warm > 60, "{warm} of 200");
 }
 
-/// Each tier of builders joins at its level: tier 1 writes only + and −,
-/// tier 2 adds × and ÷, tier 3 three numbers and brackets, tier 4 squares
-/// and halves.
+/// Each tier of builders joins at its level: + − × ÷ from level 1, three
+/// numbers and brackets from tier 3, squares and halves from tier 4.
 #[test]
 fn equals_tiers_unlock_by_level() {
     let mut late = 0;
@@ -229,9 +228,6 @@ fn equals_tiers_unlock_by_level() {
                 };
                 let label = e.label();
                 let has = |cs: &str| label.chars().any(|c| cs.contains(c));
-                if level < 3 {
-                    assert!(!has("×÷()²½"), "{label} at level {level}");
-                }
                 if level < 5 {
                     assert!(!has("()²½") && e.numbers().len() <= 2, "{label} at {level}");
                 }
@@ -1544,8 +1540,8 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// below held across that change, so only the boards moved. Before that
 /// they were recorded when boards moved to a random stream of their own.
 const DIGESTS: [u64; 6] = [
-    0xb51a_dbb2_7343_6510,
-    0x29ef_845c_68b4_d5cb,
+    0x71ce_1604_479f_cdb4,
+    0xcc35_ac2c_1d9a_673c,
     0x8e37_54cb_423f_9f15,
     0x318b_baef_9780_96d9,
     0xadf1_fb29_fd2a_95e3,
