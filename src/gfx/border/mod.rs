@@ -44,7 +44,12 @@ pub mod motifs;
 
 use std::sync::LazyLock;
 
-use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier},
+    widgets::Widget,
+};
 
 use super::framebuffer::Framebuffer;
 use super::mosaic::{self, hint};
@@ -500,6 +505,21 @@ pub struct BorderWidget {
     pub smooth: bool,
 }
 
+impl BorderWidget {
+    /// The colour of one ink. The border sits on the black screen, not the
+    /// board, so where the board's own colour is black (the 16-colour
+    /// green screen) its pixels take the grid lines' colour instead, or
+    /// tree trunks and pipe bolts would vanish.
+    pub fn ink_color(&self, i: u8) -> Color {
+        let c = self.palette.color(i);
+        if i == idx::DARK_BLUE && c == Color::Black {
+            self.palette.color(idx::MEDIUM_BLUE)
+        } else {
+            c
+        }
+    }
+}
+
 /// The border's art for an outer rect `w × h` cells: pixels and glyphs.
 pub struct Canvas {
     pub fb: Framebuffer,
@@ -657,7 +677,7 @@ impl Widget for BorderWidget {
         };
         let cv = draw(motif, area.width, area.height, self.smooth);
         let smoothing = cv.smoothing();
-        let colour = |i: u8| self.palette.color(i);
+        let colour = |i: u8| self.ink_color(i);
         for cy in 0..area.height as usize {
             for cx in 0..area.width as usize {
                 let px = cv.fb.cell(cx, cy, CLEAR);

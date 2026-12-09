@@ -482,6 +482,31 @@ fn each_game_deals_every_motif_and_never_repeats_one() {
 /// The border inks stand out on the screen's black, and from each other,
 /// wherever schemes show.
 #[test]
+fn every_border_ink_shows_on_the_black_screen() {
+    for (depth, theme) in [
+        (ColorDepth::TrueColor, Theme::Color),
+        (ColorDepth::Ansi256, Theme::Color),
+        (ColorDepth::Ansi16, Theme::Color),
+        (ColorDepth::TrueColor, Theme::Green),
+        (ColorDepth::Ansi256, Theme::Green),
+        (ColorDepth::Ansi16, Theme::Green),
+    ] {
+        for k in 0..SCHEMES.len() as u8 {
+            let w = BorderWidget {
+                motif: 0,
+                palette: Palette::new(depth, theme).with_scheme(k),
+                smooth: false,
+            };
+            for key in ['d', 'm', 'l', 'a', 'w'] {
+                let c = w.ink_color(ink(key).unwrap());
+                assert_ne!(c, Color::Black, "{depth:?} {theme:?} {k} '{key}'");
+                assert_ne!(c, Color::Reset, "{depth:?} {theme:?} {k} '{key}'");
+            }
+        }
+    }
+}
+
+#[test]
 fn border_inks_show_on_black() {
     use crate::gfx::palette::{luma, xterm_rgb};
     let rgb = |c: Color| match c {
