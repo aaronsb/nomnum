@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{Span, Tuning};
 
+/// The most the bot's `dodge_radius` may be: far past any board's reach,
+/// and small enough to stay a plain `i32`.
+const MAX_DODGE_RADIUS: u32 = 10;
+
 /// Attract mode and the bot.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,6 +49,10 @@ pub struct Demo {
     /// Steps the bot may wait in a row before it moves anyway, to a
     /// random open neighbour, so it never stands still for long.
     pub stuck_steps: u32,
+    /// Seconds after a demo ends during which key presses are ignored, so
+    /// a key held down (which terminals without key releases send as
+    /// repeated presses) does not go on to move the menu.
+    pub key_quiet_secs: f32,
 }
 
 impl Default for Demo {
@@ -62,6 +70,7 @@ impl Default for Demo {
             dodge_radius: 1,
             dodge_chance: 0.9,
             stuck_steps: 4,
+            key_quiet_secs: 0.15,
         }
     }
 }
@@ -84,6 +93,7 @@ impl Tuning {
         for (x, name) in [
             (d.game_over_secs, "demo.game_over_secs"),
             (d.read_secs, "demo.read_secs"),
+            (d.key_quiet_secs, "demo.key_quiet_secs"),
         ] {
             if !(x.is_finite() && x >= 0.0) {
                 bad.push(format!("{name} must be 0 or more"));
@@ -106,6 +116,11 @@ impl Tuning {
             if !chance(x) {
                 bad.push(format!("{name} must lie in 0..=1"));
             }
+        }
+        if d.dodge_radius > MAX_DODGE_RADIUS {
+            bad.push(format!(
+                "demo.dodge_radius must be {MAX_DODGE_RADIUS} or less"
+            ));
         }
         if d.stuck_steps == 0 {
             bad.push("demo.stuck_steps must be above 0".to_string());
@@ -143,6 +158,10 @@ mod tests {
         fails(|t| t.demo.wrong_eat_chance = -0.1, "demo.wrong_eat_chance");
         fails(|t| t.demo.dodge_chance = f64::NAN, "demo.dodge_chance");
         fails(|t| t.demo.stuck_steps = 0, "demo.stuck_steps");
+        fails(|t| t.demo.dodge_radius = 11, "demo.dodge_radius");
+        fails(|t| t.demo.dodge_radius = u32::MAX, "demo.dodge_radius");
+        fails(|t| t.demo.key_quiet_secs = -0.1, "demo.key_quiet_secs");
+        fails(|t| t.demo.key_quiet_secs = f32::NAN, "demo.key_quiet_secs");
     }
 
     /// The demo shows walls, so it starts past level 1 at least once, and

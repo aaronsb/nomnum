@@ -9,7 +9,8 @@
 //! `--autoplay` starts the computer playing at launch instead, with the
 //! sound as set, and starts a new game after each game over; a key press
 //! goes to the title screen. Neither ever records a score or asks for a
-//! name, and neither changes the config: every key that could is
+//! name, and neither changes the config, apart from the startup check,
+//! which saves the sound choice as always: every key that could is
 //! swallowed.
 
 use std::time::{Duration, Instant};
@@ -78,6 +79,9 @@ pub(super) struct Attract {
     /// Games `--autoplay` has started: the next one's mode and seed.
     autoplayed: u64,
     pub(super) demo: Option<Demo>,
+    /// Key presses are ignored until then: the end of the last demo, so a
+    /// key held down does not go on to move the menu.
+    quiet_until: Option<Instant>,
 }
 
 impl Attract {
@@ -87,11 +91,17 @@ impl Attract {
             shown: 0,
             autoplayed: 0,
             demo: None,
+            quiet_until: None,
         }
     }
 }
 
 impl App {
+    /// Whether key presses are still ignored at `now`, after a demo.
+    pub(super) fn key_quiet(&self, now: Instant) -> bool {
+        self.attract.demo.is_none() && self.attract.quiet_until.is_some_and(|until| now < until)
+    }
+
     /// A key was pressed at `now`: restart the idle timer, and end a demo
     /// if one is playing. True when the key ended one, which swallows it.
     pub(super) fn key_ends_demo(&mut self, now: Instant) -> bool {
@@ -109,7 +119,7 @@ impl App {
         let d = &self.tuning.demo;
         let Some(demo) = &self.attract.demo else {
             let idle = now.saturating_duration_since(self.attract.since);
-            if self.idle_menu() && idle.as_secs_f32() >= d.idle_secs {
+            if self.idle_menu() && self.window_fits() && idle.as_secs_f32() >= d.idle_secs {
                 self.start_demo();
             }
             return;
@@ -138,6 +148,14 @@ impl App {
             )
     }
 
+    /// Whether the window is as big as the game's board was laid out for,
+    /// and as the menus need.
+    fn window_fits(&self) -> bool {
+        let (w, h) = self.term_size;
+        let (lw, lh) = self.launch_size;
+        w >= lw.max(startup::MIN_COLS) && h >= lh.max(startup::MIN_ROWS)
+    }
+
     /// Put a demo game on screen, keeping the menu it covers.
     fn start_demo(&mut self) {
         let d = &self.tuning.demo;
@@ -161,6 +179,8 @@ impl App {
             };
         }
         self.attract.since = now;
+        let quiet = Duration::from_secs_f32(self.tuning.demo.key_quiet_secs);
+        self.attract.quiet_until = Some(now + quiet);
     }
 
     /// `--autoplay` at launch: skip the startup check when the window is

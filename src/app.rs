@@ -244,6 +244,9 @@ struct App {
     settings_error: Option<String>,
     last_name: String,
     start: Instant,
+    /// Game steps taken, which time the animation while the computer
+    /// plays, so a recording repeats (see `anim_time`).
+    steps: u64,
     outcome: Option<Outcome>,
     /// The numbers every game is started with, the demo's included.
     tuning: Tuning,
@@ -275,6 +278,7 @@ impl App {
             settings_error: None,
             last_name: String::new(),
             start: Instant::now(),
+            steps: 0,
             outcome: None,
             tuning: Tuning::default(),
             attract: Attract::new(Instant::now()),
@@ -294,12 +298,10 @@ impl App {
                 return Ok(outcome);
             }
             let now = Instant::now();
-            if now >= next_frame {
-                terminal.draw(|f| {
-                    let area = f.area();
-                    self.term_size = (area.width, area.height);
-                    self.render(area, f.buffer_mut());
-                })?;
+            // `--autoplay` draws by game steps while it plays (below).
+            let stepped = self.cli.autoplay && self.ticking();
+            if now >= next_frame && !stepped {
+                self.draw(terminal)?;
                 next_frame += FRAME;
                 if next_frame <= now {
                     next_frame = now + FRAME;
@@ -327,6 +329,9 @@ impl App {
                         break;
                     }
                     self.step(TICK);
+                    if self.cli.autoplay && self.steps.is_multiple_of(2) {
+                        self.draw(terminal)?;
+                    }
                     acc -= TICK;
                     steps += 1;
                 }
@@ -342,6 +347,15 @@ impl App {
                 next_size_check = now + RESIZE_CHECK;
             }
         }
+    }
+
+    fn draw(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+        terminal.draw(|f| {
+            let area = f.area();
+            self.term_size = (area.width, area.height);
+            self.render(area, f.buffer_mut());
+        })?;
+        Ok(())
     }
 
     /// Whether game time runs now. The size test against the last frame
@@ -363,8 +377,17 @@ impl App {
         }
     }
 
+    /// The effects to play for these game events: none in a demo.
+    fn effects_to_play(&self, events: Vec<GameEvent>) -> Vec<Sfx> {
+        if !self.plays_effects() {
+            return vec![];
+        }
+        events.into_iter().filter_map(sfx_for).collect()
+    }
+
     /// One game step, with the computer's move first when it plays.
     fn step(&mut self, dt: Duration) {
+        self.steps += 1;
         let Screen::Play(play) = &mut self.screen else {
             return;
         };
@@ -379,20 +402,24 @@ impl App {
     /// for a name for the high scores.
     fn after_update(&mut self) {
         self.sync_music();
-        let (effects, scoring) = (self.plays_effects(), self.attract.demo.is_none());
-        if let Screen::Play(play) = &mut self.screen {
-            for event in play.game.take_events() {
-                if let (Some(sfx), Some(audio), true) =
-                    (sfx_for(event), self.audio.as_mut(), effects)
-                {
-                    audio.play(sfx);
-                }
+        let scoring = self.attract.demo.is_none();
+        let events = match &mut self.screen {
+            Screen::Play(play) => play.game.take_events(),
+            _ => vec![],
+        };
+        let sounds = self.effects_to_play(events);
+        if let Some(audio) = self.audio.as_mut() {
+            for sfx in sounds {
+                audio.play(sfx);
             }
-            if !play.over && *play.game.phase() == Phase::GameOver {
-                play.over = true;
-                if scoring && self.scores.qualifies(play.game.mode(), play.game.score()) {
-                    play.name = Some(self.last_name.clone());
-                }
+        }
+        if let Screen::Play(play) = &mut self.screen
+            && !play.over
+            && *play.game.phase() == Phase::GameOver
+        {
+            play.over = true;
+            if scoring && self.scores.qualifies(play.game.mode(), play.game.score()) {
+                play.name = Some(self.last_name.clone());
             }
         }
         if self
@@ -411,9 +438,14 @@ impl App {
     /// The once-a-second size check during play. Smaller than at launch:
     /// pause and freeze until restored. Bigger: say the board stays put.
     fn check_size(&mut self) {
-        let Ok((w, h)) = terminal::size() else {
-            return;
-        };
+        if let Ok(size) = terminal::size() {
+            self.apply_size(size);
+        }
+    }
+
+    /// `check_size` for a window of this size. A game the computer plays
+    /// takes the growth without the notice: nobody started that game.
+    fn apply_size(&mut self, (w, h): (u16, u16)) {
         let Screen::Play(play) = &mut self.screen else {
             return;
         };
@@ -426,7 +458,7 @@ impl App {
         let bigger = !small && (w > lw || h > lh);
         let newly_bigger = bigger && !play.grown;
         play.grown = bigger;
-        if newly_bigger {
+        if newly_bigger && self.attract.demo.is_none() {
             self.show_notice("The window got bigger. The board stays the same size.");
         }
     }
@@ -587,7 +619,8 @@ impl App {
             self.outcome = Some(Outcome::Quit);
             return;
         }
-        if self.key_ends_demo(Instant::now()) {
+        let now = Instant::now();
+        if self.key_quiet(now) || self.key_ends_demo(now) {
             return;
         }
         if let Some(confirm) = self.confirm {
@@ -909,9 +942,20 @@ impl App {
 
     /// Draw `screen` alone, without the notice line, a confirm box or the
     /// wallpaper.
+    /// The time that drives blinks, flashes and wobbles, in seconds: the
+    /// wall clock, except while the computer plays, when it is game time
+    /// (the steps taken), so the same game draws the same frames.
+    fn anim_time(&self) -> f32 {
+        if self.attract.demo.is_some() {
+            self.steps as f32 * TICK.as_secs_f32()
+        } else {
+            self.start.elapsed().as_secs_f32()
+        }
+    }
+
     fn draw_screen(&self, screen: &Screen, area: Rect, buf: &mut Buffer) {
         let st = &self.style;
-        let time = self.start.elapsed().as_secs_f32();
+        let time = self.anim_time();
         let smooth = self.config.smooth;
         let logo = || Logo {
             palette: &self.palette,

@@ -222,6 +222,12 @@ fn a_resize_does_not_end_the_demo() {
         app.handle_event(event);
         assert_eq!(app.demo_banner(), Some("DEMO"));
     }
+    // A bigger window, as the size check and the idle check see it.
+    app.term_size = (100, 40);
+    app.apply_size((100, 40));
+    app.update_attract(Instant::now());
+    assert_eq!(app.demo_banner(), Some("DEMO"));
+    assert!(play(&app).grown);
     // Nor does a key's release.
     let mut release = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
     release.kind = ratatui::crossterm::event::KeyEventKind::Release;
@@ -311,20 +317,27 @@ fn demos_cycle_modes_and_levels_on_normal() {
 }
 
 /// The demo keeps the effects quiet; `--autoplay` and the player's own
-/// games play them.
+/// games play them. Checked on the sounds the app would play, the list
+/// `after_update` hands the audio.
 #[test]
 fn a_demo_plays_no_effects() {
+    let events = || vec![GameEvent::Moved, GameEvent::CorrectEat, GameEvent::Caught];
     let mut app = app("effects");
-    assert!(app.plays_effects());
+    assert_eq!(
+        app.effects_to_play(events()),
+        [Sfx::Move, Sfx::Correct, Sfx::Caught]
+    );
     app.update_attract(idle_out(&app));
-    assert!(!app.plays_effects());
+    assert!(app.attract.demo.is_some());
+    assert!(app.effects_to_play(events()).is_empty());
     press(&mut app, KeyCode::Enter);
+    app.attract.quiet_until = None;
     app.screen = app.new_game(Mode::Equals);
-    assert!(app.plays_effects());
+    assert_eq!(app.effects_to_play(events()).len(), 3);
 
     let mut auto = app_with("effects-auto", &["--autoplay"]);
     auto.begin_autoplay((80, 24));
-    assert!(auto.plays_effects());
+    assert_eq!(auto.effects_to_play(events()).len(), 3);
 }
 
 /// The banner shows on the key line while the computer plays, and the
@@ -386,7 +399,8 @@ fn autoplay_starts_playing_and_a_key_goes_to_the_title() {
     press(&mut app, KeyCode::Char('p'));
     assert_eq!(name(&app.screen), "Title 0");
     assert!(app.attract.demo.is_none());
-    // The app carries on as usual from there.
+    // The app carries on as usual from there, once the quiet is over.
+    app.attract.quiet_until = None;
     press(&mut app, KeyCode::Down);
     assert_eq!(name(&app.screen), "Title 1");
 }
@@ -434,4 +448,119 @@ fn autoplay_starts_a_new_game_after_game_over() {
     assert_eq!((game.score(), game.level()), (0, 1));
     assert_eq!(app.demo_banner(), Some("AUTOPLAY"));
     assert_eq!(app.scores, Scores::default());
+}
+
+/// No demo starts in a window smaller than the game's board was laid out
+/// for, nor than the menus need.
+#[test]
+fn no_demo_starts_in_a_window_smaller_than_the_games() {
+    for (launch, size) in [
+        ((100, 30), (90, 30)),
+        ((100, 30), (100, 29)),
+        ((80, 24), (79, 24)),
+    ] {
+        let mut app = app("small-window");
+        app.launch_size = launch;
+        app.term_size = size;
+        app.update_attract(idle_out(&app) + Duration::from_secs(60));
+        assert!(app.attract.demo.is_none(), "{launch:?} {size:?}");
+        assert_eq!(name(&app.screen), "Title 0");
+        // Back at the game's size, the demo starts.
+        app.term_size = launch;
+        app.update_attract(idle_out(&app) + Duration::from_secs(60));
+        assert!(app.attract.demo.is_some(), "{launch:?}");
+    }
+}
+
+/// A demo in a window grown since launch shows no red notice, and a
+/// player's game still does.
+#[test]
+fn a_demo_in_a_grown_window_shows_no_notice() {
+    let mut app = app("grown");
+    app.term_size = (100, 40);
+    app.update_attract(idle_out(&app));
+    assert!(app.attract.demo.is_some());
+    app.apply_size((100, 40));
+    assert!(play(&app).grown);
+    assert!(app.notice.is_none());
+
+    let mut own = app_with("grown-own", &[]);
+    own.screen = own.new_game(Mode::Equals);
+    own.apply_size((100, 40));
+    assert!(play(&own).grown);
+    assert!(own.notice.is_some());
+}
+
+/// A key held down past the end of a demo (sent as repeated presses) does
+/// not move the menu; once the quiet is over a press does.
+#[test]
+fn a_held_key_after_a_demo_does_not_move_the_menu() {
+    let mut app = app("held");
+    app.update_attract(idle_out(&app));
+    press(&mut app, KeyCode::Down);
+    assert_eq!(name(&app.screen), "Title 0");
+    for _ in 0..5 {
+        press(&mut app, KeyCode::Down);
+    }
+    assert_eq!(name(&app.screen), "Title 0");
+    assert!(app.key_quiet(Instant::now()));
+    // The quiet runs out.
+    app.attract.quiet_until = Some(Instant::now() - Duration::from_millis(1));
+    press(&mut app, KeyCode::Down);
+    assert_eq!(name(&app.screen), "Title 1");
+
+    // A demo that ends by itself starts the quiet too.
+    let mut app = app_with("held-end", &[]);
+    app.update_attract(idle_out(&app));
+    let limit = Duration::from_secs_f32(app.tuning.demo.time_limit_secs + 1.0);
+    app.attract.demo.as_mut().unwrap().elapsed = limit;
+    app.update_attract(Instant::now());
+    assert!(app.attract.demo.is_none());
+    press(&mut app, KeyCode::Down);
+    assert_eq!(name(&app.screen), "Title 0");
+}
+
+/// The game's state and what it draws at 80×24, after each of `steps`
+/// steps of an `--autoplay --seed 7` app launched `launched_ago` ago.
+fn autoplay_frames(steps: &[u64], launched_ago: Duration) -> Vec<(String, Buffer)> {
+    let mut app = app_with("repeat", &["--autoplay", "--seed", "7"]);
+    app.start = Instant::now() - launched_ago;
+    app.begin_autoplay((80, 24));
+    let area = Rect::new(0, 0, 80, 24);
+    let mut out = vec![];
+    for n in 1..=*steps.last().unwrap() {
+        app.step(TICK);
+        app.after_update();
+        if steps.contains(&n) {
+            let game = &play(&app).game;
+            let digest = format!(
+                "{} {} {:?} {:?}",
+                game.score(),
+                game.level(),
+                game.nommer().to,
+                game.phase()
+            );
+            let mut buf = Buffer::empty(area);
+            app.render(area, &mut buf);
+            out.push((digest, buf));
+        }
+    }
+    out
+}
+
+/// Two `--autoplay --seed 7` runs play the same game and draw the same
+/// frames, whenever each is drawn.
+#[test]
+fn autoplay_draws_the_same_frames_run_to_run() {
+    let steps = [2, 40, 100, 301, 600, 1200, 1801];
+    // The second run started 1.7 s before the first, by the wall clock.
+    let first = autoplay_frames(&steps, Duration::ZERO);
+    let second = autoplay_frames(&steps, Duration::from_millis(1700));
+    assert_eq!(first.len(), steps.len());
+    for (n, (a, b)) in steps.iter().zip(first.iter().zip(&second)) {
+        assert_eq!(a.0, b.0, "state at step {n}");
+        assert_eq!(a.1, b.1, "frame at step {n}");
+    }
+    // The frames do move on: it is not drawing one still picture.
+    assert_ne!(first[0].1, first[6].1);
 }
