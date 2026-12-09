@@ -12,6 +12,7 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
@@ -204,6 +205,9 @@ pub fn render_parts(
         style: st,
     } = *parts;
     clear(area, buf, st);
+    // One dark surface under everything, so the shadows have something
+    // to darken; the border's clear pixels and the text rows inherit it.
+    buf.set_style(area, Style::new().bg(palette.backdrop()));
     let rects = play_rects(area, layout, frame.is_some());
     if let (Some(outer), Some(frame)) = (rects.frame, frame) {
         frame.render(outer, buf);
@@ -830,8 +834,17 @@ mod tests {
     /// Draw the play screen into a buffer, the board a solid blue block,
     /// with a border when `framed`. Returns the buffer and the rects.
     fn shadow_screen(w: u16, h: u16, framed: bool) -> (Buffer, PlayRects) {
-        use crate::gfx::{ColorDepth, Palette};
-        use ratatui::style::{Color, Style};
+        depth_screen(w, h, framed, crate::gfx::ColorDepth::TrueColor)
+    }
+
+    fn depth_screen(
+        w: u16,
+        h: u16,
+        framed: bool,
+        depth: crate::gfx::ColorDepth,
+    ) -> (Buffer, PlayRects) {
+        use crate::gfx::Palette;
+        use ratatui::style::Color;
         struct Solid;
         impl Widget for Solid {
             fn render(self, area: Rect, buf: &mut Buffer) {
@@ -839,12 +852,12 @@ mod tests {
             }
         }
         let st = UiStyle::new(Theme::Color);
-        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let palette = Palette::new(depth, Theme::Color);
         let area = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(area);
         let frame = framed.then(|| BorderWidget {
             motif: 0,
-            palette: Palette::new(ColorDepth::TrueColor, Theme::Color),
+            palette: Palette::new(depth, Theme::Color),
             smooth: true,
         });
         let parts = Parts {
@@ -924,6 +937,60 @@ mod tests {
                     assert_eq!((c.fg, c.bg), (Color::Blue, Color::Blue), "({x},{y})");
                 }
             }
+        }
+    }
+
+    fn rgb_sum(c: ratatui::style::Color) -> u32 {
+        use crate::gfx::palette::xterm_rgb;
+        use ratatui::style::Color;
+        let [r, g, b] = match c {
+            Color::Rgb(r, g, b) => [r, g, b],
+            Color::Indexed(n) => xterm_rgb(n),
+            other => panic!("not a rgb or indexed colour: {other:?}"),
+        };
+        r as u32 + g as u32 + b as u32
+    }
+
+    /// The whole play screen sits on the backdrop: every text row cell, and
+    /// every blank cell off the board, which is not border art or a sprite.
+    #[test]
+    fn play_screen_sits_on_the_backdrop() {
+        use crate::gfx::{ColorDepth, Palette};
+        use ratatui::style::Color;
+        let backdrop = Palette::new(ColorDepth::TrueColor, Theme::Color).backdrop();
+        assert_ne!(backdrop, Color::Black);
+        for (w, h, framed) in [(80, 24, false), (100, 32, true)] {
+            let (buf, r) = shadow_screen(w, h, framed);
+            for line in [r.status, r.rule, r.message, r.hints] {
+                for x in 0..w {
+                    assert_eq!(buf[(x, line.y)].bg, backdrop, "({x},{})", line.y);
+                }
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    let c = &buf[(x, y)];
+                    if r.board.contains((x, y).into()) || c.symbol() != " " {
+                        continue;
+                    }
+                    let old = matches!(c.bg, Color::Reset | Color::Black | Color::Rgb(0, 0, 0));
+                    assert!(!old, "({x},{y}) {:?}", c.bg);
+                }
+            }
+        }
+    }
+
+    /// The board's shadow reads: darker than the backdrop it falls on.
+    #[test]
+    fn board_shadow_is_darker_than_the_backdrop() {
+        use crate::gfx::{ColorDepth, Palette};
+        for depth in [ColorDepth::TrueColor, ColorDepth::Ansi256] {
+            let backdrop = rgb_sum(Palette::new(depth, Theme::Color).backdrop());
+            let (buf, r) = depth_screen(100, 32, true, depth);
+            let b = r.board;
+            let lit = rgb_sum(buf[(b.x, b.bottom())].bg);
+            let shade = rgb_sum(buf[(b.right(), b.y + 1)].bg);
+            assert_eq!(lit, backdrop, "{depth:?}");
+            assert!(shade < backdrop, "{depth:?}: {shade} vs {backdrop}");
         }
     }
 }
