@@ -272,7 +272,9 @@ impl Tuning {
             bad.push("reviver.gap_secs must be above 0".to_string());
         }
         let h = &self.hatching;
-        if !matches!(h.secs.min.partial_cmp(&h.secs.max), Some(Less | Equal)) {
+        if !(h.secs.min.is_finite() && h.secs.max.is_finite()) {
+            bad.push("hatching.secs must be finite".to_string());
+        } else if !matches!(h.secs.min.partial_cmp(&h.secs.max), Some(Less | Equal)) {
             bad.push("hatching.secs: min above max".to_string());
         }
         if !matches!(h.secs.min.partial_cmp(&0.0), Some(Greater)) {

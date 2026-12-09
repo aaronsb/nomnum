@@ -1277,6 +1277,14 @@ mod tests {
             "hatching.secs must be above 0",
         );
         fails(
+            |t| t.hatching.secs = Span::new(3.0, f32::INFINITY),
+            "hatching.secs must be finite",
+        );
+        fails(
+            |t| t.hatching.secs = Span::new(f32::INFINITY, f32::INFINITY),
+            "hatching.secs must be finite",
+        );
+        fails(
             |t| t.hatching.secs = Span::new(f32::NAN, 3.0),
             "hatching.secs must be above 0",
         );
