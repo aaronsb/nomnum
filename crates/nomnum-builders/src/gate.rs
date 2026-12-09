@@ -2,7 +2,7 @@
 //! its box cycles through, the right one and near misses.
 //!
 //! A gate starts on a times fact. Each wrong try moves it a step up the
-//! ladder, comically harder (`7×8`, `17×13`, `37×29`, `144÷16+97`), but
+//! ladder, comically harder (`7×8`, `17×13`, `144÷16+97`, `37×29`), but
 //! never wider than a cell label. The near misses are the slips the
 //! Equals builders tempt with: an operand off by one or two (`7×9` for
 //! `7×8`), a carry slip (ten or a hundred out), and the answer's digits
@@ -82,8 +82,7 @@ fn ladder_expr<R: Rng + ?Sized>(step: u32, l: &Ladder, rng: &mut R) -> Expr {
     let e = match step {
         0 => times(&l.facts, rng),
         1 => times(&l.teens, rng),
-        2 => times(&l.big, rng),
-        _ => {
+        2 => {
             let d = draw(&l.divisor, rng);
             let q = draw(&l.quotient, rng);
             Expr::bin(
@@ -92,6 +91,7 @@ fn ladder_expr<R: Rng + ?Sized>(step: u32, l: &Ladder, rng: &mut R) -> Expr {
                 Expr::num(draw(&l.addend, rng)),
             )
         }
+        _ => times(&l.big, rng),
     };
     debug_assert!(e.width() <= MAX_LABEL, "{e} is too wide for a gate");
     e
@@ -180,8 +180,8 @@ mod tests {
         }
     }
 
-    /// Each step has its shape: a times fact, teens times teens, two
-    /// digits times two digits, then a division plus a number; a step
+    /// Each step has its shape: a times fact, teens times teens, a
+    /// division plus a number, then two digits times two digits; a step
     /// past the last stays on the last.
     #[test]
     fn the_ladder_climbs() {
@@ -195,19 +195,24 @@ mod tests {
             _ => None,
         };
         for _ in 0..200 {
-            for (step, span) in [(0, ladder.facts), (1, ladder.teens), (2, ladder.big)] {
+            for (step, span) in [
+                (0, ladder.facts),
+                (1, ladder.teens),
+                (3, ladder.big),
+                (9, ladder.big),
+            ] {
                 let p = gate_problem(step, 3, &ladder, &mut rng);
                 let (a, b) = factors(&p.expr).expect("a times problem");
                 assert!(span.range().contains(&a) && span.range().contains(&b));
             }
-            for step in [3, 4, 9] {
-                let p = gate_problem(step, 3, &ladder, &mut rng);
-                let Expr::Bin(Op::Add, div, c) = &p.expr else {
-                    panic!("{}", p.label())
-                };
-                assert!(matches!(**div, Expr::Bin(Op::Div, _, _)), "{}", p.label());
-                assert!(matches!(**c, Expr::Num(_)), "{}", p.label());
-            }
+            // The third problem a player meets, with the default three
+            // tries, is the comic one.
+            let p = gate_problem(2, 3, &ladder, &mut rng);
+            let Expr::Bin(Op::Add, div, c) = &p.expr else {
+                panic!("{}", p.label())
+            };
+            assert!(matches!(**div, Expr::Bin(Op::Div, _, _)), "{}", p.label());
+            assert!(matches!(**c, Expr::Num(_)), "{}", p.label());
         }
     }
 

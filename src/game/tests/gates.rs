@@ -457,12 +457,16 @@ fn wrong_answers_climb_the_ladder_then_seal_the_gate() {
                 assert!(text.contains("sealed"), "{text}");
             }
         }
-        // 7×8, then teens times teens, then two digits times two digits.
+        // 7×8, then teens times teens, then the comic division plus a
+        // number: the third problem a player meets.
         let digits = |s: &str| s.split('×').map(str::len).collect::<Vec<_>>();
         assert_eq!(digits(&problems[0]), [1, 1], "{problems:?}");
         assert_eq!(digits(&problems[1]), [2, 2], "{problems:?}");
         assert!(problems[1].starts_with('1'), "{problems:?}");
-        assert_eq!(digits(&problems[2]), [2, 2], "{problems:?}");
+        assert!(
+            problems[2].contains('÷') && problems[2].contains('+'),
+            "{problems:?}"
+        );
         let (p, d) = near_side(&g, 0);
         bump(&mut g, 0);
         assert_eq!(g.phase(), &Phase::Playing, "a sealed gate brings no box");

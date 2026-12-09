@@ -88,7 +88,9 @@ pub struct Gates {
 
 /// The problem ladder: a gate's first problem is a times fact; each wrong
 /// answer moves it a step up, comically harder, but never wider than a
-/// cell label (9 columns).
+/// cell label (9 columns). With the default three tries a player meets
+/// the first three steps, so the comic division is the third problem; the
+/// fourth step is for tunings with more tries.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ladder {
@@ -96,14 +98,14 @@ pub struct Ladder {
     pub facts: Span<i64>,
     /// Step 2, teens times teens: `17×13`.
     pub teens: Span<i64>,
-    /// Step 3, two digits times two digits: `37×29`.
-    pub big: Span<i64>,
-    /// Step 4, an exact division plus a number: `144÷16+97`. The divisor,
+    /// Step 3, an exact division plus a number: `144÷16+97`. The divisor,
     pub divisor: Span<i64>,
     /// the quotient,
     pub quotient: Span<i64>,
     /// and the number added.
     pub addend: Span<i64>,
+    /// Step 4, two digits times two digits: `37×29`.
+    pub big: Span<i64>,
 }
 
 impl Default for Ladder {
