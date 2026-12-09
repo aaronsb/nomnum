@@ -872,16 +872,24 @@ impl App {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         let st = &self.style;
         let need = match self.screen {
-            Screen::Startup { .. } => (0, 0), // the startup screen says it itself
+            Screen::Startup { .. } => (startup::MIN_COLS, startup::MIN_ROWS),
             Screen::Play(_) => self.launch_size,
             _ => (startup::MIN_COLS, startup::MIN_ROWS),
         };
         if area.width < need.0 || area.height < need.1 {
             let extra = match self.screen {
                 Screen::Play(_) => "The game is paused until then.",
+                Screen::Startup { .. } => "(Q quits)",
                 _ => "",
             };
             startup::render_too_small(area, buf, need, extra, st);
+            // The same wallpaper as the menus, round the message.
+            Wallpaper {
+                palette: &self.palette,
+                keep_clear: &[],
+                ink: &[],
+            }
+            .render(area, buf);
             return;
         }
 
