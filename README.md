@@ -51,6 +51,8 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 
 Hints are on by default: stand still for a few seconds and the Nommer may peek at a right answer nearby. Turn them off with "Hints" in Settings.
 
+The board is 6×5 cells on any terminal. "Board size: Large" in Settings fills a big window instead, for much longer levels; it applies from the next game.
+
 Settings are saved in `~/.config/nomnum/config.toml` and high scores in `~/.local/share/nomnum/scores.json`.
 
 ## Develop

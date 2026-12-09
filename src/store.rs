@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::game::Mode;
-use crate::gfx::{ColorDepth, Theme};
+use crate::gfx::{BoardSize, ColorDepth, Theme};
 
 /// The `color` setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +69,8 @@ pub struct Config {
     /// Hint mode: a Nommer left standing still may peek at a nearby right
     /// answer.
     pub hints: bool,
+    /// Normal (6×5) or Large (fills the window). Read when a game starts.
+    pub board: BoardSize,
 }
 
 impl Default for Config {
@@ -83,6 +85,7 @@ impl Default for Config {
             sfx: true,
             smooth: true,
             hints: true,
+            board: BoardSize::Normal,
         }
     }
 }
@@ -128,6 +131,9 @@ impl Config {
         }
         if let Some(toml::Value::Boolean(b)) = table.get("hints") {
             cfg.hints = *b;
+        }
+        if let Some(v) = table.get("board").and_then(|v| v.clone().try_into().ok()) {
+            cfg.board = v;
         }
         cfg
     }
@@ -370,6 +376,7 @@ mod tests {
             sfx: true,
             smooth: false,
             hints: false,
+            board: BoardSize::Large,
         };
         store.save_config(&cfg).unwrap();
         assert_eq!(store.load_config(), cfg);
@@ -377,6 +384,7 @@ mod tests {
         assert!(text.contains("color = \"256\""), "{text}");
         assert!(text.contains("theme = \"green\""), "{text}");
         assert!(text.contains("hints = false"), "{text}");
+        assert!(text.contains("board = \"large\""), "{text}");
         assert!(!dir.join("config/config.toml.tmp").exists());
 
         let silent = Config {
@@ -404,7 +412,7 @@ mod tests {
     #[test]
     fn bad_fields_fall_back_one_by_one() {
         let cfg = Config::parse(
-            "color = \"lots\"\ntheme = \"green\"\nvolume = 7\naudio_device = 3\nsound = \"yes\"\nsmooth = \"no\"\nhints = 0\n",
+            "color = \"lots\"\ntheme = \"green\"\nvolume = 7\naudio_device = 3\nsound = \"yes\"\nsmooth = \"no\"\nhints = 0\nboard = \"huge\"\n",
         );
         assert_eq!(cfg.color, ColorSetting::Auto);
         assert_eq!(cfg.theme, Theme::Green);
@@ -413,6 +421,8 @@ mod tests {
         assert!(cfg.sound);
         assert!(cfg.smooth);
         assert!(cfg.hints);
+        assert_eq!(cfg.board, BoardSize::Normal);
+        assert_eq!(Config::parse("board = \"large\"").board, BoardSize::Large);
         assert_eq!(
             Config::parse("volume = nan").volume,
             Config::default().volume
@@ -423,6 +433,7 @@ mod tests {
         // A config saved before these settings existed turns them on.
         let old = Config::parse("theme = \"green\"\nsfx = false\n");
         assert!(old.smooth && old.hints);
+        assert_eq!(old.board, BoardSize::Normal);
     }
 
     #[test]

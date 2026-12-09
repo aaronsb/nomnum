@@ -13,7 +13,7 @@ It must run well in kitty and in vtium (a Linux-console terminal that draws Symb
 
 ## Gameplay
 
-The board is a grid of cells, each holding a number or an expression. It is 6 columns × 5 rows at 80×24 and gains cells on larger terminals. A rule sits above the board. A level is cleared by eating every cell that fits the rule.
+The board is a grid of cells, each holding a number or an expression. It is 6 columns × 5 rows by default, whatever the terminal size ("Board size: Normal" in Settings, `board = "normal"`); "Large" (`board = "large"`) instead fills the window with as many cells as fit, which makes each level much longer. The setting is read when a game starts, so a change applies from the next game, including one started with `--mode`. A rule sits above the board. A level is cleared by eating every cell that fits the rule.
 
 | Mode | Rule shown | Correct examples | How it gets harder |
 |---|---|---|---|
@@ -81,9 +81,9 @@ A cell holding three or more colours loses detail; sprites keep at most two colo
 
 **Layout.** At 80×24 the board is 6×5 grid cells, 60 columns × 20 rows. Each grid cell is 10 × 4 terminal cells (20 × 12 sextant pixels). Grid lines are 1-pixel lines in the framebuffer, not box-drawing characters. In each grid cell the top 3 rows are pixel space for sprites and the bottom row is the number or expression as crisp text. A status line above the board shows level, score and lives, plus the rule line; a message line sits below.
 
-**Startup check.** At launch, measure the terminal and fit as many grid cells as the space allows (minimum 6×5 at 80×24). Draw a sextant test pattern in the same screen, with a row of smooth mosaics when smooth edges are on. If it doesn't render, the player can exit and read a short note on getting a font and terminal that draw sextants (kitty, vtium, WezTerm, foot, or a font such as Iosevka / Cascadia that carries Legacy Computing).
+**Startup check.** At launch, measure the terminal and check that a board fits (6×5 needs 80×24). Each game then lays its board out for that launch size: the normal 6×5 grid (`board.normal_grid` in `nomnum-tuning`), centred, or with the Large setting as many grid cells as the space allows. Draw a sextant test pattern in the same screen, with a row of smooth mosaics when smooth edges are on. If it doesn't render, the player can exit and read a short note on getting a font and terminal that draw sextants (kitty, vtium, WezTerm, foot, or a font such as Iosevka / Cascadia that carries Legacy Computing).
 
-**Resizing during play.** A low-frequency check re-reads the terminal size. Smaller than launch: pause and ask for the window to be restored. Larger: keep playing, show a notice. The board keeps its launch layout either way.
+**Resizing during play.** A low-frequency check re-reads the terminal size. Smaller than launch: pause and ask for the window to be restored. Larger: keep playing, show a notice. The board keeps its layout either way. The check compares against the launch size even when a Normal board would fit a smaller window, which keeps the rule simple.
 
 **Sprites and motion.** Sprites are small bitmaps at sextant resolution, stored as text art in the source (`..##..` rows with a palette key). Nommer: idle plus two chomp frames. For hints, the art shows the eyes looking ahead and the code names each frame's eye whites; the four looks are made from that by moving the pupils one pixel inside the whites (sideways they slide to the side they look toward, down they sink behind the lower lid). The whites, the outline and its smoothing marks stay put, and the gaze shows only while the Nommer rests. Each Snark: two walk frames. Game logic stays on the grid; rendering interpolates sprites between cells over 100 ms for the Nommer and over each Snark's step time. Sprites cross label rows while moving; the pixels win for those frames. Render at 30 fps; ratatui only writes changed cells.
 
@@ -143,7 +143,7 @@ Screens: startup check (sextant test + audio device pick), title (animated sexta
 | N | Sound effects on or off |
 | Q, Esc | Quit to the menu (asks to confirm) |
 
-Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `smooth = true|false`, `hints = true|false`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
+Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `smooth = true|false`, `hints = true|false`, `board = "normal" | "large"`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
 
 Flags: `--mode`, `--level`, `--seed` (repeatable boards), `--mute`, `--dump-sfx <dir>`.
 

@@ -95,10 +95,22 @@ impl Default for Lives {
     }
 }
 
-/// How a fresh board is filled.
+/// A board's size in cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grid {
+    /// Columns of cells.
+    pub w: u16,
+    /// Rows of cells.
+    pub h: u16,
+}
+
+/// The board's size and how a fresh board is filled.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    /// Cells on a Normal board, whatever the terminal size (a Large board
+    /// fills the window instead).
+    pub normal_grid: Grid,
     /// Share of a board's cells that fit the rule, a fraction drawn once
     /// per board.
     pub correct_share: Span<f64>,
@@ -109,6 +121,7 @@ pub struct Board {
 impl Default for Board {
     fn default() -> Self {
         Board {
+            normal_grid: Grid { w: 6, h: 5 },
             correct_share: Span::new(0.36, 0.44),
             min_correct_per_30: 7,
         }

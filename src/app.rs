@@ -24,7 +24,7 @@ use ratatui::text::Line;
 use crate::audio::{self, Audio, Intensity, Sfx, Track};
 use crate::cli::Cli;
 use crate::game::{Action, Game, GameConfig, GameEvent, Mode, Phase};
-use crate::gfx::{BoardLayout, Logo, Palette, SextantTest};
+use crate::gfx::{BoardLayout, BoardSize, Logo, Palette, SextantTest};
 use crate::store::{self, Config, ScoreEntry, Scores, Store};
 use crate::ui::keys::{self, MenuKey, PlayInput, TextKey};
 use crate::ui::play::{PlayCtx, render_play};
@@ -80,6 +80,16 @@ pub fn sfx_for(event: GameEvent) -> Option<Sfx> {
         GameEvent::Intermission => Sfx::Intermission,
         GameEvent::GameOver => return None,
     })
+}
+
+/// The board for a new game: the setting's size on the terminal the
+/// startup check passed at. That check found a board that fits there, so
+/// if a tuned normal grid would not, the game falls back to that one.
+fn board_layout(size: BoardSize, tuning: &Tuning, launch: (u16, u16)) -> BoardLayout {
+    let (cols, rows) = launch;
+    BoardLayout::for_setting(size, tuning.board.normal_grid, cols, rows)
+        .or_else(|| BoardLayout::fit(cols, rows))
+        .expect("the startup check passed at the launch size")
 }
 
 /// Set up the terminal, run the game, and put the terminal back.
@@ -143,6 +153,8 @@ fn time_seed() -> u64 {
 /// A game in progress, through to the game-over screen.
 struct Play {
     game: Game,
+    /// The board's size, fixed when the game started.
+    layout: BoardLayout,
     /// The game reached `GameOver`; input now goes to the name entry.
     over: bool,
     /// The name being typed, when the score made the top ten.
@@ -206,9 +218,8 @@ struct App {
     style: UiStyle,
     screen: Screen,
     confirm: Option<Confirm>,
-    /// The board size, fixed when the startup check passes.
-    layout: Option<BoardLayout>,
-    /// Terminal size when the startup check passed.
+    /// Terminal size when the startup check passed. Every game's board
+    /// is laid out for it, and play pauses while the window is smaller.
     launch_size: (u16, u16),
     /// Terminal size at the last frame.
     term_size: (u16, u16),
@@ -238,7 +249,6 @@ impl App {
             style,
             screen: Screen::Startup { sound_sel },
             confirm: None,
-            layout: None,
             launch_size: (startup::MIN_COLS, startup::MIN_ROWS),
             term_size: terminal::size().unwrap_or((0, 0)),
             notice: None,
@@ -474,18 +484,20 @@ impl App {
     }
 
     fn new_game(&self, mode: Mode) -> Screen {
-        let layout = self.layout.expect("the startup check fixes the layout");
+        let tuning = Tuning::default();
+        let layout = board_layout(self.config.board, &tuning, self.launch_size);
         let game = Game::new(GameConfig {
             mode,
             start_level: self.cli.level.unwrap_or(1),
             seed: self.cli.seed.unwrap_or_else(time_seed),
             grid_w: layout.grid_w,
             grid_h: layout.grid_h,
-            tuning: Tuning::default(),
+            tuning,
             hints: self.config.hints,
         });
         Screen::Play(Box::new(Play {
             game,
+            layout,
             over: false,
             name: None,
             too_small: false,
@@ -606,13 +618,9 @@ impl App {
                 Screen::Startup { sound_sel }
             }
             Some(MenuKey::Select) => {
-                let layout = startup::big_enough(w, h)
-                    .then(|| BoardLayout::fit(w, h))
-                    .flatten();
-                let Some(layout) = layout else {
+                if !startup::big_enough(w, h) || BoardLayout::fit(w, h).is_none() {
                     return Screen::Startup { sound_sel };
-                };
-                self.layout = Some(layout);
+                }
                 self.launch_size = (w, h);
                 let choice = settings::sound_options(&self.devices)[sound_sel];
                 settings::set_sound(&mut self.config, choice);
@@ -735,7 +743,8 @@ impl App {
                     }
                 }
                 Row::Sound => self.start_audio(),
-                Row::Smooth | Row::Hints | Row::Back => {}
+                // The board size is read when the next game starts.
+                Row::Smooth | Row::Hints | Row::Board | Row::Back => {}
             }
             self.save_config();
         }
@@ -782,7 +791,7 @@ impl App {
             }
             Screen::Play(play) => {
                 let ctx = PlayCtx {
-                    layout: self.layout.expect("the startup check fixes the layout"),
+                    layout: play.layout,
                     palette: &self.palette,
                     time,
                     smooth,
@@ -847,6 +856,39 @@ mod tests {
         for sfx in Sfx::ALL {
             assert!(cases.iter().any(|(_, s)| *s == Some(sfx)), "{sfx:?}");
         }
+    }
+
+    /// `new_game` lays the board out from the setting, whichever way the
+    /// game starts (the menu, or `--mode` straight from the startup check).
+    #[test]
+    fn new_games_follow_the_board_size_setting() {
+        let t = Tuning::default();
+        let layout = |size| board_layout(size, &t, (200, 60));
+        assert_eq!(
+            layout(BoardSize::Normal),
+            BoardLayout {
+                grid_w: 6,
+                grid_h: 5
+            }
+        );
+        assert_eq!(
+            layout(BoardSize::Large),
+            BoardLayout {
+                grid_w: 18,
+                grid_h: 14
+            }
+        );
+        // A tuned normal grid too big for the launch size falls back to
+        // the one that fits.
+        let mut big = Tuning::default();
+        big.board.normal_grid = nomnum_tuning::Grid { w: 9, h: 9 };
+        assert_eq!(
+            board_layout(BoardSize::Normal, &big, (80, 24)),
+            BoardLayout {
+                grid_w: 6,
+                grid_h: 5
+            }
+        );
     }
 
     #[test]
