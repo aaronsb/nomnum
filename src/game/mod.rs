@@ -14,6 +14,7 @@ mod tests;
 
 use std::time::Duration;
 
+use nomnum_tuning::Tuning;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 use rand::{RngExt, SeedableRng};
@@ -150,7 +151,8 @@ pub struct Warning {
 /// What the game is doing. `ui` chooses the overlay from this.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
-    /// Shows the level number and rule. `Continue` or 2.5 s → `Playing`.
+    /// Shows the level number and rule. `Continue` or the intro time
+    /// (2.5 s by default) → `Playing`.
     LevelIntro,
     Playing,
     Paused,
@@ -158,7 +160,7 @@ pub enum Phase {
     /// explanation. `Continue` → `Playing`, or `GameOver` if no lives left.
     Explaining(String),
     /// Board cleared; lasts about 1.5 s, then `Intermission` (after every
-    /// third level) or `LevelIntro` for the next level.
+    /// third level by default) or `LevelIntro` for the next level.
     LevelClear,
     /// `Continue` or about 6 s → `LevelIntro`.
     Intermission,
@@ -179,7 +181,7 @@ pub enum GameEvent {
     GameOver,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GameConfig {
     pub mode: Mode,
     /// 1-based.
@@ -188,20 +190,10 @@ pub struct GameConfig {
     /// Grid size in cells, at least 6×5.
     pub grid_w: u16,
     pub grid_h: u16,
+    /// Every game-rule number: scoring, lives, board generation, Snarks,
+    /// difficulty and timings.
+    pub tuning: Tuning,
 }
-
-/// Seconds the Nommer takes to slide one cell.
-const NOMMER_MOVE_SECS: f32 = 0.1;
-/// Seconds the chomp animation lasts after an eat.
-const CHOMP_SECS: f32 = 0.2;
-const INTRO_SECS: f32 = 2.5;
-const CLEAR_SECS: f32 = 1.5;
-const INTERMISSION_SECS: f32 = 6.0;
-/// Seconds between an entry warning and its Snark stepping in.
-const WARNING_SECS: f32 = 1.5;
-const START_LIVES: u8 = 3;
-const MAX_LIVES: u8 = 6;
-const POINTS_PER_LIFE: u64 = 1000;
 
 /// The whole game state.
 pub struct Game {
@@ -238,14 +230,17 @@ impl Game {
         };
         let mut rng = StdRng::seed_from_u64(cfg.seed);
         let level = cfg.start_level;
-        let rule = Rule::for_level(cfg.mode, level, &mut rng);
+        let rule = Rule::for_level(cfg.mode, level, &cfg.tuning, &mut rng);
         let board = Board::generate(
             &rule,
             level,
             i32::from(cfg.grid_w),
             i32::from(cfg.grid_h),
+            &cfg.tuning,
             &mut rng,
         );
+        let lives = cfg.tuning.lives.start;
+        let next_life_at = cfg.tuning.lives.points_per_extra;
         let mut game = Game {
             cfg,
             rng,
@@ -253,8 +248,8 @@ impl Game {
             phase_secs: 0.0,
             level,
             score: 0,
-            lives: START_LIVES,
-            next_life_at: POINTS_PER_LIFE,
+            lives,
+            next_life_at,
             rule,
             board,
             nommer: still(Pos::default()),
@@ -293,16 +288,22 @@ impl Game {
     /// Advance by `dt`. The app calls this with fixed 1/60 s steps.
     pub fn tick(&mut self, dt: Duration) {
         let dt = dt.as_secs_f32();
+        let timings = &self.cfg.tuning.timings;
+        let (intro, clear, intermission) = (
+            timings.level_intro_secs,
+            timings.level_clear_secs,
+            timings.intermission_secs,
+        );
         match self.phase {
             Phase::Playing => self.tick_playing(dt),
             Phase::LevelIntro => {
-                if self.timed_phase_done(dt, INTRO_SECS) {
+                if self.timed_phase_done(dt, intro) {
                     self.phase = Phase::Playing;
                 }
             }
             Phase::LevelClear => {
-                if self.timed_phase_done(dt, CLEAR_SECS) {
-                    if self.level.is_multiple_of(3) {
+                if self.timed_phase_done(dt, clear) {
+                    if self.cfg.tuning.intermission_after(self.level) {
                         self.phase = Phase::Intermission;
                         self.phase_secs = 0.0;
                         self.events.push(GameEvent::Intermission);
@@ -312,7 +313,7 @@ impl Game {
                 }
             }
             Phase::Intermission => {
-                if self.timed_phase_done(dt, INTERMISSION_SECS) {
+                if self.timed_phase_done(dt, intermission) {
                     self.next_level();
                 }
             }
@@ -333,6 +334,10 @@ impl Game {
     }
     pub fn mode(&self) -> Mode {
         self.cfg.mode
+    }
+    /// The game-rule numbers this game runs on.
+    pub fn tuning(&self) -> &Tuning {
+        &self.cfg.tuning
     }
     pub fn level(&self) -> u32 {
         self.level
@@ -358,7 +363,8 @@ impl Game {
     pub fn nommer(&self) -> Motion {
         self.nommer
     }
-    /// True for about 200 ms after an eat, for the chomp animation.
+    /// True for a moment after an eat (200 ms by default), for the chomp
+    /// animation.
     pub fn nommer_chomping(&self) -> bool {
         self.chomp_secs > 0.0
     }
@@ -392,7 +398,7 @@ impl Game {
         self.chomp_secs = 0.0;
         self.snarks.clear();
         self.warnings.clear();
-        self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+        self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
         self.spawns_this_level = 0;
         self.phase = Phase::LevelIntro;
         self.phase_secs = 0.0;
@@ -400,24 +406,27 @@ impl Game {
 
     fn next_level(&mut self) {
         self.level += 1;
-        let mut rule = Rule::for_level(self.cfg.mode, self.level, &mut self.rng);
+        let tuning = &self.cfg.tuning;
+        let mut rule = Rule::for_level(self.cfg.mode, self.level, tuning, &mut self.rng);
         // Avoid the same rule twice running when there is a choice.
         for _ in 0..4 {
             if rule != self.rule {
                 break;
             }
-            rule = Rule::for_level(self.cfg.mode, self.level, &mut self.rng);
+            rule = Rule::for_level(self.cfg.mode, self.level, tuning, &mut self.rng);
         }
-        self.board = Board::generate(&rule, self.level, self.board.w, self.board.h, &mut self.rng);
+        let (w, h) = (self.board.w, self.board.h);
+        self.board = Board::generate(&rule, self.level, w, h, tuning, &mut self.rng);
         self.rule = rule;
         self.reset_level_state();
     }
 
     fn add_score(&mut self, points: u64) {
         self.score += points;
+        let lives = &self.cfg.tuning.lives;
         while self.score >= self.next_life_at {
-            self.next_life_at += POINTS_PER_LIFE;
-            if self.lives < MAX_LIVES {
+            self.next_life_at += lives.points_per_extra;
+            if self.lives < lives.max {
                 self.lives += 1;
                 self.events.push(GameEvent::ExtraLife);
             }
@@ -447,11 +456,11 @@ impl Game {
         let Some(slot) = self.board.get(pos) else {
             return;
         };
-        self.chomp_secs = CHOMP_SECS;
+        self.chomp_secs = self.cfg.tuning.timings.chomp_secs;
         if slot.cell.correct {
             self.board.take(pos);
             self.events.push(GameEvent::CorrectEat);
-            self.add_score(5 * u64::from(self.level));
+            self.add_score(self.cfg.tuning.eat_points(self.level));
             if self.board.remaining() == 0 {
                 self.level_clear();
             }
@@ -467,7 +476,7 @@ impl Game {
         self.phase = Phase::LevelClear;
         self.phase_secs = 0.0;
         self.events.push(GameEvent::LevelClear);
-        self.add_score(25 * u64::from(self.level));
+        self.add_score(self.cfg.tuning.clear_bonus(self.level));
     }
 
     fn caught(&mut self, kind: SnarkKind) {
@@ -475,14 +484,15 @@ impl Game {
         self.events.push(GameEvent::Caught);
         self.snarks.clear();
         self.warnings.clear();
-        self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+        self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
         self.phase = Phase::Explaining(rules::caught_text(kind));
     }
 
     fn tick_playing(&mut self, dt: f32) {
         if self.nommer.progress < 1.0 {
             self.nommer_secs += dt;
-            self.nommer.progress = (self.nommer_secs / NOMMER_MOVE_SECS).min(1.0);
+            let slide = self.cfg.tuning.timings.nommer_move_secs;
+            self.nommer.progress = (self.nommer_secs / slide).min(1.0);
         }
         self.chomp_secs = (self.chomp_secs - dt).max(0.0);
 
@@ -493,7 +503,7 @@ impl Game {
         self.spawn_secs -= dt;
         if self.spawn_secs <= 0.0 {
             self.try_spawn();
-            self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+            self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
         }
     }
 
@@ -505,9 +515,16 @@ impl Game {
         let (due, waiting): (Vec<Warning>, Vec<Warning>) =
             self.warnings.iter().partition(|w| w.remaining <= 0.0);
         self.warnings = waiting;
-        let base_step = rules::step_secs(self.level);
+        let base_step = self.cfg.tuning.step_secs(self.level);
         for w in due {
-            let snark = Snark::enter(w.kind, w.cell, w.edge, base_step, &mut self.rng);
+            let snark = Snark::enter(
+                w.kind,
+                w.cell,
+                w.edge,
+                base_step,
+                &self.cfg.tuning,
+                &mut self.rng,
+            );
             self.snarks.push(snark);
             if w.cell == self.nommer_pos() {
                 self.caught(w.kind);
@@ -554,13 +571,17 @@ impl Game {
             h: self.board.h,
             nommer: self.nommer_pos(),
             others: &others,
+            tuning: &self.cfg.tuning,
         };
         let left = self.snarks[i].step(&around, &mut self.rng);
         let (kind, pos) = (self.snarks[i].kind, self.snarks[i].pos);
 
         if kind == SnarkKind::Scrambler && self.board.get(left).is_some() {
-            let correct = self.rng.random_bool(0.4);
-            let value = self.rule.gen_value(self.level, correct, &mut self.rng);
+            let tuning = &self.cfg.tuning;
+            let correct = self.rng.random_bool(tuning.snarks.scrambler_correct_chance);
+            let value = self
+                .rule
+                .gen_value(self.level, correct, tuning, &mut self.rng);
             self.board.set(left, board::Slot::new(&self.rule, value));
             if self.board.remaining() == 0 {
                 self.level_clear();
@@ -576,16 +597,17 @@ impl Game {
 
     /// Queues a Snark at a random edge cell, if there is room for one.
     fn try_spawn(&mut self) {
-        if self.snarks.len() + self.warnings.len() >= rules::max_snarks(self.level) {
+        let tuning = &self.cfg.tuning;
+        if self.snarks.len() + self.warnings.len() >= tuning.max_snarks(self.level) {
             return;
         }
-        // The first Snark of levels 1–4 is the kind that joins there.
+        // The first Snark of the level a kind joins at is that kind.
         let newcomer = SnarkKind::ALL
             .into_iter()
-            .find(|k| k.first_level() == self.level && self.spawns_this_level == 0);
+            .find(|k| k.first_level(tuning) == self.level && self.spawns_this_level == 0);
         let unlocked: Vec<SnarkKind> = SnarkKind::ALL
             .into_iter()
-            .filter(|k| k.first_level() <= self.level)
+            .filter(|k| k.first_level(tuning) <= self.level)
             .collect();
         let Some(kind) = newcomer.or_else(|| unlocked.choose(&mut self.rng).copied()) else {
             return;
@@ -611,7 +633,7 @@ impl Game {
             cell,
             edge,
             kind,
-            remaining: WARNING_SECS,
+            remaining: self.cfg.tuning.timings.warning_secs,
         });
         self.spawns_this_level += 1;
         self.events.push(GameEvent::SnarkWarning);

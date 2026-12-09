@@ -1,5 +1,7 @@
+use std::sync::LazyLock;
 use std::time::Duration;
 
+use nomnum_tuning::Tuning;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -10,6 +12,9 @@ use super::*;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
+/// The game as designed.
+static T: LazyLock<Tuning> = LazyLock::new(Tuning::default);
+
 fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
     GameConfig {
         mode,
@@ -17,6 +22,7 @@ fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
         seed,
         grid_w: 6,
         grid_h: 5,
+        tuning: Tuning::default(),
     }
 }
 
@@ -123,32 +129,32 @@ fn equals_fit() {
 fn rule_ranges_per_level() {
     let mut rng = StdRng::seed_from_u64(1);
     for _ in 0..200 {
-        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 1, &mut rng) else {
+        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 1, &T, &mut rng) else {
             panic!()
         };
         assert!((2..=5).contains(&n));
-        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 30, &mut rng) else {
+        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 30, &T, &mut rng) else {
             panic!()
         };
         assert!(n <= 12);
-        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 1, &mut rng) else {
+        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 1, &T, &mut rng) else {
             panic!()
         };
         assert!((12..=30).contains(&t));
-        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 30, &mut rng) else {
+        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 30, &T, &mut rng) else {
             panic!()
         };
         assert!(t <= 100);
     }
-    assert_eq!(rules::primes_max(1), 29);
-    assert_eq!(rules::primes_max(50), 150);
+    assert_eq!(T.primes_max(1), 29);
+    assert_eq!(T.primes_max(50), 150);
 }
 
 #[test]
 fn mixed_rotates_by_level() {
     let mut rng = StdRng::seed_from_u64(3);
     let kinds: Vec<_> = (1..=8)
-        .map(|l| match Rule::for_level(Mode::Mixed, l, &mut rng) {
+        .map(|l| match Rule::for_level(Mode::Mixed, l, &T, &mut rng) {
             Rule::MultiplesOf(_) => "m",
             Rule::FactorsOf(_) => "f",
             Rule::Primes => "p",
@@ -161,11 +167,11 @@ fn mixed_rotates_by_level() {
 #[test]
 fn equals_operators_gated_by_level() {
     for level in 1..=6 {
-        let enabled = Op::enabled(level);
+        let enabled = Op::enabled(level, &T);
         for seed in 0..40 {
             let mut rng = StdRng::seed_from_u64(seed);
-            let rule = Rule::for_level(Mode::Equals, level, &mut rng);
-            let board = Board::generate(&rule, level, 6, 5, &mut rng);
+            let rule = Rule::for_level(Mode::Equals, level, &T, &mut rng);
+            let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
             for (_, s) in board.slots() {
                 let Value::Expr { op, .. } = s.value else {
                     panic!("number on an Equals board")
@@ -174,10 +180,10 @@ fn equals_operators_gated_by_level() {
             }
         }
     }
-    assert_eq!(Op::enabled(1), &[Op::Add]);
-    assert_eq!(Op::enabled(2), &[Op::Add, Op::Sub]);
-    assert_eq!(Op::enabled(3), &[Op::Add, Op::Sub, Op::Mul]);
-    assert_eq!(Op::enabled(4), &[Op::Add, Op::Sub, Op::Mul, Op::Div]);
+    assert_eq!(Op::enabled(1, &T), &[Op::Add]);
+    assert_eq!(Op::enabled(2, &T), &[Op::Add, Op::Sub]);
+    assert_eq!(Op::enabled(3, &T), &[Op::Add, Op::Sub, Op::Mul]);
+    assert_eq!(Op::enabled(4, &T), &[Op::Add, Op::Sub, Op::Mul, Op::Div]);
 }
 
 // ---- boards ----
@@ -191,8 +197,8 @@ fn boards_hold_enough_correct_cells_and_valid_labels() {
             for level in 1..=14 {
                 for seed in 0..12 {
                     let mut rng = StdRng::seed_from_u64(seed * 1000 + level as u64);
-                    let rule = Rule::for_level(mode, level, &mut rng);
-                    let board = Board::generate(&rule, level, w, h, &mut rng);
+                    let rule = Rule::for_level(mode, level, &T, &mut rng);
+                    let board = Board::generate(&rule, level, w, h, &T, &mut rng);
                     assert_eq!(board.slots().count(), n);
                     assert!(board.remaining() >= floor, "{mode:?} L{level} {w}x{h}");
                     for (_, s) in board.slots() {
@@ -221,10 +227,10 @@ fn assert_expr_whole(v: &Value) {
 fn correct_share_is_about_forty_percent() {
     let mut rng = StdRng::seed_from_u64(9);
     for _ in 0..100 {
-        let c = correct_count(30, &mut rng);
+        let c = correct_count(30, &T, &mut rng);
         assert!((11..=13).contains(&c), "{c}");
     }
-    assert!(correct_count(5, &mut rng) >= 2);
+    assert!(correct_count(5, &T, &mut rng) >= 2);
 }
 
 #[test]
@@ -232,14 +238,14 @@ fn equals_wrong_answers_are_near_misses_or_swaps() {
     for seed in 0..50 {
         let mut rng = StdRng::seed_from_u64(seed);
         let rule = Rule::Equals(12);
-        let v = rule.gen_value(5, false, &mut rng);
+        let v = rule.gen_value(5, false, &T, &mut rng);
         assert!(!rule.fits(&v));
         assert_expr_whole(&v);
         let Value::Expr { a, op, b, result } = v else {
             panic!()
         };
         let near = (9..=15).contains(&result);
-        let swapped = Op::enabled(5)
+        let swapped = Op::enabled(5, &T)
             .iter()
             .any(|o| *o != op && o.apply(a, b) == Some(12));
         assert!(near || swapped, "{v:?}");
@@ -304,9 +310,9 @@ fn explanations_are_short() {
     for mode in Mode::ALL {
         for level in 1..=12 {
             let mut rng = StdRng::seed_from_u64(level as u64);
-            let rule = Rule::for_level(mode, level, &mut rng);
+            let rule = Rule::for_level(mode, level, &T, &mut rng);
             for _ in 0..50 {
-                let v = rule.gen_value(level, false, &mut rng);
+                let v = rule.gen_value(level, false, &T, &mut rng);
                 let text = rule.explain(&v);
                 assert!(text.chars().count() <= 100, "{text}");
             }
@@ -490,16 +496,23 @@ fn difficulty_formulas() {
         (12, 5, 2.5, 0.35),
     ];
     for (level, max, gap, step) in table {
-        assert_eq!(rules::max_snarks(level), max, "L{level}");
-        assert!(close(rules::spawn_gap(level), gap), "L{level}");
-        assert!(close(rules::step_secs(level), step), "L{level}");
+        assert_eq!(T.max_snarks(level), max, "L{level}");
+        assert!(close(T.spawn_gap(level), gap), "L{level}");
+        assert!(close(T.step_secs(level), step), "L{level}");
     }
     let mut rng = StdRng::seed_from_u64(1);
     for _ in 0..100 {
-        let g = rules::jittered_gap(4, &mut rng);
+        let g = rules::jittered_gap(&T, 4, &mut rng);
         assert!((5.6 * 0.8 - 1e-4..=5.6 * 1.2 + 1e-4).contains(&g));
     }
-    let s = Snark::enter(SnarkKind::Stalker, Pos::default(), Dir::Up, 0.5, &mut rng);
+    let s = Snark::enter(
+        SnarkKind::Stalker,
+        Pos::default(),
+        Dir::Up,
+        0.5,
+        &T,
+        &mut rng,
+    );
     assert!(close(s.step_secs, 0.7));
 }
 
@@ -509,11 +522,11 @@ fn snark_kinds_join_level_by_level() {
         let mut g = playing(Mode::Primes, level, 10);
         g.try_spawn();
         let w = g.warnings()[0];
-        assert_eq!(w.kind.first_level(), level);
+        assert_eq!(w.kind.first_level(&T), level);
         for _ in 0..30 {
             g.warnings.clear();
             g.try_spawn();
-            assert!(g.warnings()[0].kind.first_level() <= level);
+            assert!(g.warnings()[0].kind.first_level(&T) <= level);
         }
     }
 }
@@ -570,7 +583,7 @@ fn drifter_enters_crosses_and_leaves() {
     assert_eq!(s.motion.from, Pos { x: -1, y: 1 });
     assert_eq!(s.motion.to, Pos { x: 0, y: 1 });
     assert!(g.warnings().is_empty());
-    let step = rules::step_secs(1);
+    let step = T.step_secs(1);
     run(&mut g, step);
     let s = g.snarks()[0];
     assert_eq!(
@@ -598,6 +611,7 @@ fn snarks_freeze_outside_playing() {
         Pos { x: 0, y: 0 },
         Dir::Left,
         1.0,
+        &T,
         &mut StdRng::seed_from_u64(0),
     ));
     run(&mut g, 0.5);
@@ -617,6 +631,7 @@ fn snark_stepping_onto_the_nommer_costs_a_life() {
         Pos { x: 0, y: 0 },
         Dir::Left,
         0.5,
+        &T,
         &mut rng,
     ));
     g.warnings.push(Warning {
@@ -648,6 +663,7 @@ fn walking_into_a_snark_costs_a_life() {
         Pos { x: 3, y: 2 },
         Dir::Up,
         5.0,
+        &T,
         &mut rng,
     ));
     g.handle(Action::Move(Dir::Right));
@@ -666,6 +682,7 @@ fn stalker_closes_in() {
         Pos { x: 0, y: 0 },
         Dir::Up,
         0.5,
+        &T,
         &mut rng,
     ));
     run(&mut g, 20.0);
@@ -684,6 +701,7 @@ fn hopper_and_scrambler_eventually_leave() {
             Pos { x: 0, y: 0 },
             Dir::Up,
             0.4,
+            &T,
             &mut rng,
         ));
         run(&mut g, 15.0);
@@ -705,6 +723,7 @@ fn scrambler_replaces_values_it_leaves() {
         left,
         Dir::Up,
         0.5,
+        &T,
         &mut rng,
     ));
     run(&mut g, 0.55);
@@ -723,6 +742,7 @@ fn scrambler_replaces_values_it_leaves() {
         left,
         Dir::Up,
         0.5,
+        &T,
         &mut rng,
     ));
     run(&mut g, 0.55);
@@ -752,6 +772,7 @@ fn scrambling_away_the_last_correct_cell_clears_the_level() {
             start,
             Dir::Up,
             0.5,
+            &T,
             &mut rng,
         ));
         run(&mut g, 0.55);
@@ -781,4 +802,164 @@ fn spawning_happens_in_play() {
         }
     }
     assert!(warned);
+}
+
+// ---- determinism ----
+
+/// FNV-1a over bytes: a digest that stays the same across Rust versions,
+/// unlike `DefaultHasher`.
+fn fnv1a(hash: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *hash ^= u64::from(*b);
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+/// How the scripted player in [`state_digest`] picks its moves.
+#[derive(Clone, Copy, Debug)]
+enum Bot {
+    /// Walks to the nearest correct cell and eats it: clears levels.
+    Seek,
+    /// Steps to the neighbouring cell farthest from every Snark: lets
+    /// the Snarks roam, chase and scramble.
+    Dodge,
+}
+
+fn grid_cells(g: &Game) -> Vec<Pos> {
+    let (w, h) = g.grid_size();
+    (0..i32::from(h))
+        .flat_map(|y| (0..i32::from(w)).map(move |x| Pos { x, y }))
+        .collect()
+}
+
+fn manhattan(a: Pos, b: Pos) -> i32 {
+    (a.x - b.x).abs() + (a.y - b.y).abs()
+}
+
+/// The scripted player's next move, if any. Ties go to the first
+/// candidate, so the script is deterministic.
+fn bot_move(g: &Game, bot: Bot) -> Option<Dir> {
+    let here = g.nommer().to;
+    match bot {
+        Bot::Seek => {
+            let target = grid_cells(g)
+                .into_iter()
+                .filter(|p| g.cell(*p).is_some_and(|c| c.correct))
+                .min_by_key(|p| manhattan(*p, here))
+                .filter(|t| *t != here)?;
+            Some(if target.x != here.x {
+                if target.x > here.x {
+                    Dir::Right
+                } else {
+                    Dir::Left
+                }
+            } else if target.y > here.y {
+                Dir::Down
+            } else {
+                Dir::Up
+            })
+        }
+        Bot::Dodge => {
+            let (w, h) = g.grid_size();
+            let snarks: Vec<Pos> = g.snarks().iter().map(|s| s.motion.to).collect();
+            let safety = |p: Pos| snarks.iter().map(|s| manhattan(*s, p)).min().unwrap_or(99);
+            [Dir::Up, Dir::Down, Dir::Left, Dir::Right]
+                .into_iter()
+                .map(|d| (d, here.step(d)))
+                .filter(|(_, p)| p.x >= 0 && p.y >= 0 && p.x < i32::from(w) && p.y < i32::from(h))
+                .filter(|(_, p)| safety(*p) > safety(here))
+                .max_by_key(|(_, p)| safety(*p))
+                .map(|(d, _)| d)
+        }
+    }
+}
+
+/// Plays `ticks` frames of a seeded game with a scripted player that
+/// moves every `pace` frames, and returns a digest of the whole state
+/// after every frame: phase, level, score, lives, rule, every label, the
+/// Nommer, the Snarks, the warnings and the events.
+fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    for i in 0..ticks {
+        if i % pace == 0
+            && let Some(dir) = bot_move(g, bot)
+        {
+            g.handle(Action::Move(dir));
+        }
+        if i % pace == pace / 2 {
+            // Eat what fits, and one wrong value early on.
+            let here = g.nommer().to;
+            if g.cell(here).is_some_and(|c| c.correct) || i == 306 {
+                g.handle(Action::Eat);
+            }
+        }
+        if i == 700 || i == 760 {
+            g.handle(Action::TogglePause);
+        }
+        g.tick(FRAME);
+        if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
+            g.handle(Action::Continue);
+        }
+        let labels: Vec<Option<String>> = grid_cells(g)
+            .into_iter()
+            .map(|p| g.cell(p).map(|c| format!("{}{}", c.label, c.correct)))
+            .collect();
+        let events = g.take_events();
+        let line = format!(
+            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}\n",
+            g.phase(),
+            g.level(),
+            g.score(),
+            g.lives(),
+            g.rule().title(),
+            g.remaining(),
+            labels,
+            g.nommer(),
+            g.nommer_chomping(),
+            g.snarks(),
+            g.warnings(),
+        );
+        fnv1a(&mut hash, line.as_bytes());
+    }
+    hash
+}
+
+/// The seeded games the digest plays: mode, start level, seed, frames
+/// per move and the scripted player.
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
+    (Mode::Mixed, 3, 2024, 12, Bot::Seek),
+    (Mode::Equals, 4, 99, 12, Bot::Seek),
+    (Mode::Multiples, 1, 7, 12, Bot::Seek),
+    (Mode::Primes, 5, 31, 50, Bot::Seek),
+    (Mode::Primes, 4, 5, 20, Bot::Dodge),
+    (Mode::Factors, 8, 11, 20, Bot::Dodge),
+];
+
+/// Digests of [`DIGEST_GAMES`], 3600 frames each, recorded on `main` at
+/// 058c0ec before the game-rule numbers moved into `nomnum-tuning`.
+const DIGESTS: [u64; 6] = [
+    0x5e75_a351_f904_7244,
+    0x287e_2875_f84f_62c8,
+    0xd056_bb3a_9f54_b0da,
+    0x3535_25e1_94f5_6c84,
+    0x0717_b3d4_63e7_aa78,
+    0x7015_f21c_1b59_62f3,
+];
+
+fn digests() -> Vec<u64> {
+    DIGEST_GAMES
+        .into_iter()
+        .map(|(mode, level, seed, pace, bot)| {
+            state_digest(&mut Game::new(cfg(mode, level, seed)), 3600, pace, bot)
+        })
+        .collect()
+}
+
+/// A fixed seed with scripted input gives the digest it gave before the
+/// numbers moved: the same boards, values, Snark moves and timings.
+#[test]
+fn fixed_seed_digest_is_unchanged() {
+    let digests = digests();
+    println!("digests: {digests:#018x?}");
+    assert_eq!(digests, DIGESTS);
 }

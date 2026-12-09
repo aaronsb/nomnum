@@ -108,13 +108,16 @@ Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycl
 
 ## Architecture
 
-Single binary. Input and game logic share the main thread with the renderer; sound runs on cpal's callback thread and only reads from the queue.
+Single binary, in a Cargo workspace with one library crate beside it. Input and game logic share the main thread with the renderer; sound runs on cpal's callback thread and only reads from the queue.
+
+**Where the numbers live.** Every game-rule number is in the `nomnum-tuning` crate (`crates/nomnum-tuning`): scoring, lives, board generation, each mode's ranges, each Snark kind's behaviour, the difficulty curves, the phase timings and the Hurry threshold. `Tuning::default()` is the game as this document describes it. The formulas that combine those numbers with the level, such as `max_snarks(level)` and `spawn_gap(level)`, are methods on `Tuning`, beside their numbers. The game holds the `Tuning` it was started with (`GameConfig::tuning`) and reads every rule number from it, so `game/` keeps only the logic. Rendering, palette, sound and layout numbers are not game rules and stay with their code. A test plays seeded games with scripted input and compares a digest of the whole state against values recorded before the numbers moved.
 
 **Main loop.** Poll input until the next tick. Advance the game in fixed 1/60 s steps. Render at 30 fps.
 
 | Module | Owns |
 |---|---|
-| `game/` | rules, board generation, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code. |
+| `crates/nomnum-tuning` | every game-rule number and the formulas over them, in one `Tuning` struct (serde-ready, each field documented in its unit) |
+| `game/` | rules, board generation, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code; reads its numbers from `Tuning`. |
 | `gfx/` | framebuffer, cell packer, sprites, palette, board widget, sextant test, title logo |
 | `audio/` | oscillators, effect sequencer, cpal output, device list, WAV dump |
 | `ui/` | screens, status line, key mapping |

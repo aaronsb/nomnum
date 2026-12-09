@@ -10,11 +10,15 @@ readme = "README.md"
 keywords = ["game", "math", "terminal", "education", "ratatui"]
 categories = ["games", "command-line-utilities"]
 
+[workspace]
+members = [".", "crates/nomnum-tuning"]
+
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 color-eyre = "0.6.5"
 cpal = "0.18.2"
 directories = "6.0.0"
+nomnum-tuning = { path = "crates/nomnum-tuning" }
 rand = "0.10.4"
 ratatui = "0.30.2"
 rtrb = "0.4.1"
