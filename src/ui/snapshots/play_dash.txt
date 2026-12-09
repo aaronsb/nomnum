@@ -21,4 +21,4 @@
           │                                                          │
           └──────────────────────────────────────────────────────────┘
                                The walls are down!
- Arrows move  ·  Space eat  ·  X cross out  ·  P pause  ·  M/N sound  ·  Q menu
+                       Arrows move  ·  grab the power-ups!

@@ -256,7 +256,32 @@ pub fn render_parts(
     shadow::cast_shadow_except(buf, rects.board, &text_rows);
     board.render(rects.board, buf);
     render_message(rects.message, buf, info, notice, st);
-    let hints = hint_line(
+    let hints = footer(info, overlay, st);
+    // The hints are wider than the board, so they use the full width.
+    let hints_area = Rect {
+        x: area.x,
+        width: area.width,
+        ..rects.hints
+    };
+    centered_lines(hints_area, buf, vec![hints]);
+    render_overlay(rects.board, buf, info, overlay, logo, palette, st);
+}
+
+/// The key hints under the board for what the game is doing: while
+/// playing, every key; in the gate box, the two that work there; in the
+/// bonus dash, moving and the point of it, since eating, crossing out and
+/// pausing do nothing then.
+fn footer<'a>(info: &PlayInfo, overlay: &Overlay, st: &UiStyle) -> Line<'a> {
+    if matches!(overlay, Overlay::Gate(_)) {
+        return hint_line(&[("Enter", "take it"), ("Esc", "back off")], st);
+    }
+    if info.dash_left.is_some() {
+        let mut spans = hint_line(&[("Arrows", "move")], st).spans;
+        spans.push(Span::styled("  ·  ", st.dim));
+        spans.push(Span::styled("grab the power-ups!", st.dim));
+        return Line::from(spans).centered();
+    }
+    hint_line(
         &[
             ("Arrows", "move"),
             ("Space", "eat"),
@@ -266,15 +291,7 @@ pub fn render_parts(
             ("Q", "menu"),
         ],
         st,
-    );
-    // The hints are wider than the board, so they use the full width.
-    let hints_area = Rect {
-        x: area.x,
-        width: area.width,
-        ..rects.hints
-    };
-    centered_lines(hints_area, buf, vec![hints]);
-    render_overlay(rects.board, buf, info, overlay, logo, palette, st);
+    )
 }
 
 fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {

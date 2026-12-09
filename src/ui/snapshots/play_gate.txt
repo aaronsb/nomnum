@@ -21,4 +21,4 @@
           │                                                          │
           └──────────────────────────────────────────────────────────┘
                                   6 left to eat
- Arrows move  ·  Space eat  ·  X cross out  ·  P pause  ·  M/N sound  ·  Q menu
+                         Enter take it  ·  Esc back off

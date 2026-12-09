@@ -109,6 +109,9 @@ mod tests {
         assert!(t.contains("·  ●  ·") || t.contains("· ● ·"), "{t}");
         assert!(t.contains("Enter take it  ·  Esc back off"), "{t}");
         assert!(t.contains("3 tries before it seals."), "{t}");
+        // Under the box the footer offers only what works there.
+        let footer = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap();
+        assert_eq!(footer.trim(), "Enter take it  ·  Esc back off", "{t}");
         assert_snapshot("play_gate", &t);
         let last = GateBoxView {
             tries_left: 1,
@@ -144,6 +147,8 @@ mod tests {
         assert!(t.contains("BONUS DASH! 8 s to grab the power-ups!"), "{t}");
         assert!(!t.contains("MULTIPLES OF 7"), "{t}");
         assert!(t.contains("The walls are down!"), "{t}");
+        let footer = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap();
+        assert_eq!(footer.trim(), "Arrows move  ·  grab the power-ups!", "{t}");
         assert_snapshot("play_dash", &t);
     }
 
