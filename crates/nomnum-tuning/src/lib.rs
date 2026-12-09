@@ -872,8 +872,9 @@ impl Tuning {
     /// Checks that every kind a Mixed board deals at `level` has a number
     /// its badge can show: a table and a fallback up to `mixed.badge_max`
     /// for Multiples, and Equals targets that never pass it, since an
-    /// Equals target is drawn by what the builders can reach. Factors
-    /// fall back to `factors.fallback_target`, checked once.
+    /// Equals target is drawn by what the builders can reach, and a Factors
+    /// target up to it that its recipe can draw. `factors.fallback_target`
+    /// is checked once.
     fn check_badges(&self, level: u32, bad: &mut Vec<String>) {
         let max = self.mixed.badge_max;
         for kind in self.mixed_kinds(level) {
@@ -886,7 +887,11 @@ impl Tuning {
                             .any(|&(n, w)| n <= max && w > 0)
                 }
                 RuleKind::Equals => self.equals_range(level).1 <= i64::from(max),
-                RuleKind::Factors | RuleKind::Primes => true,
+                RuleKind::Factors => self
+                    .factors_targets(level)
+                    .iter()
+                    .any(|&(t, w)| t <= max && w > 0),
+                RuleKind::Primes => true,
             };
             if !ok {
                 bad.push(format!(
@@ -1212,6 +1217,15 @@ mod tests {
                 t.factors.fallback_target = 1;
             },
             "mixed.badge_max leaves Multiples no number at level 1",
+        );
+        // Every Factors target is a three-digit one: 100 alone.
+        let mut t = Tuning::default();
+        t.factors.target_low_first = 100;
+        t.factors.target_low_max = 100;
+        let errs = t.validate().expect_err("no Factors target for a badge");
+        assert!(
+            errs.contains(&"mixed.badge_max leaves Factors no number at level 3".to_string()),
+            "{errs:?}"
         );
         fails(
             |t| t.factors.fallback_target = 120,
