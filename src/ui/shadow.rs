@@ -21,6 +21,12 @@ pub const DY: u16 = 1;
 /// Darken the L-shaped shadow of `rect` in `buf`. Cells outside the
 /// buffer are skipped.
 pub fn cast_shadow(buf: &mut Buffer, rect: Rect) {
+    cast_shadow_except(buf, rect, &[]);
+}
+
+/// Like [`cast_shadow`], but leaves every cell inside one of `clear`
+/// untouched, for text the shadow must not darken.
+pub fn cast_shadow_except(buf: &mut Buffer, rect: Rect, clear: &[Rect]) {
     if rect.is_empty() {
         return;
     }
@@ -31,7 +37,12 @@ pub fn cast_shadow(buf: &mut Buffer, rect: Rect) {
     let below = (rect.x + DX..right + DX).map(|x| (x, bottom));
     let beside = (rect.y + DY..bottom).flat_map(|y| (right..right + DX).map(move |x| (x, y)));
     for (x, y) in below.chain(beside) {
-        if x >= area.x && y >= area.y && x < area.right() && y < area.bottom() {
+        if x >= area.x
+            && y >= area.y
+            && x < area.right()
+            && y < area.bottom()
+            && !clear.iter().any(|r| r.contains((x, y).into()))
+        {
             let cell = &mut buf[(x, y)];
             cell.fg = darken(cell.fg, false);
             cell.bg = darken(cell.bg, true);
