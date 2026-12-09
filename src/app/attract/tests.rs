@@ -8,6 +8,7 @@ use clap::Parser;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 use super::super::*;
+use crate::gfx::palette::{ColorDepth, Theme};
 
 /// A folder of its own for one app's files, made only if it saves one.
 fn temp_dir(name: &str) -> PathBuf {
@@ -630,4 +631,52 @@ fn autoplay_draws_the_same_frames_run_to_run() {
     }
     // The frames do move on: it is not drawing one still picture.
     assert_ne!(first[0].1, first[6].1);
+}
+
+/// The too-small screen with a palette of `depth`.
+fn too_small_screen(size: (u16, u16), depth: ColorDepth) -> Buffer {
+    let mut app = app("too-small");
+    app.palette = Palette::new(depth, Theme::Color);
+    let area = Rect::new(0, 0, size.0, size.1);
+    let mut buf = Buffer::empty(area);
+    app.render(area, &mut buf);
+    buf
+}
+
+/// The too-small screen sits on the menus' wallpaper in truecolor and on
+/// plain black in 16 colours, and the message stays whole.
+#[test]
+fn the_too_small_screen_has_the_wallpaper() {
+    let shades = Palette::new(ColorDepth::TrueColor, Theme::Color)
+        .wallpaper()
+        .unwrap();
+    let glyphs = |buf: &Buffer| {
+        buf.content()
+            .iter()
+            .filter(|c| !c.symbol().trim().is_empty() && shades.contains(&c.fg))
+            .count()
+    };
+    let buf = too_small_screen((70, 20), ColorDepth::TrueColor);
+    let text = crate::ui::snapshot::text(&buf);
+    assert!(glyphs(&buf) > 0, "{text}");
+    assert!(text.contains("This window is too small!"), "{text}");
+    assert!(text.contains("It is 70 × 20."), "{text}");
+    assert!(text.contains("nomnum needs at least 80 × 24."), "{text}");
+    assert!(
+        text.contains("Make the window bigger to carry on."),
+        "{text}"
+    );
+
+    let buf = too_small_screen((70, 20), ColorDepth::Ansi16);
+    assert_eq!(glyphs(&buf), 0);
+}
+
+/// Any tiny window draws without panicking.
+#[test]
+fn the_too_small_screen_survives_tiny_windows() {
+    for size in [(1, 1), (10, 3), (40, 10), (0, 0), (1, 30), (200, 1)] {
+        for depth in [ColorDepth::TrueColor, ColorDepth::Ansi16] {
+            too_small_screen(size, depth);
+        }
+    }
 }
