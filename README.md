@@ -13,7 +13,7 @@ You need:
   - Arch: `sudo pacman -S alsa-lib pkgconf`
   - Debian / Ubuntu: `sudo apt install libasound2-dev pkg-config`
   - Fedora: `sudo dnf install alsa-lib-devel pkgconf-pkg-config`
-- **A terminal of at least 80×24 whose font draws Unicode sextants** (Symbols for Legacy Computing), such as kitty, WezTerm, foot or vtium. The game's first screen shows a test pattern so you can tell right away.
+- **A terminal of at least 80×24 whose font draws Unicode sextants** (Symbols for Legacy Computing), such as kitty, WezTerm, foot or vtium. The game's first screen shows a test pattern so you can tell right away. If your terminal draws sextants but shows the small orange hill under the Nommer as boxes, it lacks the smooth mosaic glyphs from the same block: turn off "Smooth edges" in Settings.
 
 Then:
 
