@@ -25,7 +25,7 @@ mod abilities;
 mod mixed;
 mod recipes;
 
-pub use abilities::{Abilities, Ability, AbilityStage, Reviver};
+pub use abilities::{Abilities, Ability, AbilityStage, Challenge, Hatching, Reviver};
 
 pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 
@@ -66,6 +66,7 @@ pub struct Tuning {
     pub snarks: Snarks,
     pub abilities: Abilities,
     pub reviver: Reviver,
+    pub hatching: Hatching,
     pub difficulty: Difficulty,
     pub timings: Timings,
     pub music: Music,
@@ -1110,6 +1111,7 @@ mod tests {
         assert_eq!((at(11).most, at(40).chance), (2, 0.75));
         assert_eq!(t.reviver.from_level, 7);
         assert_eq!(Tuning::ability_stage(&[], 3), None);
+        assert_eq!(t.abilities.table(Challenge::Normal), t.abilities.normal);
 
         let fails = |edit: fn(&mut Tuning), what: &str| {
             let mut t = Tuning::default();
@@ -1168,9 +1170,127 @@ mod tests {
             |t| t.reviver.gap_secs = Span::new(0.0, 3.0),
             "reviver.gap_secs must be above 0",
         );
-        // The table round-trips through a file.
+        // The tables round-trip through a file.
         let back: Tuning = toml::from_str(&toml::to_string(&t).unwrap()).unwrap();
         assert_eq!(back.abilities, t.abilities);
+        assert_eq!((back.reviver, back.hatching), (t.reviver, t.hatching));
+    }
+
+    /// Hard and Extra hard have tables of their own, each checked and
+    /// named like Normal's; at every level each gives at least the chance,
+    /// the abilities and the most of the one below it, and somewhere more.
+    #[test]
+    fn harder_tables_give_more_sooner() {
+        use Ability::*;
+        let t = Tuning::default();
+        let at = |d, level| Tuning::ability_stage(t.abilities.table(d), level).unwrap();
+        assert_eq!(t.abilities.table(Challenge::Hard), t.abilities.hard);
+        assert_eq!(
+            t.abilities.table(Challenge::ExtraHard),
+            t.abilities.extra_hard
+        );
+        // The first extras: level 6 on Normal, 4 on Hard, 3 on Extra hard.
+        let first = |d| (1..=99).find(|l| at(d, *l).chance > 0.0);
+        assert_eq!(first(Challenge::Normal), Some(6));
+        assert_eq!(first(Challenge::Hard), Some(4));
+        assert_eq!(first(Challenge::ExtraHard), Some(3));
+        assert_eq!(at(Challenge::Hard, 7).abilities.len(), 4);
+        assert_eq!(at(Challenge::ExtraHard, 6).abilities.len(), 4);
+        assert_eq!(at(Challenge::ExtraHard, 3).abilities, [Wanderer]);
+        for pair in Challenge::ALL.windows(2) {
+            let (easy, hard) = (pair[0], pair[1]);
+            let mut more = false;
+            for level in 1..=CHECKED_LEVELS {
+                let (e, h) = (at(easy, level), at(hard, level));
+                assert!(h.chance >= e.chance, "{hard:?} level {level}");
+                assert!(h.most >= e.most, "{hard:?} level {level}");
+                assert!(
+                    e.abilities.iter().all(|a| h.abilities.contains(a)),
+                    "{hard:?} level {level}"
+                );
+                more |= h.chance > e.chance;
+            }
+            assert!(more, "{hard:?} gives no more than {easy:?}");
+        }
+
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(
+            |t| t.abilities.hard[0].from_level = 2,
+            "abilities.hard must start at level 1",
+        );
+        fails(
+            |t| t.abilities.extra_hard[3].from_level = 3,
+            "abilities.extra_hard must start at rising levels",
+        );
+        fails(
+            |t| t.abilities.hard[1].chance = -0.5,
+            "abilities.hard from level 4: chance must lie in 0..=1",
+        );
+        fails(
+            |t| t.abilities.extra_hard[1].abilities.clear(),
+            "abilities.extra_hard from level 3: a chance above 0 needs abilities",
+        );
+        fails(
+            |t| t.abilities.extra_hard[6].most = 9,
+            "abilities.extra_hard from level 10: most must lie in 1..=4",
+        );
+    }
+
+    /// The Reviver comes on Hard and up only; hatching on Extra hard only;
+    /// hatching's numbers are checked.
+    #[test]
+    fn reviver_and_hatching_by_difficulty() {
+        let t = Tuning::default();
+        assert_eq!(t.reviver_from(Challenge::Normal), None);
+        assert_eq!(t.reviver_from(Challenge::Hard), Some(7));
+        assert_eq!(t.reviver_from(Challenge::ExtraHard), Some(7));
+        let hatches: Vec<bool> = Challenge::ALL.iter().map(|d| t.hatches(*d)).collect();
+        assert_eq!(hatches, [false, false, true]);
+        assert_eq!(t.hatching.secs, Span::new(2.0, 10.0));
+        assert_eq!(t.hatching.wobble_secs, 1.5);
+
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(
+            |t| t.hatching.secs = Span::new(5.0, 3.0),
+            "hatching.secs: min above max",
+        );
+        fails(
+            |t| t.hatching.secs = Span::new(0.0, 3.0),
+            "hatching.secs must be above 0",
+        );
+        fails(
+            |t| t.hatching.secs = Span::new(f32::NAN, 3.0),
+            "hatching.secs must be above 0",
+        );
+        fails(
+            |t| t.hatching.wobble_secs = -1.0,
+            "hatching.wobble_secs must be 0 or more",
+        );
+        fails(
+            |t| t.hatching.wobble_secs = f32::NAN,
+            "hatching.wobble_secs must be 0 or more",
+        );
+        // The difficulty names its own keys, as a file spells them.
+        let keys: Vec<&str> = Challenge::ALL.iter().map(|d| d.key()).collect();
+        assert_eq!(keys, ["normal", "hard", "extra_hard"]);
+        #[derive(Serialize, Deserialize)]
+        struct One {
+            d: Challenge,
+        }
+        for d in Challenge::ALL {
+            let text = toml::to_string(&One { d }).unwrap();
+            assert_eq!(text.trim(), format!("d = \"{}\"", d.key()));
+        }
     }
 
     /// A broken recipe is caught and named.
