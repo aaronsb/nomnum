@@ -8,6 +8,7 @@
 pub mod bigtext;
 pub mod howto;
 pub mod keys;
+pub mod legend;
 pub mod modes;
 pub mod play;
 pub mod scores;

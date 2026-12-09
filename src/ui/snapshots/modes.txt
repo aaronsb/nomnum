@@ -14,8 +14,8 @@
        ▶  Equals      Find the sums that make the target
                       EQUALS 12: 7+5, 3×4, 36÷3
 
-          Mixed       A different rule every level
-                      Multiples, factors, primes and equals, in turn
+          Mixed       Every number wears its own rule as a badge
+                      ×7 14 is right, ÷36 14 is wrong, P 13 is right
 
 
 

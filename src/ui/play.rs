@@ -16,8 +16,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::bigtext::big_lines;
-use super::{UiStyle, centered, centered_lines, clear, hint_line, popup};
-use crate::game::{Game, Mode, Phase};
+use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup};
+use crate::game::{Game, Mode, Phase, Rule};
 use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
 use crate::gfx::scheme;
 use crate::gfx::{BoardLayout, BoardWidget, Logo, Palette, ROWS_ABOVE, ROWS_BELOW};
@@ -30,7 +30,9 @@ pub struct PlayInfo {
     pub level: u32,
     pub score: u64,
     pub lives: u8,
-    pub rule: String,
+    /// The rules on the board, which the rule line lists with their
+    /// badges: one, or on a Mixed board each kind its cells wear.
+    pub rules: Vec<Rule>,
     pub remaining: usize,
     /// What the status line says about sound, e.g. "music off". `None`
     /// when everything is on.
@@ -44,7 +46,7 @@ impl PlayInfo {
             level: game.level(),
             score: game.score(),
             lives: game.lives(),
-            rule: game.rule().title(),
+            rules: game.rules().to_vec(),
             remaining: game.remaining(),
             sound_note,
         }
@@ -162,6 +164,7 @@ pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
     });
     let parts = Parts {
         layout: ctx.layout,
+        palette: ctx.palette,
         info: &info,
         overlay: &overlay,
         notice: ctx.notice,
@@ -173,6 +176,8 @@ pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
 /// The plain data of the play screen.
 pub struct Parts<'a> {
     pub layout: BoardLayout,
+    /// The board's palette, which colours the badges in the rule line.
+    pub palette: &'a Palette,
     pub info: &'a PlayInfo,
     pub overlay: &'a Overlay,
     pub notice: Option<&'a str>,
@@ -192,6 +197,7 @@ pub fn render_parts(
 ) {
     let Parts {
         layout,
+        palette,
         info,
         overlay,
         notice,
@@ -203,11 +209,8 @@ pub fn render_parts(
         frame.render(outer, buf);
     }
     render_status(rects.status, buf, info, st);
-    centered_lines(
-        rects.rule,
-        buf,
-        vec![Line::styled(info.rule.clone(), st.title)],
-    );
+    let rule_line = legend::line(&info.rules, rects.rule.width.into(), palette, st);
+    centered_lines(rects.rule, buf, vec![rule_line]);
     board.render(rects.board, buf);
     render_message(rects.message, buf, info, notice, st);
     let hints = hint_line(
@@ -228,7 +231,7 @@ pub fn render_parts(
         ..rects.hints
     };
     centered_lines(hints_area, buf, vec![hints]);
-    render_overlay(rects.board, buf, info, overlay, logo, st);
+    render_overlay(rects.board, buf, info, overlay, logo, palette, st);
 }
 
 fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
@@ -282,6 +285,7 @@ fn render_overlay(
     info: &PlayInfo,
     overlay: &Overlay,
     logo: impl Widget,
+    palette: &Palette,
     st: &UiStyle,
 ) {
     let press = |what: &'static str| {
@@ -294,10 +298,13 @@ fn render_overlay(
     match overlay {
         Overlay::None => {}
         Overlay::LevelIntro => {
-            let inner = popup(board, buf, 46, 10, info.mode.name(), st);
+            // One line for each rule on the board, under its badge.
+            let rules = legend::lines(&info.rules, palette, st);
+            let h = 9 + rules.len() as u16;
+            let inner = popup(board, buf, 46, h, info.mode.name(), st);
             let mut lines = big_lines(&format!("LEVEL {}", info.level), st.title);
             lines.push(Line::raw(""));
-            lines.push(Line::styled(info.rule.clone(), st.accent));
+            lines.extend(rules);
             lines.push(Line::raw(""));
             lines.push(press("to start"));
             centered_lines(inner, buf, lines);
@@ -418,7 +425,7 @@ mod tests {
             level: 3,
             score: 1250,
             lives: 3,
-            rule: "MULTIPLES OF 7".into(),
+            rules: vec![Rule::MultiplesOf(7)],
             remaining: 6,
             sound_note: None,
         }
@@ -429,8 +436,10 @@ mod tests {
         draw(w, h, |area, buf| {
             let board = Block::new().borders(Borders::ALL).title("board");
             let logo = Block::new().borders(Borders::ALL).title("logo");
+            let palette = Palette::new(crate::gfx::ColorDepth::TrueColor, Theme::Color);
             let parts = Parts {
                 layout: LAYOUT,
+                palette: &palette,
                 info,
                 overlay,
                 notice,
@@ -701,6 +710,7 @@ mod tests {
                 let mut buf = Buffer::empty(area);
                 let parts = Parts {
                     layout: LAYOUT,
+                    palette: &palette,
                     info: &info(),
                     overlay: &Overlay::None,
                     notice: None,
@@ -791,8 +801,10 @@ mod tests {
                 palette: Palette::new(ColorDepth::TrueColor, Theme::Color),
                 smooth: true,
             };
+            let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
             let parts = Parts {
                 layout: LAYOUT,
+                palette: &palette,
                 info: &info(),
                 overlay: &Overlay::None,
                 notice: None,
