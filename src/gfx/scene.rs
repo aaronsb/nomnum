@@ -796,7 +796,14 @@ pub(crate) mod tests {
                 seed: 7,
                 grid_w: 6,
                 grid_h: 5,
-                tuning: nomnum_tuning::Tuning::default(),
+                tuning: nomnum_tuning::Tuning {
+                    // Gates add a pocket's walls; this is the density's.
+                    gates: nomnum_tuning::Gates {
+                        from_level: 99,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
                 hints: false,
                 difficulty: crate::game::Challenge::Normal,
             });

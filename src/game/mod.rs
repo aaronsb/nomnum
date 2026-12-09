@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 mod board;
+mod gates;
 mod hatch;
 mod hints;
 mod reviver;
@@ -18,12 +19,14 @@ mod walls;
 
 use std::time::Duration;
 
+use nomnum_builders::gate_problem;
 use nomnum_tuning::{RuleKind, Tuning};
 use rand::rngs::StdRng;
-use rand::seq::IndexedRandom;
+use rand::seq::{IndexedRandom, SliceRandom};
 use rand::{RngExt, SeedableRng};
 
 use board::Board;
+use gates::{Gate, GateBox, Helper, Item};
 use hatch::Hatch;
 use hints::Gaze;
 use reviver::Reviver;
@@ -106,6 +109,8 @@ pub enum Action {
     Continue,
     /// Crosses out the number the Nommer stands on, or clears the cross.
     ToggleMark,
+    /// Closes the gate box without a try.
+    Back,
 }
 
 /// A cross on a number the player should not eat.
@@ -158,6 +163,13 @@ pub use nomnum_tuning::Ability;
 
 /// The difficulty setting: Normal, Hard or Extra hard.
 pub use nomnum_tuning::Challenge;
+
+/// A power-up waiting in a pocket: Freeze, Shield, Peek, Heart or Helper.
+pub use nomnum_tuning::PowerUp;
+
+/// The power-ups' effects in play, and whether a gate is shut, open or
+/// sealed.
+pub use gates::{Effects, GateState};
 
 /// The extra abilities one Snark carries: none, or some of [`Ability::ALL`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -271,6 +283,50 @@ pub struct ReviverView {
     pub y: f32,
 }
 
+/// What the renderer needs to draw a gate: the cell and side it stands
+/// on (`Dir::Right` or `Dir::Down`), and whether it is shut, open or
+/// sealed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GateView {
+    pub cell: Pos,
+    pub side: Dir,
+    pub state: GateState,
+}
+
+/// The gate box: the problem, the answer showing and where it is in the
+/// cycle, and how many tries the gate has left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GateBoxView {
+    /// The problem, e.g. `7×8`, at most 9 columns.
+    pub problem: String,
+    /// The answer showing now.
+    pub showing: i64,
+    /// Which of the answers is showing, 0-based, and how many there are.
+    pub index: usize,
+    pub count: usize,
+    /// How far the answer showing is through its time, 0 to 1.
+    pub progress: f32,
+    /// Wrong tries the gate takes before it seals.
+    pub tries_left: u32,
+}
+
+/// A power-up waiting in a cell; a Helper wears its badge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerUpView {
+    pub cell: Pos,
+    pub kind: PowerUp,
+    pub badge: Option<u32>,
+}
+
+/// The friendly Snark a Helper brings, with the right answers it has
+/// still to eat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HelperView {
+    pub motion: Motion,
+    pub frame: u8,
+    pub left: u32,
+}
+
 /// A pending Snark entry: draw a flashing marker at the board edge beside
 /// `cell`, on the `edge` side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -293,6 +349,16 @@ pub enum Phase {
     /// Play is frozen after a wrong eat or a Snark catch. The text is the
     /// explanation. `Continue` → `Playing`, or `GameOver` if no lives left.
     Explaining(String),
+    /// The gate box is up over the gate the Nommer bumped: its problem
+    /// and one answer at a time, each for `gates.cycle_secs`. `Continue`
+    /// takes the answer showing; `Back` closes the box with no try. Play
+    /// is frozen while it is up, as under an explanation box.
+    Gate,
+    /// The board is cleared with power-ups left: every wall and gate is
+    /// down, the Snarks stand still and harm no one, and the Nommer has
+    /// `power_ups.dash_secs` to grab what it can. Then `LevelClear`, or
+    /// as soon as no power-up is left.
+    BonusDash,
     /// Board cleared; lasts about 1.5 s, then `Intermission` (after every
     /// third level by default) or `LevelIntro` for the next level.
     LevelClear,
@@ -319,6 +385,22 @@ pub enum GameEvent {
     Unmarked,
     /// A wrong number hatched into a Snark (Extra hard).
     Hatched,
+    /// The Nommer bumped a shut gate and its box came up.
+    GateKnock,
+    /// A gate's right answer: it opened.
+    GateOpened,
+    /// A wrong answer at a gate: its next problem is harder.
+    GateMissed,
+    /// The last wrong answer a gate takes: it sealed.
+    GateSealed,
+    /// The Nommer took a power-up.
+    PowerUp(PowerUp),
+    /// A shield took a Snark's catch: no life lost.
+    Shielded,
+    /// The Helper's friend ate a right answer.
+    HelperAte,
+    /// The board is cleared and the bonus dash began.
+    BonusDash,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -353,6 +435,12 @@ pub struct Game {
     /// Maze walls: a stream of their own too, so adding walls left every
     /// cell dealt as before.
     walls: StdRng,
+    /// Gates, pockets and power-ups: a stream of their own (see the
+    /// `gates` module), untouched below `gates.from_level`.
+    gate_layout: StdRng,
+    /// The order a gate box shows its answers in, and the problems after
+    /// wrong tries.
+    gate_play: StdRng,
     phase: Phase,
     /// Seconds spent in a timed phase (LevelIntro, LevelClear, Intermission).
     phase_secs: f32,
@@ -385,6 +473,16 @@ pub struct Game {
     /// Cells armed by a wrong eat, in the order they were armed, each to
     /// hatch into a Snark (Extra hard only; always empty below it).
     hatches: Vec<Hatch>,
+    /// The level's gates; none below `gates.from_level`.
+    gates: Vec<Gate>,
+    /// Power-ups waiting in the pockets.
+    items: Vec<Item>,
+    /// The gate box, while it is up.
+    gate_box: Option<GateBox>,
+    /// Freeze, Peek and Shield in play.
+    effects: Effects,
+    /// Friendly Snarks a Helper brought.
+    helpers: Vec<Helper>,
     spawns_this_level: u32,
     events: Vec<GameEvent>,
 }
@@ -399,6 +497,8 @@ impl Game {
             ..cfg
         };
         let rng = StdRng::seed_from_u64(cfg.seed);
+        let gate_layout = StdRng::seed_from_u64(cfg.seed ^ gates::GATE_STREAM);
+        let gate_play = StdRng::seed_from_u64(cfg.seed ^ gates::GATE_PLAY_STREAM);
         let mut boards = StdRng::seed_from_u64(cfg.seed ^ BOARD_STREAM);
         let level = cfg.start_level;
         let rules = rules::rules_for_level(cfg.mode, level, &cfg.tuning, &mut boards);
@@ -420,6 +520,8 @@ impl Game {
             rng,
             boards,
             walls,
+            gate_layout,
+            gate_play,
             phase: Phase::LevelIntro,
             phase_secs: 0.0,
             level,
@@ -441,8 +543,14 @@ impl Game {
             reviver: None,
             reviver_secs: f32::INFINITY,
             hatches: Vec::new(),
+            gates: Vec::new(),
+            items: Vec::new(),
+            gate_box: None,
+            effects: Effects::default(),
+            helpers: Vec::new(),
             events: Vec::new(),
         };
+        game.deal_gates();
         game.reset_level_state();
         game
     }
@@ -467,6 +575,12 @@ impl Game {
                 }
             }
             (Action::Continue, Phase::Intermission) => self.next_level(),
+            (Action::Continue, Phase::Gate) => self.answer_gate(),
+            (Action::Back, Phase::Gate) => {
+                self.gate_box = None;
+                self.phase = Phase::Playing;
+            }
+            (Action::Move(dir), Phase::BonusDash) => self.move_nommer(dir),
             _ => {}
         }
     }
@@ -503,6 +617,13 @@ impl Game {
                     self.next_level();
                 }
             }
+            // The gate box: only its answers turn over.
+            Phase::Gate => {
+                if let Some(b) = &mut self.gate_box {
+                    b.secs += dt;
+                }
+            }
+            Phase::BonusDash => self.tick_dash(dt),
             Phase::Paused | Phase::Explaining(_) | Phase::GameOver => {}
         }
     }
@@ -620,6 +741,84 @@ impl Game {
     pub fn reviver(&self) -> Option<ReviverView> {
         self.reviver.as_ref().map(Reviver::view)
     }
+    /// The level's gates, in the order they were dealt; none while every
+    /// wall is down in the bonus dash.
+    pub fn gates(&self) -> Vec<GateView> {
+        if self.board.walls.down() {
+            return Vec::new();
+        }
+        self.gates
+            .iter()
+            .map(|g| GateView {
+                cell: g.edge.cell,
+                side: g.edge.side,
+                state: g.state,
+            })
+            .collect()
+    }
+    /// The gate box, while it is up.
+    pub fn gate_box(&self) -> Option<GateBoxView> {
+        let b = self.gate_box.as_ref()?;
+        let gate = self.gates.get(b.gate)?;
+        let cycle = self.cfg.tuning.gates.cycle_secs;
+        let index = b.showing(cycle);
+        Some(GateBoxView {
+            problem: gate.problem.label(),
+            showing: b.order[index],
+            index,
+            count: b.order.len(),
+            progress: (b.secs / cycle).fract(),
+            tries_left: self.cfg.tuning.gates.tries.saturating_sub(gate.wrong),
+        })
+    }
+    /// The power-ups still waiting in their cells.
+    pub fn power_ups(&self) -> Vec<PowerUpView> {
+        self.items
+            .iter()
+            .map(|i| PowerUpView {
+                cell: i.cell,
+                kind: i.kind,
+                badge: i.badge,
+            })
+            .collect()
+    }
+    /// The friendly Snarks Helpers brought.
+    pub fn helpers(&self) -> Vec<HelperView> {
+        self.helpers
+            .iter()
+            .map(|h| HelperView {
+                motion: h.motion,
+                frame: h.frame,
+                left: h.left,
+            })
+            .collect()
+    }
+    /// Freeze, Peek and Shield as they stand.
+    pub fn effects(&self) -> Effects {
+        self.effects
+    }
+    /// While a Peek lasts, the right answers within `power_ups.peek_radius`
+    /// moves of the Nommer, round walls and shut gates; else none.
+    pub fn peeking(&self) -> Vec<Pos> {
+        if self.effects.peek_secs <= 0.0 {
+            return Vec::new();
+        }
+        let radius = self.cfg.tuning.power_ups.peek_radius;
+        let moves = self.board.walls.distances(self.nommer_pos());
+        let w = self.board.w;
+        self.board
+            .slots()
+            .filter(|(p, s)| {
+                s.cell.correct && moves[(p.y * w + p.x) as usize].is_some_and(|d| d <= radius)
+            })
+            .map(|(p, _)| p)
+            .collect()
+    }
+    /// Seconds left in the bonus dash, while it runs.
+    pub fn dash_left(&self) -> Option<f32> {
+        (self.phase == Phase::BonusDash)
+            .then(|| (self.cfg.tuning.power_ups.dash_secs - self.phase_secs).max(0.0))
+    }
 
     /// The cell the Nommer is on (or moving into).
     fn nommer_pos(&self) -> Pos {
@@ -635,11 +834,7 @@ impl Game {
     /// Puts the Nommer in the centre, clears Snarks, restarts the spawn
     /// clock and shows the level intro.
     fn reset_level_state(&mut self) {
-        let centre = Pos {
-            x: self.board.w / 2,
-            y: self.board.h / 2,
-        };
-        self.nommer = still(centre);
+        self.nommer = still(centre(&self.board));
         self.nommer_secs = 0.0;
         self.chomp_secs = 0.0;
         self.legs = Legs::default();
@@ -651,6 +846,13 @@ impl Game {
         self.reviver = None;
         self.reviver_secs = self.reviver_gap();
         self.hatches.clear();
+        // A shield waits for its catch, level after level; the rest end.
+        self.effects = Effects {
+            shield: self.effects.shield,
+            ..Effects::default()
+        };
+        self.helpers.clear();
+        self.gate_box = None;
         self.phase = Phase::LevelIntro;
         self.phase_secs = 0.0;
     }
@@ -669,7 +871,29 @@ impl Game {
         self.board = Board::generate(&next, self.level, w, h, tuning, &mut self.boards);
         self.board.walls = deal_walls(&self.board, self.level, tuning, &mut self.walls);
         self.rules = next;
+        self.deal_gates();
         self.reset_level_state();
+    }
+
+    /// The level's gates, pockets and power-ups, from `gates.from_level`;
+    /// none before, and then the gate streams are left alone.
+    fn deal_gates(&mut self) {
+        self.gates.clear();
+        self.items.clear();
+        let tuning = &self.cfg.tuning;
+        if !tuning.gates_at(self.level) {
+            return;
+        }
+        let main = centre(&self.board);
+        let (gates, items) = gates::deal(
+            &mut self.board,
+            main,
+            self.level,
+            tuning,
+            &mut self.gate_layout,
+        );
+        self.gates = gates;
+        self.items = items;
     }
 
     fn add_score(&mut self, points: u64) {
@@ -690,6 +914,16 @@ impl Game {
         self.gaze.restart(&self.cfg.tuning);
         let from = self.nommer_pos();
         if !self.board.walls.open(from, dir) {
+            // A shut gate that can still open brings up its box.
+            let edge = walls::Edge::of(from, dir);
+            if self.phase == Phase::Playing
+                && let Some(i) = self
+                    .gates
+                    .iter()
+                    .position(|g| g.edge == edge && g.state == GateState::Closed)
+            {
+                self.knock(i);
+            }
             return;
         }
         let to = from.step(dir);
@@ -701,6 +935,11 @@ impl Game {
         self.nommer_secs = 0.0;
         self.legs.step();
         self.events.push(GameEvent::Moved);
+        self.take_power_up(to);
+        // In the bonus dash the Snarks stand still and harm no one.
+        if self.phase == Phase::BonusDash {
+            return;
+        }
         // A Snark that has leapt over `to` is caught there too.
         if let Some(s) = self
             .snarks
@@ -724,7 +963,7 @@ impl Game {
             self.events.push(GameEvent::CorrectEat);
             self.add_score(self.cfg.tuning.eat_points(self.level));
             if self.board.remaining() == 0 {
-                self.level_clear();
+                self.board_cleared();
             }
         } else {
             let text = rules::wrong_text(&slot.rule, &slot.value, slot.cell.badge.is_some());
@@ -758,6 +997,30 @@ impl Game {
         self.events.push(event);
     }
 
+    /// The last right answer is gone: the bonus dash if a power-up is
+    /// left to grab, else the level is clear.
+    fn board_cleared(&mut self) {
+        if self.items.is_empty() {
+            self.level_clear();
+            return;
+        }
+        self.board.walls.drop_all();
+        self.gate_box = None;
+        self.phase = Phase::BonusDash;
+        self.phase_secs = 0.0;
+        self.events.push(GameEvent::BonusDash);
+    }
+
+    /// The bonus dash runs: the Nommer walks, nothing else moves, and it
+    /// ends when its time is up or no power-up is left.
+    fn tick_dash(&mut self, dt: f32) {
+        self.tick_nommer(dt);
+        let dash = self.cfg.tuning.power_ups.dash_secs;
+        if self.timed_phase_done(dt, dash) || self.items.is_empty() {
+            self.level_clear();
+        }
+    }
+
     fn level_clear(&mut self) {
         self.board.clear_marks();
         self.board.clear_ghosts();
@@ -769,19 +1032,200 @@ impl Game {
         self.add_score(self.cfg.tuning.clear_bonus(self.level));
     }
 
+    /// The Nommer bumped shut gate `i`: up comes its box, the answers in
+    /// a fresh order.
+    fn knock(&mut self, i: usize) {
+        let mut order = self.gates[i].problem.choices.clone();
+        order.shuffle(&mut self.gate_play);
+        self.gate_box = Some(GateBox {
+            gate: i,
+            order,
+            secs: 0.0,
+        });
+        self.phase = Phase::Gate;
+        self.events.push(GameEvent::GateKnock);
+    }
+
+    /// Enter in the gate box: the answer showing is taken. Right, and the
+    /// gate opens for the rest of the level. Wrong, and a box says why;
+    /// the gate's next problem is a step up the ladder with more answers
+    /// to cycle through, or after the last try it seals. No life is lost.
+    fn answer_gate(&mut self) {
+        let Some(b) = self.gate_box.take() else {
+            self.phase = Phase::Playing;
+            return;
+        };
+        let tuning = &self.cfg.tuning;
+        let picked = b.order[b.showing(tuning.gates.cycle_secs)];
+        let gate = &mut self.gates[b.gate];
+        if picked == gate.problem.answer {
+            gate.state = GateState::Open;
+            self.board.walls.set_shut(gate.edge, false);
+            self.board.walls.find_cut_off(centre(&self.board));
+            self.events.push(GameEvent::GateOpened);
+            self.phase = Phase::Playing;
+            return;
+        }
+        let why = gate.problem.explain(picked);
+        gate.wrong += 1;
+        let left = tuning.gates.tries.saturating_sub(gate.wrong);
+        let text = if left == 0 {
+            gate.state = GateState::Sealed;
+            self.events.push(GameEvent::GateSealed);
+            format!("{why} The gate is sealed for this level.")
+        } else {
+            gate.problem = gate_problem(
+                gate.wrong,
+                tuning.gate_choices(gate.wrong),
+                &tuning.gates.ladder,
+                &mut self.gate_play,
+            );
+            self.events.push(GameEvent::GateMissed);
+            let tries = if left == 1 { "try" } else { "tries" };
+            format!("{why} The gate's next problem is harder. {left} {tries} left.")
+        };
+        self.phase = Phase::Explaining(text);
+    }
+
+    /// The Nommer stepped onto `cell`: it takes the power-up there, if
+    /// any. In the bonus dash each one also scores, and a Helper brings
+    /// no friend, since no right answer is left.
+    fn take_power_up(&mut self, cell: Pos) {
+        let Some(i) = self.items.iter().position(|it| it.cell == cell) else {
+            return;
+        };
+        let item = self.items.remove(i);
+        let p = &self.cfg.tuning.power_ups;
+        match item.kind {
+            PowerUp::Freeze => self.effects.freeze_secs = p.freeze_secs,
+            PowerUp::Peek => self.effects.peek_secs = p.peek_secs,
+            PowerUp::Shield => self.effects.shield = true,
+            PowerUp::Heart => self.lives = (self.lives + 1).min(self.cfg.tuning.lives.max),
+            PowerUp::Helper => {
+                if self.phase == Phase::Playing {
+                    self.helpers.push(Helper {
+                        pos: cell,
+                        motion: still(cell),
+                        elapsed: 0.0,
+                        frame: 0,
+                        left: item.badge.unwrap_or(0),
+                        leaving: false,
+                    });
+                }
+            }
+        }
+        self.events.push(GameEvent::PowerUp(item.kind));
+        if self.phase == Phase::BonusDash {
+            let points = p.dash_points_per_level * u64::from(self.level);
+            self.add_score(points);
+        }
+    }
+
+    /// Moves the Helpers' friends along. True if the board was cleared.
+    fn tick_helpers(&mut self, dt: f32) -> bool {
+        let step = self.cfg.tuning.power_ups.helper_step_secs;
+        let mut i = 0;
+        while i < self.helpers.len() {
+            let h = &mut self.helpers[i];
+            h.elapsed += dt;
+            if h.elapsed >= step {
+                h.elapsed -= step;
+                if h.leaving {
+                    self.helpers.remove(i);
+                    continue;
+                }
+                if self.step_helper(i) {
+                    return true;
+                }
+            }
+            let h = &mut self.helpers[i];
+            h.motion.progress = (h.elapsed / step).min(1.0);
+            i += 1;
+        }
+        false
+    }
+
+    /// One step of Helper friend `i`: on a right answer with some still
+    /// to eat, it stops and eats it, for no points; else it steps toward
+    /// the nearest right answer round the walls, or, with none left to
+    /// eat or none in reach, the nearest way off the board. True if the
+    /// board was cleared.
+    fn step_helper(&mut self, i: usize) -> bool {
+        let h = self.helpers[i];
+        let walls = &self.board.walls;
+        if h.left > 0 && self.board.get(h.pos).is_some_and(|s| s.cell.correct) {
+            self.board.eat_correct(h.pos);
+            let h = &mut self.helpers[i];
+            h.left -= 1;
+            h.motion = still(h.pos);
+            self.events.push(GameEvent::HelperAte);
+            if self.board.remaining() == 0 {
+                self.board_cleared();
+                return true;
+            }
+            return false;
+        }
+        let moves = walls.distances(h.pos);
+        let w = self.board.w;
+        let target = (h.left > 0)
+            .then(|| {
+                self.board
+                    .slots()
+                    .filter(|(_, s)| s.cell.correct)
+                    .filter_map(|(p, _)| Some((p, moves[(p.y * w + p.x) as usize]?)))
+                    .min_by_key(|(_, d)| *d)
+                    .map(|(p, _)| p)
+            })
+            .flatten();
+        let dir = match target {
+            Some(t) => walls.first_steps(h.pos, t).first().copied(),
+            None => walls.exit_steps(h.pos).first().copied(),
+        };
+        let h = &mut self.helpers[i];
+        if target.is_none() {
+            h.left = 0;
+        }
+        if let Some(d) = dir {
+            let to = h.pos.step(d);
+            h.motion = Motion {
+                from: h.pos,
+                to,
+                progress: 0.0,
+            };
+            h.pos = to;
+            h.frame ^= 1;
+            h.leaving = !walls.in_bounds(to);
+        }
+        false
+    }
+
     /// A Snark of `kind` showing the `badge` extra caught the Nommer. The
     /// Snarks leave; a Reviver, harmless, floats on, and armed cells keep
     /// their clocks.
+    /// With a shield up, the catch costs no life and uses the shield up;
+    /// the Snarks leave either way.
     fn caught(&mut self, kind: SnarkKind, badge: Option<Ability>) {
-        self.lives = self.lives.saturating_sub(1);
-        self.events.push(GameEvent::Caught);
+        let shielded = self.effects.shield;
+        if shielded {
+            self.effects.shield = false;
+            self.events.push(GameEvent::Shielded);
+        } else {
+            self.lives = self.lives.saturating_sub(1);
+            self.events.push(GameEvent::Caught);
+        }
         self.snarks.clear();
         self.warnings.clear();
         self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
-        self.phase = Phase::Explaining(rules::caught_text(kind, badge));
+        self.phase = Phase::Explaining(if shielded {
+            rules::shielded_text(kind)
+        } else {
+            rules::caught_text(kind, badge)
+        });
     }
 
-    fn tick_playing(&mut self, dt: f32) {
+    /// The Nommer slides into its cell, its legs linger and its chomp
+    /// runs down.
+    fn tick_nommer(&mut self, dt: f32) {
         if self.nommer.progress < 1.0 {
             self.nommer_secs += dt;
             let slide = self.cfg.tuning.timings.nommer_move_secs;
@@ -792,18 +1236,30 @@ impl Game {
                 .linger(dt, self.cfg.tuning.timings.legs_linger_secs);
         }
         self.chomp_secs = (self.chomp_secs - dt).max(0.0);
+    }
 
-        if self.tick_warnings(dt) || self.tick_snarks(dt) {
+    fn tick_playing(&mut self, dt: f32) {
+        self.tick_nommer(dt);
+
+        // A Freeze holds the Snarks, their warnings, the spawn clock, the
+        // hatches and the Reviver still.
+        let frozen = self.effects.freeze_secs > 0.0;
+        self.effects.tick(dt);
+        if !frozen {
+            if self.tick_warnings(dt) || self.tick_snarks(dt) {
+                return;
+            }
+            self.spawn_secs -= dt;
+            if self.spawn_secs <= 0.0 {
+                self.try_spawn();
+                self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
+            }
+            self.tick_hatches(dt);
+            self.tick_reviver(dt);
+        }
+        if self.tick_helpers(dt) {
             return;
         }
-
-        self.spawn_secs -= dt;
-        if self.spawn_secs <= 0.0 {
-            self.try_spawn();
-            self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
-        }
-        self.tick_hatches(dt);
-        self.tick_reviver(dt);
         // Last, so the gaze sees any value a Scrambler changed this frame.
         if self.cfg.hints && self.nommer.progress >= 1.0 {
             let at = self.nommer_pos();
@@ -909,7 +1365,7 @@ impl Game {
             // The wrong number that was to hatch is gone.
             self.hatches.retain(|h| h.cell != left);
             if self.board.remaining() == 0 {
-                self.level_clear();
+                self.board_cleared();
                 return true;
             }
         }
@@ -1044,8 +1500,14 @@ impl Game {
             entries.push((Pos { x: 0, y }, Dir::Left));
             entries.push((Pos { x: w - 1, y }, Dir::Right));
         }
-        entries
-            .retain(|(cell, _)| *cell != nommer && self.warnings.iter().all(|w| w.cell != *cell));
+        // Never into a pocket still shut away.
+        let walls = &self.board.walls;
+        entries.retain(|(cell, _)| {
+            *cell != nommer
+                && self.warnings.iter().all(|w| w.cell != *cell)
+                && !walls.cut_off(*cell)
+        });
+
         let Some(&(cell, edge)) = entries.choose(&mut self.rng) else {
             return;
         };
@@ -1093,6 +1555,15 @@ fn deal_walls(board: &Board, level: u32, tuning: &Tuning, rng: &mut StdRng) -> W
     let none = Walls::none(board.w, board.h);
     let count = tuning.wall_count(level, none.inner_edges().len());
     Walls::generate(board.w, board.h, count, rng)
+}
+
+/// The board's main part starts here: the Nommer's cell at the start of
+/// each level, which no pocket ever takes.
+fn centre(board: &Board) -> Pos {
+    Pos {
+        x: board.w / 2,
+        y: board.h / 2,
+    }
 }
 
 fn still(p: Pos) -> Motion {

@@ -17,7 +17,7 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::bigtext::big_lines;
 use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup};
-use crate::game::{Game, Mode, Phase, Rule};
+use crate::game::{Effects, Game, GateBoxView, Mode, Phase, Rule};
 use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
 use crate::gfx::scheme;
 use crate::gfx::{BoardLayout, BoardWidget, Logo, Palette, ROWS_ABOVE, ROWS_BELOW};
@@ -37,6 +37,11 @@ pub struct PlayInfo {
     /// What the status line says about sound, e.g. "music off". `None`
     /// when everything is on.
     pub sound_note: Option<&'static str>,
+    /// Freeze, Peek and Shield, which the message line shows while they
+    /// last.
+    pub effects: Effects,
+    /// Seconds left in the bonus dash, which the rule line counts down.
+    pub dash_left: Option<f32>,
 }
 
 impl PlayInfo {
@@ -49,6 +54,8 @@ impl PlayInfo {
             rules: game.rules().to_vec(),
             remaining: game.remaining(),
             sound_note,
+            effects: game.effects(),
+            dash_left: game.dash_left(),
         }
     }
 }
@@ -60,6 +67,8 @@ pub enum Overlay {
     LevelIntro,
     Paused,
     Explaining(String),
+    /// The gate box: its problem and the answer showing.
+    Gate(GateBoxView),
     LevelClear,
     Intermission,
     /// `name` is `Some` while the player types a name for the top ten.
@@ -69,9 +78,21 @@ pub enum Overlay {
 }
 
 impl Overlay {
+    /// The overlay for `game`'s phase: [`Overlay::from_phase`], and the
+    /// gate box with what it shows.
+    pub fn from_game(game: &Game, name: Option<&str>) -> Overlay {
+        match game.gate_box() {
+            Some(gate) if *game.phase() == Phase::Gate => Overlay::Gate(gate),
+            _ => Overlay::from_phase(game.phase(), name),
+        }
+    }
+
+    /// The overlay for a phase that needs nothing more than its own data;
+    /// the gate box needs the game ([`Overlay::from_game`]), so here it is
+    /// none.
     pub fn from_phase(phase: &Phase, name: Option<&str>) -> Overlay {
         match phase {
-            Phase::Playing => Overlay::None,
+            Phase::Playing | Phase::BonusDash | Phase::Gate => Overlay::None,
             Phase::LevelIntro => Overlay::LevelIntro,
             Phase::Paused => Overlay::Paused,
             Phase::Explaining(text) => Overlay::Explaining(text.clone()),
@@ -145,7 +166,7 @@ pub struct PlayCtx<'a> {
 /// Draw the whole play screen for a live game.
 pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
     let info = PlayInfo::from_game(game, ctx.sound_note);
-    let overlay = Overlay::from_phase(game.phase(), ctx.name_entry);
+    let overlay = Overlay::from_game(game, ctx.name_entry);
     let board = BoardWidget {
         game,
         layout: ctx.layout,
@@ -209,7 +230,18 @@ pub fn render_parts(
         frame.render(outer, buf);
     }
     render_status(rects.status, buf, info, st);
-    let rule_line = legend::line(&info.rules, rects.rule.width.into(), palette, st);
+    // In the bonus dash the board is cleared, so the rule line counts the
+    // dash down instead.
+    let rule_line = match info.dash_left {
+        Some(secs) => Line::styled(
+            format!(
+                "BONUS DASH! {} s to grab the power-ups!",
+                secs.ceil() as u32
+            ),
+            st.title,
+        ),
+        None => legend::line(&info.rules, rects.rule.width.into(), palette, st),
+    };
     centered_lines(rects.rule, buf, vec![rule_line]);
     board.render(rects.board, buf);
     render_message(rects.message, buf, info, notice, st);
@@ -262,13 +294,41 @@ fn render_message(
 ) {
     let line = match notice {
         Some(text) => Line::styled(text.to_string(), st.accent),
-        None => match info.remaining {
-            0 => Line::styled("All done!", st.good),
-            1 => Line::styled("1 more to eat!", st.good),
-            n => Line::styled(format!("{n} left to eat"), st.text),
-        },
+        None => {
+            let mut spans = vec![match (info.dash_left, info.remaining) {
+                (Some(_), _) => Span::styled("The walls are down!", st.good),
+                (None, 0) => Span::styled("All done!", st.good),
+                (None, 1) => Span::styled("1 more to eat!", st.good),
+                (None, n) => Span::styled(format!("{n} left to eat"), st.text),
+            }];
+            spans.extend(effect_spans(&info.effects, st));
+            Line::from(spans)
+        }
     };
     centered_lines(area, buf, vec![line.centered()]);
+}
+
+/// The power-ups in play, for the message line: each Freeze and Peek
+/// with its seconds left, and a Shield while it waits for a catch.
+fn effect_spans(e: &Effects, st: &UiStyle) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut add = |text: String, style| {
+        out.push(Span::styled("  ·  ", st.dim));
+        out.push(Span::styled(text, style));
+    };
+    if e.freeze_secs > 0.0 {
+        add(
+            format!("Freeze {} s", e.freeze_secs.ceil() as u32),
+            st.accent,
+        );
+    }
+    if e.peek_secs > 0.0 {
+        add(format!("Peek {} s", e.peek_secs.ceil() as u32), st.good);
+    }
+    if e.shield {
+        add("Shield up".to_string(), st.title);
+    }
+    out
 }
 
 /// Cheerful lines for the intermission, picked by level.
@@ -337,8 +397,10 @@ fn render_overlay(
                 .wrap(Wrap { trim: true })
                 .render(inner, buf);
         }
+        Overlay::Gate(gate) => render_gate_box(board, buf, gate, st),
         Overlay::LevelClear => {
             let inner = popup(board, buf, 40, 8, "", st);
+
             let mut lines = big_lines("CLEAR!", st.good);
             lines.push(Line::raw(""));
             lines.push(Line::styled(
@@ -406,6 +468,64 @@ fn render_overlay(
     }
 }
 
+/// Width of the bar under a gate box's answer that runs down while the
+/// answer shows.
+const GATE_BAR: usize = 16;
+
+/// The gate box: the problem, the answer showing in big digits with a
+/// bar that runs down until the next one, a dot for each answer in the
+/// cycle, the keys, and the tries the gate has left.
+fn render_gate_box(board: Rect, buf: &mut Buffer, gate: &GateBoxView, st: &UiStyle) {
+    let inner = popup(board, buf, 36, 13, "Gate", st);
+    let left = ((1.0 - gate.progress) * GATE_BAR as f32).ceil() as usize;
+    let bar = format!(
+        "{}{}",
+        "━".repeat(left.min(GATE_BAR)),
+        " ".repeat(GATE_BAR - left.min(GATE_BAR))
+    );
+    let dots: Vec<Span> = (0..gate.count)
+        .map(|i| {
+            if i == gate.index {
+                Span::styled("● ", st.title)
+            } else {
+                Span::styled("· ", st.dim)
+            }
+        })
+        .collect();
+    let tries = match gate.tries_left {
+        1 => "Last try! A wrong answer seals the gate.".to_string(),
+        n => format!("{n} tries before it seals."),
+    };
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("What is ", st.text),
+            Span::styled(gate.problem.clone(), st.title),
+            Span::styled(" ?", st.text),
+        ]),
+        Line::raw(""),
+    ];
+    lines.extend(big_lines(&gate.showing.to_string(), st.good));
+    lines.push(Line::styled(bar, st.accent));
+    lines.push(Line::from(dots));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![
+        Span::styled("Enter", st.accent),
+        Span::styled(" takes this one  ·  ", st.text),
+        Span::styled("Esc", st.accent),
+        Span::styled(" backs off", st.text),
+    ]));
+    lines.push(Line::styled(tries, st.dim));
+    centered_lines(
+        Rect {
+            y: inner.y + 1,
+            height: inner.height.saturating_sub(1),
+            ..inner
+        },
+        buf,
+        lines,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,6 +548,8 @@ mod tests {
             rules: vec![Rule::MultiplesOf(7)],
             remaining: 6,
             sound_note: None,
+            effects: Effects::default(),
+            dash_left: None,
         }
     }
 

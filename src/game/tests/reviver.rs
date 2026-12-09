@@ -238,6 +238,8 @@ fn the_reviver_is_dropped_when_the_level_clears() {
         .map(|(p, _)| p)
         .unwrap();
     put_nommer(&mut g, last);
+    // No power-up is left to grab, so no bonus dash first.
+    g.items.clear();
     g.handle(Action::Eat);
     assert_eq!(g.phase(), &Phase::LevelClear);
     assert_eq!(g.reviver(), None);

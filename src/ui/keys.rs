@@ -101,13 +101,28 @@ pub fn play_input(key: &KeyEvent, playing: bool) -> Option<PlayInput> {
     }
 }
 
+/// While the gate box is up, Esc and Q close it, with no try, instead of
+/// asking to quit.
+pub fn gate_back(phase: &Phase, input: Option<PlayInput>) -> Option<PlayInput> {
+    match (phase, input) {
+        (Phase::Gate, Some(PlayInput::Quit)) => Some(PlayInput::Game(Action::Back)),
+        _ => input,
+    }
+}
+
 /// Filter an action by phase, so the game only sees what makes sense now:
 /// moves and eats only while playing, `Continue` only with an overlay up.
-/// While paused, Space/Enter (`Continue`) also resume.
+/// While paused, Space/Enter (`Continue`) also resume. In the gate box
+/// `Continue` takes the answer showing and `Back` closes it; in the bonus
+/// dash only moves count.
 pub fn route_action(phase: &Phase, action: Action) -> Option<Action> {
     match (phase, action) {
-        (Phase::Playing, Action::Continue) => None,
+        (Phase::Playing, Action::Continue | Action::Back) => None,
         (Phase::Playing, a) => Some(a),
+        (Phase::Gate, Action::Back) => Some(Action::Back),
+        (Phase::BonusDash, Action::Move(d)) => Some(Action::Move(d)),
+        (Phase::BonusDash, _) => None,
+
         (Phase::Paused, Action::TogglePause | Action::Continue) => Some(Action::TogglePause),
         (Phase::Paused, _) => None,
         (Phase::GameOver, _) => None,
@@ -317,6 +332,30 @@ mod tests {
             assert_eq!(route_action(&phase, TogglePause), None, "{phase:?}");
         }
         assert_eq!(route_action(&Phase::GameOver, Continue), None);
+    }
+
+    /// In the gate box Enter takes the answer showing and Esc or Q backs
+    /// off, with no quit question; elsewhere Esc still asks to quit. In
+    /// the bonus dash only moves count.
+    #[test]
+    fn gate_box_and_dash_keys() {
+        use Action::*;
+        let up = Move(Dir::Up);
+        let esc = play_input(&key(KeyCode::Esc), false);
+        let back = Some(PlayInput::Game(Back));
+        assert_eq!(gate_back(&Phase::Gate, esc), back);
+        assert_eq!(gate_back(&Phase::Gate, play_input(&ch('q'), false)), back);
+        assert_eq!(gate_back(&Phase::Playing, esc), Some(PlayInput::Quit));
+        let enter = play_input(&key(KeyCode::Enter), false);
+        assert_eq!(gate_back(&Phase::Gate, enter), enter);
+        assert_eq!(route_action(&Phase::Gate, Continue), Some(Continue));
+        assert_eq!(route_action(&Phase::Gate, Back), Some(Back));
+        assert_eq!(route_action(&Phase::Gate, up), None);
+        assert_eq!(route_action(&Phase::Playing, Back), None);
+        assert_eq!(route_action(&Phase::BonusDash, up), Some(up));
+        for a in [Eat, Continue, TogglePause, ToggleMark, Back] {
+            assert_eq!(route_action(&Phase::BonusDash, a), None, "{a:?}");
+        }
     }
 
     #[test]

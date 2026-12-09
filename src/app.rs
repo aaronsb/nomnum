@@ -87,6 +87,11 @@ pub fn sfx_for(event: GameEvent) -> Option<Sfx> {
         GameEvent::ExtraLife => Sfx::ExtraLife,
         GameEvent::Intermission => Sfx::Intermission,
         GameEvent::GameOver => return None,
+        GameEvent::GateKnock => Sfx::Move,
+        GameEvent::GateOpened | GameEvent::HelperAte => Sfx::Correct,
+        GameEvent::GateMissed | GameEvent::GateSealed => Sfx::Wrong,
+        GameEvent::PowerUp(_) | GameEvent::BonusDash => Sfx::ExtraLife,
+        GameEvent::Shielded => Sfx::Warning,
     })
 }
 
@@ -420,20 +425,23 @@ impl App {
                     return MusicState::OFF;
                 }
                 // Hold the music while play is frozen: paused, reading an
-                // explanation, the level-clear and intermission jingles,
-                // the quit confirm, or a too-small window. Only the
-                // explanation plays a cue of its own over the held music.
+                // explanation or a gate's problem, the level-clear and
+                // intermission jingles, the quit confirm, or a too-small
+                // window. Only the explanation plays a cue of its own over
+                // the held music. The bonus dash hurries.
                 let held = self.confirm.is_some()
                     || play.too_small
                     || matches!(
                         phase,
                         Phase::Paused
                             | Phase::Explaining(_)
+                            | Phase::Gate
                             | Phase::LevelClear
                             | Phase::Intermission
                     );
-                let hurry =
-                    *phase == Phase::Playing && play.game.tuning().hurry(play.game.remaining());
+                let hurry = *phase == Phase::BonusDash
+                    || (*phase == Phase::Playing
+                        && play.game.tuning().hurry(play.game.remaining()));
                 MusicState {
                     // A new level is a new track, so its music starts
                     // afresh with a tune.
@@ -699,7 +707,7 @@ impl App {
         }
 
         let playing = *play.game.phase() == Phase::Playing;
-        match keys::play_input(&key, playing) {
+        match keys::gate_back(play.game.phase(), keys::play_input(&key, playing)) {
             Some(PlayInput::Quit) => self.confirm = Some(Confirm::ToMenu),
             Some(PlayInput::ToggleMusic) => {
                 self.config.music = !self.config.music;
@@ -938,7 +946,19 @@ mod tests {
             (GameEvent::Marked, Some(Sfx::Move)),
             (GameEvent::Unmarked, Some(Sfx::Move)),
             (GameEvent::Hatched, Some(Sfx::Warning)),
+            (GameEvent::GateKnock, Some(Sfx::Move)),
+            (GameEvent::GateOpened, Some(Sfx::Correct)),
+            (GameEvent::GateMissed, Some(Sfx::Wrong)),
+            (GameEvent::GateSealed, Some(Sfx::Wrong)),
+            (
+                GameEvent::PowerUp(crate::game::PowerUp::Heart),
+                Some(Sfx::ExtraLife),
+            ),
+            (GameEvent::Shielded, Some(Sfx::Warning)),
+            (GameEvent::HelperAte, Some(Sfx::Correct)),
+            (GameEvent::BonusDash, Some(Sfx::ExtraLife)),
         ];
+
         for (event, sfx) in cases {
             assert_eq!(sfx_for(event), sfx, "{event:?}");
         }
