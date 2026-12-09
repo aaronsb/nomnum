@@ -1,5 +1,6 @@
 //! Snarks: where each kind steps next.
 
+use nomnum_tuning::Tuning;
 use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
@@ -40,12 +41,13 @@ impl Pos {
 
 impl SnarkKind {
     /// The level at which this kind first appears.
-    pub(crate) fn first_level(self) -> u32 {
+    pub(crate) fn first_level(self, tuning: &Tuning) -> u32 {
+        let t = &tuning.snarks;
         match self {
-            SnarkKind::Drifter => 1,
-            SnarkKind::Hopper => 2,
-            SnarkKind::Stalker => 3,
-            SnarkKind::Scrambler => 4,
+            SnarkKind::Drifter => t.drifter_level,
+            SnarkKind::Hopper => t.hopper_level,
+            SnarkKind::Stalker => t.stalker_level,
+            SnarkKind::Scrambler => t.scrambler_level,
         }
     }
 
@@ -63,6 +65,7 @@ pub(crate) struct Surroundings<'a> {
     pub h: i32,
     pub nommer: Pos,
     pub others: &'a [Pos],
+    pub tuning: &'a Tuning,
 }
 
 impl Surroundings<'_> {
@@ -98,17 +101,19 @@ impl Snark {
         cell: Pos,
         edge: Dir,
         base_step: f32,
+        tuning: &Tuning,
         rng: &mut StdRng,
     ) -> Snark {
+        let t = &tuning.snarks;
         let step_secs = match kind {
-            SnarkKind::Stalker => base_step * 1.4,
+            SnarkKind::Stalker => base_step * t.stalker_step_factor,
             _ => base_step,
         };
         let moves_left = match kind {
             SnarkKind::Drifter => 0,
-            SnarkKind::Hopper => rng.random_range(8..=12),
-            SnarkKind::Stalker => rng.random_range(14..=20),
-            SnarkKind::Scrambler => rng.random_range(12..=18),
+            SnarkKind::Hopper => rng.random_range(t.hopper_moves.range()),
+            SnarkKind::Stalker => rng.random_range(t.stalker_moves.range()),
+            SnarkKind::Scrambler => rng.random_range(t.scrambler_moves.range()),
         };
         Snark {
             kind,
@@ -160,7 +165,7 @@ impl Snark {
         }
         self.moves_left -= 1;
         if self.kind == SnarkKind::Stalker
-            && rng.random_bool(0.8)
+            && rng.random_bool(s.tuning.snarks.stalker_chase_chance)
             && let Some(p) = self.toward(s.nommer, rng)
         {
             return p;

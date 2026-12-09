@@ -1144,11 +1144,20 @@ dependencies = [
  "color-eyre",
  "cpal",
  "directories",
+ "nomnum-tuning",
  "rand 0.10.4",
  "ratatui",
  "rtrb",
  "serde",
  "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "nomnum-tuning"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "toml",
 ]
 

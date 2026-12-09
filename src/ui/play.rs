@@ -411,6 +411,7 @@ mod tests {
             seed: 7,
             grid_w: LAYOUT.grid_w,
             grid_h: LAYOUT.grid_h,
+            tuning: nomnum_tuning::Tuning::default(),
         });
         game.handle(Action::Continue); // past the level intro
         let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use nomnum_tuning::Tuning;
 use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -35,18 +36,26 @@ pub(crate) struct Board {
     slots: Vec<Option<Slot>>,
 }
 
-/// How many cells of `n` fit the rule: about 40%, never fewer than 7 per 30.
-pub(crate) fn correct_count(n: usize, rng: &mut StdRng) -> usize {
-    let floor = (7 * n).div_ceil(30);
-    let share = (n as f64 * rng.random_range(0.36..=0.44)).round() as usize;
+/// How many cells of `n` fit the rule: the tuning's share, never fewer
+/// than its minimum.
+pub(crate) fn correct_count(n: usize, tuning: &Tuning, rng: &mut StdRng) -> usize {
+    let floor = tuning.min_correct(n);
+    let share = (n as f64 * rng.random_range(tuning.board.correct_share.range())).round() as usize;
     share.max(floor).min(n)
 }
 
 impl Board {
-    pub(crate) fn generate(rule: &Rule, level: u32, w: i32, h: i32, rng: &mut StdRng) -> Board {
+    pub(crate) fn generate(
+        rule: &Rule,
+        level: u32,
+        w: i32,
+        h: i32,
+        tuning: &Tuning,
+        rng: &mut StdRng,
+    ) -> Board {
         let n = (w * h) as usize;
         let mut flags = vec![false; n];
-        for f in flags.iter_mut().take(correct_count(n, rng)) {
+        for f in flags.iter_mut().take(correct_count(n, tuning, rng)) {
             *f = true;
         }
         flags.shuffle(rng);
@@ -56,12 +65,12 @@ impl Board {
             .into_iter()
             .map(|correct| {
                 // Prefer labels not already on the board.
-                let mut value = rule.gen_value(level, correct, rng);
+                let mut value = rule.gen_value(level, correct, tuning, rng);
                 for _ in 0..8 {
                     if !used.contains(&value.label()) {
                         break;
                     }
-                    value = rule.gen_value(level, correct, rng);
+                    value = rule.gen_value(level, correct, tuning, rng);
                 }
                 used.insert(value.label());
                 Some(Slot::new(rule, value))

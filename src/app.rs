@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use color_eyre::Result;
+use nomnum_tuning::Tuning;
 use ratatui::DefaultTerminal;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
@@ -47,9 +48,6 @@ pub enum Outcome {
     /// The player said the sextant test looked wrong: print the font note.
     NoSextants,
 }
-
-/// Correct cells left when the music switches to Hurry.
-const HURRY_AT: usize = 3;
 
 /// What the background music is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,8 +408,8 @@ impl App {
                             | Phase::LevelClear
                             | Phase::Intermission
                     );
-                let left = play.game.remaining();
-                let hurry = *phase == Phase::Playing && (1..=HURRY_AT).contains(&left);
+                let hurry =
+                    *phase == Phase::Playing && play.game.tuning().hurry(play.game.remaining());
                 MusicState {
                     track: Some(Track::Play((play.game.level().saturating_sub(1) % 3) as u8)),
                     paused: held,
@@ -483,6 +481,7 @@ impl App {
             seed: self.cli.seed.unwrap_or_else(time_seed),
             grid_w: layout.grid_w,
             grid_h: layout.grid_h,
+            tuning: Tuning::default(),
         });
         Screen::Play(Box::new(Play {
             game,
