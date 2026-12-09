@@ -383,6 +383,11 @@ impl Game {
     pub fn cell(&self, pos: Pos) -> Option<&Cell> {
         self.board.get(pos).map(|s| &s.cell)
     }
+    /// The label of the right answer eaten from `pos`, drawn as a faint
+    /// ghost until the level clears.
+    pub fn ghost(&self, pos: Pos) -> Option<&str> {
+        self.board.ghost_at(pos)
+    }
     /// The cross on the number at `pos`, if it has one.
     pub fn mark(&self, pos: Pos) -> Option<Mark> {
         self.board.get(pos).and_then(|s| s.mark)
@@ -514,7 +519,7 @@ impl Game {
         self.chomp_secs = self.cfg.tuning.timings.chomp_secs;
         self.gaze.restart(&self.cfg.tuning);
         if slot.cell.correct {
-            self.board.take(pos);
+            self.board.eat_correct(pos);
             self.events.push(GameEvent::CorrectEat);
             self.add_score(self.cfg.tuning.eat_points(self.level));
             if self.board.remaining() == 0 {
@@ -547,6 +552,7 @@ impl Game {
 
     fn level_clear(&mut self) {
         self.board.clear_marks();
+        self.board.clear_ghosts();
         self.phase = Phase::LevelClear;
         self.phase_secs = 0.0;
         self.events.push(GameEvent::LevelClear);
