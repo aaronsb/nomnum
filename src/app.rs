@@ -161,11 +161,13 @@ fn time_seed() -> u64 {
 /// A game in progress, through to the game-over screen.
 struct Play {
     game: Game,
-    /// The game's seed; each level's music is seeded from it and the
-    /// level number.
-    music_seed: u64,
+    /// The game's seed; each level's music and border motif are picked
+    /// from it and the level number.
+    seed: u64,
     /// The board's size, fixed when the game started.
     layout: BoardLayout,
+    /// The board may have a border: it is the Normal size.
+    bordered: bool,
     /// The game reached `GameOver`; input now goes to the name entry.
     over: bool,
     /// The name being typed, when the score made the top ten.
@@ -436,7 +438,7 @@ impl App {
                     // A new level is a new track, so its music starts
                     // afresh with a tune.
                     track: Some(Track::Play(
-                        play.music_seed ^ u64::from(play.game.level()).wrapping_mul(LEVEL_MIX),
+                        play.seed ^ u64::from(play.game.level()).wrapping_mul(LEVEL_MIX),
                     )),
                     paused: held,
                     intensity: if hurry {
@@ -519,8 +521,9 @@ impl App {
         });
         Screen::Play(Box::new(Play {
             game,
-            music_seed: seed,
+            seed,
             layout,
+            bordered: self.config.board == BoardSize::Normal,
             over: false,
             name: None,
             too_small: false,
@@ -882,6 +885,7 @@ impl App {
                     palette: &self.palette,
                     time,
                     smooth,
+                    border_seed: play.bordered.then_some(play.seed),
                     sound_note: self.sound_note(),
                     notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
                     name_entry: play.name.as_deref(),
