@@ -914,8 +914,9 @@ mod tests {
         }
     }
 
-    /// `new_game` lays the board out from the setting, whichever way the
-    /// game starts (the menu, or `--mode` straight from the startup check).
+    /// `board_layout`, which `new_game` calls with the board-size setting
+    /// on every start (the menu, or `--mode` straight from the startup
+    /// check), gives the fixed normal grid or the fitted one.
     #[test]
     fn new_games_follow_the_board_size_setting() {
         let t = Tuning::default();

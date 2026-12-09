@@ -57,8 +57,12 @@ impl Gaze {
     }
 
     /// Which way the eyes look from `at`, or `None` for straight ahead.
-    pub(crate) fn dir(&self, at: Pos) -> Option<Dir> {
-        self.target.map(|t| look(at, t))
+    /// A target that is no longer a right answer (a Scrambler rewrote it,
+    /// possibly in the step that cleared the level) is never looked at.
+    pub(crate) fn dir(&self, at: Pos, board: &Board) -> Option<Dir> {
+        self.target
+            .filter(|t| board.get(*t).is_some_and(|s| s.cell.correct))
+            .map(|t| look(at, t))
     }
 }
 

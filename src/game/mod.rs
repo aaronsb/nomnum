@@ -247,6 +247,7 @@ pub struct Game {
 
 impl Game {
     pub fn new(cfg: GameConfig) -> Self {
+        debug_assert_eq!(cfg.tuning.validate(), Ok(()), "unplayable tuning");
         let cfg = GameConfig {
             start_level: cfg.start_level.max(1),
             grid_w: cfg.grid_w.max(1),
@@ -421,7 +422,7 @@ impl Game {
         if !self.cfg.hints {
             return None;
         }
-        self.gaze.dir(self.nommer_pos())
+        self.gaze.dir(self.nommer_pos(), &self.board)
     }
     pub fn snarks(&self) -> Vec<SnarkView> {
         self.snarks.iter().map(Snark::view).collect()
