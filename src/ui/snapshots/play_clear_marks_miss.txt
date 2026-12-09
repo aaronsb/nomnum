@@ -1,0 +1,24 @@
+          Level 3   Score 1250  ×1.0 (0 ✗, 1 miss)   Multiples   ♥ ♥ ♥
+                                ×7 MULTIPLES OF 7
+          ┌board─────────────────────────────────────────────────────┐
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │      ╭────────────────────────────────────────────╮      │
+          │      │            █▀▀ █   █▀▀ █▀█ █▀█ █           │      │
+          │      │            █   █   █▀  █▀█ █▀▄ ▀           │      │
+          │      │            ▀▀▀ ▀▀▀ ▀▀▀ ▀ ▀ ▀ ▀ ▀           │      │
+          │      │                                            │      │
+          │      │        Level 3 done. Great nomming!        │      │
+          │      │ Marks bonus: 6 wrong answers found, 1 miss │      │
+          │      │       +42 points from the multiplier       │      │
+          │      │                                            │      │
+          │      ╰────────────────────────────────────────────╯      │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          └──────────────────────────────────────────────────────────┘
+                                  6 left to eat
+ Arrows move  ·  Space eat  ·  X cross out  ·  P pause  ·  M/N sound  ·  Q menu

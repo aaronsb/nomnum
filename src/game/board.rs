@@ -261,6 +261,23 @@ impl Board {
         }
     }
 
+    /// The player's own crosses ([`Mark::Guess`]) on the board, and how
+    /// many of them sit on wrong numbers. A proven cross is the game's,
+    /// not the player's, so neither count holds it. A wrong cell at one
+    /// of `eaten` was found by eating it, not by deducing it: it counts
+    /// among the crosses but not among the wrong ones.
+    pub(crate) fn guesses(&self, eaten: &[Pos]) -> (u32, u32) {
+        let mut own = 0;
+        let mut wrong = 0;
+        for (p, slot) in self.slots() {
+            if slot.mark == Some(Mark::Guess) {
+                own += 1;
+                wrong += u32::from(!slot.cell.correct && !eaten.contains(&p));
+            }
+        }
+        (own, wrong)
+    }
+
     /// Correct cells still on the board.
     pub(crate) fn remaining(&self) -> usize {
         self.slots

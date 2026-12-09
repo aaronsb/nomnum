@@ -46,7 +46,7 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
         ]),
         Line::from(vec![
             key("X"),
-            t(": cross out a number you think is wrong."),
+            t(": cross out wrong answers for a score multiplier; a right one costs."),
         ]),
         Line::from(t("Eat every number that fits the rule to clear the level.")),
         Line::from(t(
@@ -142,6 +142,7 @@ mod tests {
             "↺ un-eats",
             "Gates",
             "power-up",
+            "cross out wrong answers for a score multiplier; a right one costs",
         ] {
             assert!(text.contains(needle), "{needle}\n{text}");
         }

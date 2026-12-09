@@ -20,6 +20,7 @@ fn info() -> PlayInfo {
         sound_note: None,
         effects: Default::default(),
         dash_left: None,
+        marks: Default::default(),
     }
 }
 

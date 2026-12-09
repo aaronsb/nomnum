@@ -18,7 +18,7 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::bigtext::big_lines;
 use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup, shadow};
-use crate::game::{Effects, Game, GateBoxView, Mode, Phase, Rule};
+use crate::game::{Effects, Game, GateBoxView, MarkBonus, Mode, Phase, Rule};
 use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
 use crate::gfx::scheme;
 use crate::gfx::{BoardLayout, BoardWidget, Logo, Palette, ROWS_ABOVE, ROWS_BELOW};
@@ -43,6 +43,10 @@ pub struct PlayInfo {
     pub effects: Effects,
     /// Seconds left in the bonus dash, which the rule line counts down.
     pub dash_left: Option<f32>,
+    /// The marks bonus: the status line shows the multiplier and the
+    /// honest count while the player has a cross of their own on the
+    /// board, and the level-clear box what it found and earned.
+    pub marks: MarkBonus,
 }
 
 impl PlayInfo {
@@ -57,6 +61,7 @@ impl PlayInfo {
             sound_note,
             effects: game.effects(),
             dash_left: game.dash_left(),
+            marks: game.mark_bonus(),
         }
     }
 }
@@ -295,21 +300,39 @@ fn footer<'a>(info: &PlayInfo, overlay: &Overlay, st: &UiStyle) -> Line<'a> {
 }
 
 fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
-    let left = Line::from(vec![
+    let mut left = vec![
         Span::styled("Level ", st.dim),
         Span::styled(info.level.to_string(), st.title),
         Span::styled("   Score ", st.dim),
         Span::styled(info.score.to_string(), st.title),
-        Span::styled(format!("   {}", info.mode.name()), st.dim),
-    ]);
-    Paragraph::new(left).render(area, buf);
+    ];
+    let bonus = marks::bonus_spans(&info.marks, st);
+    let mut mode = Some(Span::styled(format!("   {}", info.mode.name()), st.dim));
+    let mut note = info
+        .sound_note
+        .map(|note| Span::styled(format!("{note}   "), st.dim));
+    let hearts = Span::styled(
+        "♥ ".repeat(info.lives as usize).trim_end().to_string(),
+        st.heart,
+    );
 
-    let mut right = Vec::new();
-    if let Some(note) = info.sound_note {
-        right.push(Span::styled(format!("{note}   "), st.dim));
+    // The line may not have room for all of it: the mode's name gives way
+    // first, since the rule line under it names the rule, and then the
+    // sound note. Level, score, the marks bonus and hearts always stay.
+    let spans = |opt: &Option<Span>| opt.as_ref().map_or(0, Span::width);
+    let fixed: usize =
+        left.iter().chain(&bonus).map(Span::width).sum::<usize>() + hearts.width() + 2;
+    let room = usize::from(area.width);
+    if fixed + spans(&mode) + spans(&note) > room {
+        mode = None;
     }
-    let hearts = "♥ ".repeat(info.lives as usize);
-    right.push(Span::styled(hearts.trim_end().to_string(), st.heart));
+    if fixed + spans(&note) > room {
+        note = None;
+    }
+    left.extend(bonus);
+    left.extend(mode);
+    Paragraph::new(Line::from(left)).render(area, buf);
+    let right: Vec<Span> = note.into_iter().chain([hearts]).collect();
     Paragraph::new(Line::from(right).right_aligned()).render(area, buf);
 }
 
@@ -404,13 +427,15 @@ fn render_overlay(
         }
         Overlay::Gate(gate) => gate::render_gate_box(board, buf, gate, st),
         Overlay::LevelClear => {
-            let inner = popup(board, buf, 40, 8, "", st);
             let mut lines = big_lines("CLEAR!", st.good);
             lines.push(Line::raw(""));
             lines.push(Line::styled(
                 format!("Level {} done. Great nomming!", info.level),
                 st.text,
             ));
+            lines.extend(marks::marks_lines(&info.marks, st));
+            let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
+            let inner = popup(board, buf, wide.max(40), 3 + lines.len() as u16, "", st);
             centered_lines(inner, buf, lines);
         }
         Overlay::Intermission => {
@@ -473,7 +498,7 @@ fn render_overlay(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::gfx::Theme;
     use crate::ui::bigtext;
@@ -496,6 +521,7 @@ mod tests {
             sound_note: None,
             effects: Effects::default(),
             dash_left: None,
+            marks: MarkBonus::default(),
         }
     }
 
@@ -950,6 +976,9 @@ mod tests {
 
 #[path = "play_gate.rs"]
 mod gate;
+
+#[path = "play_marks.rs"]
+mod marks;
 
 #[cfg(test)]
 #[path = "play_shadow_tests.rs"]
