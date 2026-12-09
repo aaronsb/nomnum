@@ -26,7 +26,7 @@ pub fn render_banner(
         width: area.width,
         ..play_rects(area, layout, bordered).hints
     };
-    buf.set_style(row, st.base);
+    // Blank the hints but keep each cell's background, the screen's own.
     for x in row.left()..row.right() {
         buf[(x, row.y)].set_symbol(" ");
     }
