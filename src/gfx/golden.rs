@@ -112,6 +112,14 @@ fn board_with_smoothing_off_matches_golden() {
     check("board", &board(false));
 }
 
+/// The same board with smoothing on, its Nommer at rest with its legs
+/// tucked away. Captured before the Nommer had legs, so it pins that a
+/// resting Nommer still draws exactly as it did.
+#[test]
+fn board_with_smoothing_on_matches_golden() {
+    check("board_smooth", &board(true));
+}
+
 #[test]
 fn logo_matches_golden() {
     // The logo never smooths, whatever the setting.

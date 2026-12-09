@@ -17,7 +17,7 @@ use super::packer::SEXTANTS;
 use super::palette::{ColorDepth, Palette, Theme};
 use super::scene::{Scene, SceneWidget};
 use super::sprites::SNARK_KINDS;
-use crate::game::{Motion, Pos, SnarkKind, SnarkView};
+use crate::game::{Dir, Mark, Motion, Pos, SnarkKind, SnarkView};
 
 fn rgb(c: Color) -> (u8, u8, u8) {
     match c {
@@ -152,6 +152,12 @@ fn preview() {
         &Palette::new(ColorDepth::TrueColor, Theme::Green),
     );
 
+    // Crossed-out numbers: a guess beside a proven one.
+    let mut marked = scene.clone();
+    marked.set_mark(0, 0, Some(Mark::Guess));
+    marked.set_mark(1, 0, Some(Mark::Proven));
+    show_scene("board_marks", &marked, &palette);
+
     // Every sprite frame in a row: Nommer idle, blink, chomps, then the
     // Snarks' two frames each, and one Drifter on the move.
     let mut strip = Scene::new(6, 2);
@@ -188,6 +194,41 @@ fn preview() {
         s.time = t;
         s.chomping = chomp;
         show_scene(name, &s, &palette);
+    }
+    // Walking legs on two labelled cells: mid-walk in each leg frame, just
+    // stopped with the legs still out, and at rest with them tucked.
+    let walking = Motion {
+        from: Pos { x: 0, y: 0 },
+        to: Pos { x: 1, y: 0 },
+        progress: 0.5,
+    };
+    for (name, motion, legs) in [
+        ("legs_walk0", walking, Some(0)),
+        ("legs_walk1", walking, Some(1)),
+        ("legs_stopped", still(1, 0), Some(1)),
+        ("legs_rest", still(1, 0), None),
+    ] {
+        let mut s = Scene::new(2, 1);
+        s.set_label(0, 0, Some("21"));
+        s.set_label(1, 0, Some("13"));
+        (s.time, s.nommer, s.legs) = (0.5, motion, legs);
+        show_scene(name, &s, &palette);
+    }
+
+    // Hint mode: the Nommer at rest on a labelled cell, looking ahead and
+    // each way, then blinking while it looks up.
+    for (name, gaze, t) in [
+        ("ahead", None, 0.5),
+        ("up", Some(Dir::Up), 0.5),
+        ("down", Some(Dir::Down), 0.5),
+        ("left", Some(Dir::Left), 0.5),
+        ("right", Some(Dir::Right), 0.5),
+        ("blink", Some(Dir::Up), 0.05),
+    ] {
+        let mut s = Scene::new(1, 1);
+        s.set_label(0, 0, Some("13"));
+        (s.time, s.gaze) = (t, gaze);
+        show_scene(&format!("gaze_{name}"), &s, &palette);
     }
     for kind in SNARK_KINDS {
         let mut s = Scene::new(2, 1);

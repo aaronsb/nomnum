@@ -8,7 +8,8 @@
 //! pixels. Grid lines run between cells only (pixel column 0 and pixel
 //! row 0 of every cell but the first); the board's own colour marks its
 //! outer edge. The top three terminal rows of a cell are sprite space, the
-//! bottom row holds the label as text.
+//! bottom row holds the label as text. A crossed-out cell draws a small X
+//! in its sprite space, under any sprite, and its label dimmed.
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
 
@@ -17,7 +18,7 @@ use super::packer;
 use super::palette::{Palette, idx};
 use super::sprites::{self, NommerFrame};
 use super::{CELL_COLS, CELL_ROWS};
-use crate::game::{Dir, Game, Motion, Pos, SnarkView, Warning};
+use crate::game::{Dir, Game, Mark, Motion, Pos, SnarkView, Warning};
 
 /// Pixels per grid cell.
 pub const CELL_PX_W: i32 = CELL_COLS as i32 * 2;
@@ -29,6 +30,17 @@ pub const SPRITE_REST: (i32, i32) = (4, 1);
 pub const BOARD: u8 = idx::DARK_BLUE;
 pub const GRID_LINE: u8 = idx::MEDIUM_BLUE;
 pub const LABEL: u8 = idx::WHITE;
+/// A crossed-out cell's label.
+pub const LABEL_MARKED: u8 = idx::GREY2;
+/// The X on a number the player crossed out.
+pub const MARK_GUESS: u8 = idx::GREY;
+/// The X on a number a wrong eat proved wrong.
+pub const MARK_PROVEN: u8 = idx::RED;
+/// The X's size in pixels, and where its top-left pixel sits inside its
+/// grid cell: centred in the sprite space, its rows in the lower two
+/// terminal rows of it.
+pub const MARK_SIZE: i32 = 5;
+pub const MARK_AT: (i32, i32) = (8, 3);
 
 /// Warnings flash at this rate (full on/off cycles per second).
 pub const WARNING_HZ: f32 = 4.0;
@@ -40,9 +52,16 @@ pub struct Scene {
     pub grid_h: u16,
     /// Row-major, `grid_w × grid_h`; `None` for an eaten cell.
     pub labels: Vec<Option<String>>,
+    /// Row-major like `labels`: the cross on each cell, if any.
+    pub marks: Vec<Option<Mark>>,
     pub nommer: Motion,
     /// Mouth animation after an eat.
     pub chomping: bool,
+    /// Hint mode: which way the Nommer's eyes look; `None` is ahead. Shown
+    /// only while it rests.
+    pub gaze: Option<Dir>,
+    /// The Nommer's walk frame while its legs are out; `None` when tucked.
+    pub legs: Option<u8>,
     pub snarks: Vec<SnarkView>,
     pub warnings: Vec<Warning>,
     /// Seconds since launch: warning flashes and idle blinks.
@@ -57,12 +76,15 @@ impl Scene {
             grid_w,
             grid_h,
             labels: vec![None; grid_w as usize * grid_h as usize],
+            marks: vec![None; grid_w as usize * grid_h as usize],
             nommer: Motion {
                 from: home,
                 to: home,
                 progress: 1.0,
             },
             chomping: false,
+            gaze: None,
+            legs: None,
             snarks: Vec::new(),
             warnings: Vec::new(),
             time: 0.0,
@@ -76,11 +98,14 @@ impl Scene {
             for x in 0..grid_w as i32 {
                 if let Some(cell) = game.cell(Pos { x, y }) {
                     scene.set_label(x, y, Some(&cell.label));
+                    scene.set_mark(x, y, game.mark(Pos { x, y }));
                 }
             }
         }
         scene.nommer = game.nommer();
         scene.chomping = game.nommer_chomping();
+        scene.gaze = game.nommer_gaze();
+        scene.legs = game.nommer_legs();
         scene.snarks = game.snarks();
         scene.warnings = game.warnings();
         scene.time = time;
@@ -100,6 +125,17 @@ impl Scene {
     pub fn set_label(&mut self, x: i32, y: i32, label: Option<&str>) {
         if let Some(i) = self.slot(x, y) {
             self.labels[i] = label.map(str::to_owned);
+        }
+    }
+
+    pub fn mark(&self, x: i32, y: i32) -> Option<Mark> {
+        self.slot(x, y).and_then(|i| self.marks[i])
+    }
+
+    /// Set or clear one cell's cross; ignored off the grid.
+    pub fn set_mark(&mut self, x: i32, y: i32, mark: Option<Mark>) {
+        if let Some(i) = self.slot(x, y) {
+            self.marks[i] = mark;
         }
     }
 
@@ -130,7 +166,7 @@ impl Scene {
         fb
     }
 
-    /// Board colour and grid lines only.
+    /// Board colour, grid lines and crosses: everything sprites draw over.
     fn draw_board(&self) -> Framebuffer {
         let (cols, rows) = self.size();
         let mut fb = Framebuffer::for_cells(cols, rows, BOARD);
@@ -140,6 +176,13 @@ impl Scene {
         }
         for k in 1..self.grid_h as i32 {
             fb.fill_rect(0, k * CELL_PX_H, w, 1, GRID_LINE);
+        }
+        for gy in 0..self.grid_h as i32 {
+            for gx in 0..self.grid_w as i32 {
+                if let Some(mark) = self.mark(gx, gy) {
+                    draw_mark(&mut fb, gx, gy, mark);
+                }
+            }
         }
         fb
     }
@@ -155,8 +198,15 @@ impl Scene {
             fb.blit(sprites::snark(s.kind, s.frame), x, y, at_rest(s.motion));
         }
         let (x, y) = sprite_pos(self.nommer);
-        let frame = sprites::nommer(self.nommer_frame());
-        fb.blit(frame, x, y, at_rest(self.nommer));
+        // The Nommer rests once it has stopped and tucked its legs away:
+        // only then do its edges smooth and its eyes follow the gaze.
+        let rest = at_rest(self.nommer) && self.legs.is_none();
+        let gaze = self.gaze.filter(|_| rest);
+        fb.blit(sprites::nommer(self.nommer_frame(), gaze), x, y, rest);
+        if let Some(frame) = self.legs {
+            let legs = sprites::nommer_legs(frame);
+            fb.blit(legs, x, y + sprites::SPRITE_H as i32, false);
+        }
     }
 }
 
@@ -210,6 +260,20 @@ fn draw_warning(fb: &mut Framebuffer, w: &Warning) {
     }
 }
 
+/// The X on a crossed-out cell: two diagonals of [`MARK_SIZE`] pixels.
+fn draw_mark(fb: &mut Framebuffer, gx: i32, gy: i32, mark: Mark) {
+    let c = match mark {
+        Mark::Guess => MARK_GUESS,
+        Mark::Proven => MARK_PROVEN,
+    };
+    let x = gx * CELL_PX_W + MARK_AT.0;
+    let y = gy * CELL_PX_H + MARK_AT.1;
+    for i in 0..MARK_SIZE {
+        fb.set(x + i, y + i, c);
+        fb.set(x + MARK_SIZE - 1 - i, y + i, c);
+    }
+}
+
 /// Renders a [`Scene`]: pixels packed into sextants, then each label as
 /// text in its cell's bottom row wherever no sprite covers it.
 pub struct SceneWidget<'a> {
@@ -228,7 +292,6 @@ impl Widget for SceneWidget<'_> {
         packer::pack(&fb, self.palette, area, buf, Some(BOARD), self.smooth);
 
         let area = area.intersection(buf.area);
-        let fg = self.palette.color(LABEL);
         let bg = self.palette.color(BOARD);
         for gy in 0..scene.grid_h {
             for gx in 0..scene.grid_w {
@@ -236,6 +299,10 @@ impl Widget for SceneWidget<'_> {
                     continue;
                 };
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
+                let (fg, modifier) = match scene.mark(gx as i32, gy as i32) {
+                    Some(_) => (self.palette.color(LABEL_MARKED), Modifier::empty()),
+                    None => (self.palette.color(LABEL), Modifier::BOLD),
+                };
                 for (col, ch) in label_columns(label) {
                     let (cx, cy) = (gx * CELL_COLS + col, row);
                     if cx >= area.width || cy >= area.height {
@@ -249,7 +316,7 @@ impl Widget for SceneWidget<'_> {
                         cell.set_char(ch);
                         cell.fg = fg;
                         cell.bg = bg;
-                        cell.modifier = Modifier::BOLD;
+                        cell.modifier = modifier;
                     }
                 }
             }
@@ -532,6 +599,213 @@ pub(crate) mod tests {
         assert_eq!(mosaics(&render(&s)), []);
         s.nommer.progress = 0.5;
         assert_eq!(mosaics(&render(&s)), []);
+    }
+
+    /// The black pixels inside the Nommer's eye whites, in sprite
+    /// coordinates, when it rests in cell (0, 0).
+    fn pupils(fb: &Framebuffer) -> Vec<(i32, i32)> {
+        let (ox, oy) = SPRITE_REST;
+        let mut v = Vec::new();
+        for &(ex, ey, ew, eh) in sprites::NOMMER_EYES[0] {
+            for y in ey as i32..(ey + eh) as i32 {
+                for x in ex as i32..(ex + ew) as i32 {
+                    match fb.get(ox + x, oy + y) {
+                        Some(idx::BLACK) => v.push((x, y)),
+                        Some(idx::WHITE) => {}
+                        other => panic!("eye pixel ({x}, {y}) is {other:?}"),
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    fn in_an_eye(fb_x: i32, fb_y: i32) -> bool {
+        let (x, y) = (fb_x - SPRITE_REST.0, fb_y - SPRITE_REST.1);
+        sprites::NOMMER_EYES[0].iter().any(|&(ex, ey, ew, eh)| {
+            (ex as i32..(ex + ew) as i32).contains(&x) && (ey as i32..(ey + eh) as i32).contains(&y)
+        })
+    }
+
+    /// Each gaze moves the pupils to the expected pixels, inside eye
+    /// whites that stay put; everything else, smoothing marks included,
+    /// draws as it does looking ahead.
+    #[test]
+    fn gaze_moves_only_the_pupils() {
+        let cases = [
+            (None, vec![(3, 3), (3, 4), (8, 3), (8, 4)]),
+            (Some(Dir::Up), vec![(3, 2), (3, 3), (8, 2), (8, 3)]),
+            (Some(Dir::Down), vec![(3, 4), (8, 4)]),
+            (Some(Dir::Left), vec![(2, 3), (2, 4), (8, 3), (8, 4)]),
+            (Some(Dir::Right), vec![(3, 3), (3, 4), (9, 3), (9, 4)]),
+        ];
+        let mut s = Scene::new(1, 1);
+        s.time = 0.5; // idle frame
+        let ahead = s.draw();
+        let ahead_mosaics = mosaics(&render(&s));
+        for (gaze, want) in cases {
+            s.gaze = gaze;
+            let fb = s.draw();
+            assert_eq!(pupils(&fb), want, "{gaze:?}");
+            for y in 0..fb.height() as i32 {
+                for x in 0..fb.width() as i32 {
+                    assert_eq!(
+                        fb.hint(x, y),
+                        ahead.hint(x, y),
+                        "{gaze:?} mark at ({x}, {y})"
+                    );
+                    if !in_an_eye(x, y) {
+                        assert_eq!(fb.get(x, y), ahead.get(x, y), "{gaze:?} at ({x}, {y})");
+                    }
+                }
+            }
+            assert_eq!(mosaics(&render(&s)), ahead_mosaics, "{gaze:?}");
+        }
+    }
+
+    /// The gaze shows only at rest, and frames without pupils (the blink,
+    /// the wide chomp) draw the same whatever it is; the half chomp moves
+    /// its pupils like the idle face.
+    #[test]
+    fn gaze_shows_at_rest_on_frames_with_pupils() {
+        let mut s = Scene::new(2, 1);
+        s.nommer = Motion {
+            from: Pos { x: 0, y: 0 },
+            to: Pos { x: 1, y: 0 },
+            progress: 0.5,
+        };
+        s.time = 0.5;
+        let ahead = s.draw();
+        s.gaze = Some(Dir::Left);
+        assert_eq!(s.draw(), ahead, "moving: eyes ahead");
+
+        let mut s = Scene::new(1, 1);
+        for (t, chomp, moves) in [(0.05, false, false), (0.0, true, false), (0.1, true, true)] {
+            (s.time, s.chomping, s.gaze) = (t, chomp, None);
+            let ahead = s.draw();
+            s.gaze = Some(Dir::Up);
+            assert_eq!(s.draw() != ahead, moves, "t={t} chomp={chomp}");
+        }
+    }
+
+    /// The pixels of the X in grid cell (gx, 0).
+    fn x_pixels(gx: i32) -> Vec<(i32, i32)> {
+        let (x, y) = (gx * CELL_PX_W + MARK_AT.0, MARK_AT.1);
+        (0..MARK_SIZE)
+            .flat_map(|i| [(x + i, y + i), (x + MARK_SIZE - 1 - i, y + i)])
+            .collect()
+    }
+
+    /// A guess draws a muted X and a proven mark a red one, each in its
+    /// cell's sprite space, with the label dimmed; an unmarked cell keeps
+    /// a white label and no X. Smoothing leaves the X alone, and the
+    /// Nommer draws over it.
+    #[test]
+    fn marks_draw_an_x_and_dim_the_label() {
+        let mut s = Scene::new(3, 1);
+        s.nommer = at(-5, -5);
+        for (x, label) in ["21", "9", "13"].iter().enumerate() {
+            s.set_label(x as i32, 0, Some(label));
+        }
+        s.set_mark(0, 0, Some(Mark::Guess));
+        s.set_mark(1, 0, Some(Mark::Proven));
+        let fb = s.draw();
+        for (gx, colour) in [(0, MARK_GUESS), (1, MARK_PROVEN)] {
+            let x = x_pixels(gx);
+            assert_eq!(x.len(), 10);
+            for &(px, py) in &x {
+                assert_eq!(fb.get(px, py), Some(colour), "cell {gx} ({px}, {py})");
+            }
+            // The rest of the X's box stays board, and so does the cell
+            // left unmarked.
+            let (ox, oy) = (gx * CELL_PX_W + MARK_AT.0, MARK_AT.1);
+            for py in oy..oy + MARK_SIZE {
+                for px in ox..ox + MARK_SIZE {
+                    if !x.contains(&(px, py)) {
+                        assert_eq!(fb.get(px, py), Some(BOARD), "({px}, {py})");
+                    }
+                }
+            }
+        }
+        for (px, py) in x_pixels(2) {
+            assert_eq!(fb.get(px, py), Some(BOARD));
+        }
+
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        for smooth in [false, true] {
+            let (w, h) = s.size();
+            let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+            SceneWidget {
+                scene: &s,
+                palette: &palette,
+                smooth,
+            }
+            .render(buf.area, &mut buf);
+            assert_eq!(mosaics(&buf), [], "smooth={smooth}");
+            let label = |x| &buf[(x, 3)];
+            // "21" in cell 0 at columns 4–5, "9" in cell 1 at 15, "13" in
+            // cell 2 at 24–25.
+            assert_eq!((label(4).symbol(), label(15).symbol()), ("2", "9"));
+            for x in [4, 5, 15] {
+                assert_eq!(label(x).fg, palette.color(LABEL_MARKED), "col {x}");
+                assert_eq!(label(x).modifier, Modifier::empty());
+            }
+            assert_eq!(label(24).fg, palette.color(LABEL));
+            assert_eq!(label(24).modifier, Modifier::BOLD);
+        }
+
+        // The Nommer resting on a crossed-out cell covers the X.
+        s.nommer = at(0, 0);
+        s.time = 0.5;
+        let fb = s.draw();
+        let centre = (MARK_AT.0 + MARK_SIZE / 2, MARK_AT.1 + MARK_SIZE / 2);
+        assert_eq!(fb.get(centre.0, centre.1), Some(sprites::NOMMER_COLOR));
+    }
+
+    /// Legs hang one terminal row below the face, over the label, which
+    /// they hide where they cover it. While they are out the Nommer is not
+    /// at rest: no smoothing, no gaze. Tucked, the cell draws as before.
+    #[test]
+    fn legs_hang_below_the_face() {
+        let mut s = Scene::new(1, 1);
+        s.set_label(0, 0, Some("13"));
+        (s.time, s.gaze) = (0.5, Some(Dir::Left));
+        let tucked = s.draw();
+        let (x0, y0) = SPRITE_REST;
+        let leg_row = y0 + sprites::SPRITE_H as i32;
+        for frame in 0..2u8 {
+            s.legs = Some(frame);
+            let fb = s.draw();
+            let legs = sprites::nommer_legs(frame);
+            for ly in 0..sprites::LEGS_H {
+                for lx in 0..legs.w {
+                    let (x, y) = (x0 + lx as i32, leg_row + ly as i32);
+                    let want = match legs.px[ly * legs.w + lx] {
+                        sprites::TRANSPARENT => BOARD,
+                        c => c,
+                    };
+                    assert_eq!(fb.get(x, y), Some(want), "frame {frame} ({x}, {y})");
+                }
+            }
+            // The legs fill the label row, the cell's last terminal row.
+            assert_eq!(leg_row + sprites::LEGS_H as i32, CELL_PX_H);
+            // The face looks ahead with its legs out.
+            s.gaze = None;
+            let ahead = s.draw();
+            s.gaze = Some(Dir::Left);
+            assert_eq!(s.draw(), ahead, "frame {frame}: no gaze while walking");
+            let buf = render(&s);
+            assert_eq!(mosaics(&buf), [], "frame {frame}: no smoothing");
+            // Mid-stride the "13" shows between the feet; passing, the feet
+            // stand on both its columns and hide it.
+            let shown = row_text(&buf, 3, 0, 10).contains("13");
+            assert_eq!(shown, frame == 0, "frame {frame}");
+        }
+        s.legs = None;
+        assert_eq!(s.draw(), tucked);
+        let buf = render(&s);
+        assert_eq!(row_text(&buf, 3, 4, 6), "13");
+        assert_eq!(mosaics(&buf).len(), 4, "smooth again at rest");
     }
 
     /// Eyes, mouths and feet are never smoothed: at rest, every smoothed

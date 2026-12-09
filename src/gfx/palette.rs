@@ -210,6 +210,24 @@ fn ansi16_green(i: usize) -> Color {
     }
 }
 
+/// The menu wallpaper's two shades (see `gfx::wallpaper`), dimmer than
+/// anything in the palette so the symbols stay in the background. They
+/// sit outside the indexed palette: the wallpaper is never packed with
+/// other art.
+pub const WALLPAPER_RGB: [[u8; 3]; 2] = [[0x13, 0x13, 0x17], [0x1A, 0x1A, 0x1F]];
+/// The same shades as very dark phosphor greens.
+pub const WALLPAPER_GREEN_RGB: [[u8; 3]; 2] = [[0x04, 0x13, 0x08], [0x06, 0x1B, 0x0B]];
+
+const fn xterm_pair(src: [[u8; 3]; 2]) -> [u8; 2] {
+    [nearest_xterm(src[0]), nearest_xterm(src[1])]
+}
+
+/// In 256 colours the greys land on the xterm grey ramp. xterm has no
+/// green that dark (its darkest, #005f00, would shout), so the green
+/// theme gets the same near-black greys.
+const WALLPAPER_XTERM: [u8; 2] = xterm_pair(WALLPAPER_RGB);
+const WALLPAPER_XTERM_GREEN: [u8; 2] = xterm_pair(WALLPAPER_GREEN_RGB);
+
 pub struct Palette {
     pub depth: ColorDepth,
     pub theme: Theme,
@@ -233,6 +251,20 @@ impl Palette {
             (ColorDepth::Ansi256, Theme::Green) => Color::Indexed(XTERM_GREEN[i]),
             (ColorDepth::Ansi16, Theme::Color) => ANSI16[i],
             (ColorDepth::Ansi16, Theme::Green) => ansi16_green(i),
+        }
+    }
+
+    /// The wallpaper's two shades, or `None` in 16 colours: the only
+    /// greys there are DarkGray and Gray, far too bright for a
+    /// background, so the menus go without wallpaper.
+    pub fn wallpaper(&self) -> Option<[Color; 2]> {
+        let xterm = |t: [u8; 2]| t.map(Color::Indexed);
+        match (self.depth, self.theme) {
+            (ColorDepth::TrueColor, Theme::Color) => Some(WALLPAPER_RGB.map(rgb_color)),
+            (ColorDepth::TrueColor, Theme::Green) => Some(WALLPAPER_GREEN_RGB.map(rgb_color)),
+            (ColorDepth::Ansi256, Theme::Color) => Some(xterm(WALLPAPER_XTERM)),
+            (ColorDepth::Ansi256, Theme::Green) => Some(xterm(WALLPAPER_XTERM_GREEN)),
+            (ColorDepth::Ansi16, _) => None,
         }
     }
 }
@@ -341,6 +373,27 @@ mod tests {
                 p.color(i),
                 Color::Black | Color::Green | Color::LightGreen
             ));
+        }
+    }
+
+    #[test]
+    fn wallpaper_shades_are_darker_than_the_palette() {
+        let darkest = (1..16).map(|i| luma(RGB[i])).min().unwrap();
+        for rgb in WALLPAPER_RGB.iter().chain(&WALLPAPER_GREEN_RGB) {
+            assert!(luma(*rgb) < darkest, "{rgb:?}");
+        }
+        for [r, g, b] in WALLPAPER_GREEN_RGB {
+            assert!(g > r && g > b);
+        }
+        for theme in [Theme::Color, Theme::Green] {
+            let p = Palette::new(ColorDepth::Ansi256, theme);
+            let [a, b] = p.wallpaper().unwrap();
+            assert_ne!(a, b, "{theme:?}: the two shades stay apart");
+            for c in [a, b] {
+                // Grey ramp, darker than palette black's neighbour 235.
+                assert!(matches!(c, Color::Indexed(232..=234)), "{theme:?}: {c:?}");
+            }
+            assert_eq!(Palette::new(ColorDepth::Ansi16, theme).wallpaper(), None);
         }
     }
 

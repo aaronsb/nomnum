@@ -8,13 +8,15 @@ use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 
 use super::rules::Value;
-use super::{Cell, Pos, Rule};
+use super::{Cell, Mark, Pos, Rule};
 
-/// A cell that still holds a value, with the value behind its label.
+/// A cell that still holds a value, with the value behind its label and
+/// any cross on it. A fresh value starts with no cross.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Slot {
     pub cell: Cell,
     pub value: Value,
+    pub mark: Option<Mark>,
 }
 
 impl Slot {
@@ -25,6 +27,7 @@ impl Slot {
                 correct: rule.fits(&value),
             },
             value,
+            mark: None,
         }
     }
 }
@@ -98,6 +101,20 @@ impl Board {
     pub(crate) fn set(&mut self, p: Pos, slot: Slot) {
         if let Some(i) = self.index(p) {
             self.slots[i] = Some(slot);
+        }
+    }
+
+    /// Cross out the value at `p`, or clear its cross; ignored on an
+    /// empty cell.
+    pub(crate) fn set_mark(&mut self, p: Pos, mark: Option<Mark>) {
+        if let Some(slot) = self.index(p).and_then(|i| self.slots[i].as_mut()) {
+            slot.mark = mark;
+        }
+    }
+
+    pub(crate) fn clear_marks(&mut self) {
+        for slot in self.slots.iter_mut().flatten() {
+            slot.mark = None;
         }
     }
 

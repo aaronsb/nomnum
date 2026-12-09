@@ -9,6 +9,11 @@
 //! Levels are 1-based. Rendering, sound and layout numbers are not game
 //! rules and live with their code in the game crate.
 //!
+//! The numbers are not checked as they are read. A zero divisor, a range
+//! with its ends swapped or a chance above 1 makes the game panic or hang,
+//! so anything that builds a `Tuning` from outside the code (a file, a
+//! flag) must call [`Tuning::validate`] first and refuse one that fails.
+//!
 //! The struct is serde-ready with `#[serde(default)]` on every group, so a
 //! partial file fills the rest from the defaults.
 
@@ -50,6 +55,8 @@ pub struct Tuning {
     pub difficulty: Difficulty,
     pub timings: Timings,
     pub music: Music,
+    pub hints: Hints,
+    pub marks: Marks,
 }
 
 /// Points.
@@ -93,10 +100,22 @@ impl Default for Lives {
     }
 }
 
-/// How a fresh board is filled.
+/// A board's size in cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grid {
+    /// Columns of cells.
+    pub w: u16,
+    /// Rows of cells.
+    pub h: u16,
+}
+
+/// The board's size and how a fresh board is filled.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    /// Cells on a Normal board, whatever the terminal size (a Large board
+    /// fills the window instead).
+    pub normal_grid: Grid,
     /// Share of a board's cells that fit the rule, a fraction drawn once
     /// per board.
     pub correct_share: Span<f64>,
@@ -107,6 +126,7 @@ pub struct Board {
 impl Default for Board {
     fn default() -> Self {
         Board {
+            normal_grid: Grid { w: 6, h: 5 },
             correct_share: Span::new(0.36, 0.44),
             min_correct_per_30: 7,
         }
@@ -371,6 +391,9 @@ pub struct Timings {
     pub nommer_move_secs: f32,
     /// Seconds the chomp animation lasts after an eat.
     pub chomp_secs: f32,
+    /// Seconds the Nommer's legs stay out after it stops, before they
+    /// tuck away.
+    pub legs_linger_secs: f32,
     /// Seconds the level intro shows before play starts by itself.
     pub level_intro_secs: f32,
     /// Seconds the level-clear pause lasts.
@@ -388,6 +411,7 @@ impl Default for Timings {
         Timings {
             nommer_move_secs: 0.1,
             chomp_secs: 0.2,
+            legs_linger_secs: 0.3,
             level_intro_secs: 2.5,
             level_clear_secs: 1.5,
             intermission_secs: 6.0,
@@ -411,7 +435,239 @@ impl Default for Music {
     }
 }
 
+/// Hint mode: the Nommer peeks at a nearby right answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hints {
+    /// Farthest a correct cell may be for the Nommer to peek at it, in
+    /// moves (Manhattan distance; its own cell is 0).
+    pub radius: u32,
+    /// Seconds the Nommer must stand still before it peeks, drawn
+    /// uniformly each time the wait restarts.
+    pub delay_secs: Span<f32>,
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Hints {
+            radius: 3,
+            delay_secs: Span::new(2.0, 5.0),
+        }
+    }
+}
+
+/// Crossing numbers out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Marks {
+    /// Last level on which a wrong eat crosses the number out by itself,
+    /// once its explanation is closed; from the next level on, only the
+    /// player's own crosses remain.
+    pub auto_mark_through_level: u32,
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Marks {
+            auto_mark_through_level: 5,
+        }
+    }
+}
+
+/// Highest level [`Tuning::validate`] checks the formulas at.
+const CHECKED_LEVELS: u32 = 99;
+
 impl Tuning {
+    /// Every reason these numbers can't be played, or `Ok` if none.
+    /// [`Tuning::default`] always passes.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut bad = Vec::new();
+        fn need(bad: &mut Vec<String>, ok: bool, what: &str) {
+            if !ok {
+                bad.push(what.to_string());
+            }
+        }
+        fn chance(x: f64) -> bool {
+            (0.0..=1.0).contains(&x)
+        }
+        fn ordered<T: PartialOrd>(s: &Span<T>) -> bool {
+            s.min <= s.max
+        }
+
+        need(
+            &mut bad,
+            self.lives.points_per_extra > 0,
+            "lives.points_per_extra must be above 0",
+        );
+        need(
+            &mut bad,
+            self.lives.start >= 1,
+            "lives.start must be at least 1",
+        );
+        need(
+            &mut bad,
+            self.lives.start <= self.lives.max,
+            "lives.start must not exceed lives.max",
+        );
+
+        let b = &self.board;
+        need(
+            &mut bad,
+            ordered(&b.correct_share),
+            "board.correct_share: min above max",
+        );
+        need(
+            &mut bad,
+            chance(b.correct_share.min) && chance(b.correct_share.max),
+            "board.correct_share must lie in 0..=1",
+        );
+
+        let m = &self.multiples;
+        need(
+            &mut bad,
+            m.n_low_every > 0,
+            "multiples.n_low_every must be above 0",
+        );
+        need(
+            &mut bad,
+            m.max_multiplier >= 2,
+            "multiples.max_multiplier must be at least 2",
+        );
+        need(
+            &mut bad,
+            m.n_spread <= m.n_high_first.min(m.n_max),
+            "multiples.n_spread must not exceed n_high_first or n_max",
+        );
+        need(
+            &mut bad,
+            chance(m.near_miss_chance),
+            "multiples.near_miss_chance must lie in 0..=1",
+        );
+
+        let f = &self.factors;
+        need(
+            &mut bad,
+            chance(f.lookalike_chance),
+            "factors.lookalike_chance must lie in 0..=1",
+        );
+
+        let p = &self.primes;
+        need(
+            &mut bad,
+            chance(p.one_chance),
+            "primes.one_chance must lie in 0..=1",
+        );
+        need(
+            &mut bad,
+            chance(p.odd_chance),
+            "primes.odd_chance must lie in 0..=1",
+        );
+
+        let e = &self.equals;
+        for (span, name) in [
+            (&e.times_factors, "equals.times_factors"),
+            (&e.sub_amount, "equals.sub_amount"),
+            (&e.divisor, "equals.divisor"),
+            (&e.near_miss_offset, "equals.near_miss_offset"),
+        ] {
+            need(&mut bad, ordered(span), &format!("{name}: min above max"));
+        }
+        need(
+            &mut bad,
+            e.divisor.min >= 1,
+            "equals.divisor must not include 0",
+        );
+        need(
+            &mut bad,
+            chance(e.swap_chance),
+            "equals.swap_chance must lie in 0..=1",
+        );
+
+        let k = &self.snarks;
+        for (span, name) in [
+            (&k.hopper_moves, "snarks.hopper_moves"),
+            (&k.stalker_moves, "snarks.stalker_moves"),
+            (&k.scrambler_moves, "snarks.scrambler_moves"),
+        ] {
+            need(&mut bad, ordered(span), &format!("{name}: min above max"));
+        }
+        need(
+            &mut bad,
+            chance(k.stalker_chase_chance),
+            "snarks.stalker_chase_chance must lie in 0..=1",
+        );
+        need(
+            &mut bad,
+            chance(k.scrambler_correct_chance),
+            "snarks.scrambler_correct_chance must lie in 0..=1",
+        );
+
+        let d = &self.difficulty;
+        need(
+            &mut bad,
+            d.max_snarks_every > 0,
+            "difficulty.max_snarks_every must be above 0",
+        );
+        need(
+            &mut bad,
+            (0.0..1.0).contains(&d.spawn_jitter),
+            "difficulty.spawn_jitter must lie in 0..1",
+        );
+        need(
+            &mut bad,
+            d.spawn_gap_min > 0.0,
+            "difficulty.spawn_gap_min must be above 0",
+        );
+        need(
+            &mut bad,
+            d.step_secs_min > 0.0,
+            "difficulty.step_secs_min must be above 0",
+        );
+
+        need(
+            &mut bad,
+            self.timings.intermission_every > 0,
+            "timings.intermission_every must be above 0",
+        );
+        need(
+            &mut bad,
+            ordered(&self.hints.delay_secs),
+            "hints.delay_secs: min above max",
+        );
+
+        // The formulas only run when the fields they divide or subtract by
+        // are sound; then every level's range must come out the right way
+        // round, whatever the individual numbers are.
+        if bad.is_empty() {
+            for level in 1..=CHECKED_LEVELS {
+                let (lo, hi) = self.multiples_range(level);
+                need(
+                    &mut bad,
+                    lo >= 1 && lo <= hi,
+                    &format!("multiples range is empty at level {level}"),
+                );
+                let (lo, hi) = self.factors_range(level);
+                need(
+                    &mut bad,
+                    lo >= 1 && lo <= hi,
+                    &format!("factors range is empty at level {level}"),
+                );
+                let (lo, hi) = self.equals_range(level);
+                need(
+                    &mut bad,
+                    lo >= 1 && lo <= hi,
+                    &format!("equals range is empty at level {level}"),
+                );
+                need(
+                    &mut bad,
+                    self.primes_max(level) >= 2,
+                    &format!("primes_max below 2 at level {level}"),
+                );
+            }
+        }
+        if bad.is_empty() { Ok(()) } else { Err(bad) }
+    }
+
     /// Points for a correct eat at `level`.
     pub fn eat_points(&self, level: u32) -> u64 {
         self.scoring.correct_per_level * u64::from(level)
@@ -526,6 +782,52 @@ mod tests {
     #[test]
     fn jitter_range_is_exact() {
         assert_eq!(Tuning::default().spawn_jitter_range(), 0.8..=1.2);
+    }
+
+    #[test]
+    fn the_default_is_playable() {
+        assert_eq!(Tuning::default().validate(), Ok(()));
+    }
+
+    /// Each value that would panic or hang the game is named.
+    #[test]
+    fn unplayable_values_are_named() {
+        let fails = |edit: fn(&mut Tuning), field: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(field);
+            assert!(errs.iter().any(|e| e.contains(field)), "{field}: {errs:?}");
+        };
+        fails(|t| t.lives.points_per_extra = 0, "lives.points_per_extra");
+        fails(|t| t.multiples.n_low_every = 0, "multiples.n_low_every");
+        fails(|t| t.multiples.n_spread = 9, "multiples.n_spread");
+        fails(
+            |t| t.multiples.max_multiplier = 1,
+            "multiples.max_multiplier",
+        );
+        fails(
+            |t| t.difficulty.max_snarks_every = 0,
+            "difficulty.max_snarks_every",
+        );
+        fails(|t| t.equals.divisor = Span::new(0, 4), "equals.divisor");
+        fails(
+            |t| t.snarks.hopper_moves = Span::new(9, 3),
+            "snarks.hopper_moves",
+        );
+        fails(
+            |t| t.hints.delay_secs = Span::new(5.0, 2.0),
+            "hints.delay_secs",
+        );
+        fails(|t| t.primes.odd_chance = 1.5, "primes.odd_chance");
+        fails(
+            |t| t.timings.intermission_every = 0,
+            "timings.intermission_every",
+        );
+        // Sound fields, unsound together: the low end overtakes the high.
+        fails(
+            |t| t.factors.target_low_first = 500,
+            "factors range is empty",
+        );
     }
 
     #[test]

@@ -113,7 +113,7 @@ pub fn draw(time: f32) -> Framebuffer {
     ];
     let frame = STEPS[(time * 8.0).floor().rem_euclid(4.0) as usize];
     // Always walking, so never smoothed.
-    fb.blit(sprites::nommer(frame), nx, NOMMER_Y, false);
+    fb.blit(sprites::nommer(frame, None), nx, NOMMER_Y, false);
     fb
 }
 
