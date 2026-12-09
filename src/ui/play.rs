@@ -4,6 +4,11 @@
 //! `render_play` takes a live `Game`. Everything it draws apart from the
 //! board comes from `PlayInfo` and `Overlay`, plain data that tests build
 //! by hand, and `render_parts` takes the board as any widget.
+//!
+//! A Normal board gets a decorative border when the window has room for
+//! one ([`border::fits`]): a ring between the board and the lines above
+//! and below it, which move apart to make space. At 80×24, and with the
+//! Large board, there is none and the layout is as it always was.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -13,6 +18,8 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 use super::bigtext::big_lines;
 use super::{UiStyle, centered, centered_lines, clear, hint_line, popup};
 use crate::game::{Game, Mode, Phase};
+use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
+use crate::gfx::scheme;
 use crate::gfx::{BoardLayout, BoardWidget, Logo, Palette, ROWS_ABOVE, ROWS_BELOW};
 use crate::ui::title::{LOGO_H, LOGO_W};
 
@@ -83,23 +90,34 @@ pub struct PlayRects {
     pub board: Rect,
     pub message: Rect,
     pub hints: Rect,
+    /// The border's outer rect, a ring round the board, when it has one.
+    pub frame: Option<Rect>,
 }
 
 /// Lay out the screen: the board is exactly `layout.size()`, centred,
-/// with ROWS_ABOVE rows over it and ROWS_BELOW under it.
-pub fn play_rects(area: Rect, layout: BoardLayout) -> PlayRects {
+/// with ROWS_ABOVE rows over it and ROWS_BELOW under it. With `border`
+/// (a Normal board) and room for one, a border's ring goes round the
+/// board, between it and those rows, which then span the border's width.
+pub fn play_rects(area: Rect, layout: BoardLayout, border: bool) -> PlayRects {
     let (w, h) = layout.size();
-    let total = ROWS_ABOVE + h + ROWS_BELOW;
-    let block = centered(area, w, total);
-    let x = block.x;
-    let y = block.y;
-    let line = |dy: u16| Rect::new(x, y + dy, w, 1).intersection(area);
+    let framed = border && border::fits(area, w, h);
+    let (ring_w, ring_h) = if framed {
+        (RING_COLS, RING_ROWS)
+    } else {
+        (0, 0)
+    };
+    let (outer_w, outer_h) = (w + 2 * ring_w, h + 2 * ring_h);
+    let block = centered(area, outer_w, ROWS_ABOVE + outer_h + ROWS_BELOW);
+    let (x, y) = (block.x, block.y);
+    let line = |dy: u16| Rect::new(x, y + dy, outer_w, 1).intersection(area);
+    let frame = Rect::new(x, y + ROWS_ABOVE, outer_w, outer_h);
     PlayRects {
         status: line(0),
         rule: line(1),
-        board: Rect::new(x, y + ROWS_ABOVE, w, h).intersection(area),
-        message: line(ROWS_ABOVE + h),
-        hints: line(ROWS_ABOVE + h + 1),
+        board: Rect::new(x + ring_w, y + ROWS_ABOVE + ring_h, w, h).intersection(area),
+        message: line(ROWS_ABOVE + outer_h),
+        hints: line(ROWS_ABOVE + outer_h + 1),
+        frame: framed.then_some(frame),
     }
 }
 
@@ -111,6 +129,9 @@ pub struct PlayCtx<'a> {
     pub time: f32,
     /// The "Smooth edges" setting.
     pub smooth: bool,
+    /// The game's seed, which picks each level's border motif, when the
+    /// board may have a border (the Normal board size); `None` for none.
+    pub border_seed: Option<u64>,
     pub sound_note: Option<&'static str>,
     /// A short note for the message line, e.g. after a resize.
     pub notice: Option<&'a str>,
@@ -134,27 +155,53 @@ pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
         palette: ctx.palette,
         time: ctx.time,
     };
-    render_parts(
-        area, buf, ctx.layout, &info, &overlay, ctx.notice, board, logo, ctx.style,
-    );
+    let frame = ctx.border_seed.map(|seed| BorderWidget {
+        motif: border::motif_for(seed, info.level),
+        palette: ctx.palette.with_scheme(scheme::for_level(info.level)),
+        smooth: ctx.smooth,
+    });
+    let parts = Parts {
+        layout: ctx.layout,
+        info: &info,
+        overlay: &overlay,
+        notice: ctx.notice,
+        style: ctx.style,
+    };
+    render_parts(area, buf, &parts, board, frame, logo);
+}
+
+/// The plain data of the play screen.
+pub struct Parts<'a> {
+    pub layout: BoardLayout,
+    pub info: &'a PlayInfo,
+    pub overlay: &'a Overlay,
+    pub notice: Option<&'a str>,
+    pub style: &'a UiStyle,
 }
 
 /// Draw the play screen from its parts. `board` fills the board rect;
-/// `logo` is drawn only for the intermission.
-#[allow(clippy::too_many_arguments)]
+/// `frame` is the border, drawn round it when there is room (`None`: no
+/// border); `logo` is drawn only for the intermission.
 pub fn render_parts(
     area: Rect,
     buf: &mut Buffer,
-    layout: BoardLayout,
-    info: &PlayInfo,
-    overlay: &Overlay,
-    notice: Option<&str>,
+    parts: &Parts,
     board: impl Widget,
+    frame: Option<BorderWidget>,
     logo: impl Widget,
-    st: &UiStyle,
 ) {
+    let Parts {
+        layout,
+        info,
+        overlay,
+        notice,
+        style: st,
+    } = *parts;
     clear(area, buf, st);
-    let rects = play_rects(area, layout);
+    let rects = play_rects(area, layout, frame.is_some());
+    if let (Some(outer), Some(frame)) = (rects.frame, frame) {
+        frame.render(outer, buf);
+    }
     render_status(rects.status, buf, info, st);
     centered_lines(
         rects.rule,
@@ -382,20 +429,28 @@ mod tests {
         draw(w, h, |area, buf| {
             let board = Block::new().borders(Borders::ALL).title("board");
             let logo = Block::new().borders(Borders::ALL).title("logo");
-            render_parts(area, buf, LAYOUT, info, overlay, notice, board, logo, &st)
+            let parts = Parts {
+                layout: LAYOUT,
+                info,
+                overlay,
+                notice,
+                style: &st,
+            };
+            render_parts(area, buf, &parts, board, None, logo)
         })
     }
 
     #[test]
     fn rects_at_minimum_size() {
-        let r = play_rects(Rect::new(0, 0, 80, 24), LAYOUT);
+        let r = play_rects(Rect::new(0, 0, 80, 24), LAYOUT, true);
         assert_eq!(r.board, Rect::new(10, 2, 60, 20));
+        assert_eq!(r.frame, None);
         assert_eq!(r.status, Rect::new(10, 0, 60, 1));
         assert_eq!(r.rule, Rect::new(10, 1, 60, 1));
         assert_eq!(r.message, Rect::new(10, 22, 60, 1));
         assert_eq!(r.hints, Rect::new(10, 23, 60, 1));
         // A bigger window keeps the board size and centres it.
-        let r = play_rects(Rect::new(0, 0, 100, 30), LAYOUT);
+        let r = play_rects(Rect::new(0, 0, 100, 30), LAYOUT, false);
         assert_eq!(r.board, Rect::new(20, 5, 60, 20));
     }
 
@@ -422,6 +477,7 @@ mod tests {
             palette: &palette,
             time: 0.0,
             smooth: true,
+            border_seed: None,
             sound_note: None,
             notice: None,
             name_entry: None,
@@ -430,7 +486,7 @@ mod tests {
         let text = draw(80, 24, |area, buf| render_play(area, buf, &game, &ctx));
         let rows: Vec<&str> = text.lines().collect();
         assert!(rows[1].contains(&game.rule().title()), "{text}");
-        let board = play_rects(Rect::new(0, 0, 80, 24), LAYOUT).board;
+        let board = play_rects(Rect::new(0, 0, 80, 24), LAYOUT, true).board;
         for y in 0..LAYOUT.grid_h {
             // The snapshot text drops trailing spaces; pad back to 80.
             let mut row: Vec<char> = rows[(board.y + y * 4 + 3) as usize].chars().collect();
@@ -467,13 +523,14 @@ mod tests {
             palette: &palette,
             time: 0.0,
             smooth: true,
+            border_seed: None,
             sound_note: None,
             notice: None,
             name_entry: None,
             style: &st,
         };
         let area = Rect::new(0, 0, 80, 24);
-        let board = play_rects(area, LAYOUT).board;
+        let board = play_rects(area, LAYOUT, true).board;
         let mut seen = Vec::new();
         for level in [1, 2, 3] {
             let game = Game::new(GameConfig {
@@ -575,5 +632,176 @@ mod tests {
                 name: Some("Al".into())
             }
         );
+    }
+
+    const NORMAL: nomnum_tuning::Grid = nomnum_tuning::Grid { w: 6, h: 5 };
+
+    /// A Normal board gets a border from 88×30 up, and never below, nor
+    /// a board that may not have one, nor a Large board at any size.
+    #[test]
+    fn no_border_below_the_room_threshold() {
+        let frame = |w, h, border| play_rects(Rect::new(0, 0, w, h), LAYOUT, border).frame;
+        for (w, h) in [(80, 24), (87, 30), (88, 29), (87, 60), (200, 29)] {
+            assert_eq!(frame(w, h, true), None, "{w}×{h}");
+        }
+        for (w, h) in [(88, 30), (100, 32), (200, 60)] {
+            assert!(frame(w, h, true).is_some(), "{w}×{h}");
+            assert_eq!(frame(w, h, false), None, "{w}×{h}");
+        }
+        for w in 80..=250 {
+            for h in 24..=80 {
+                let large = BoardLayout::for_setting(crate::gfx::BoardSize::Large, NORMAL, w, h);
+                let large = large.unwrap();
+                let r = play_rects(Rect::new(0, 0, w, h), large, true);
+                assert_eq!(r.frame, None, "Large at {w}×{h}");
+            }
+        }
+    }
+
+    /// Wherever a border fits, it rings the board a gap away, inside the
+    /// screen, and clear of the status, rule, message and key lines.
+    #[test]
+    fn border_never_overlaps_the_board_or_the_hud() {
+        for w in 88..=200 {
+            for h in (30..=70).step_by(3) {
+                let area = Rect::new(0, 0, w, h);
+                let r = play_rects(area, LAYOUT, true);
+                let frame = r.frame.unwrap();
+                let what = format!("{w}×{h}: {r:?}");
+                assert_eq!(area.intersection(frame), frame, "{what}");
+                assert_eq!(frame, border::frame_around(r.board), "{what}");
+                assert_eq!((r.board.width, r.board.height), LAYOUT.size(), "{what}");
+                for line in [r.status, r.rule, r.message, r.hints] {
+                    assert!(!line.intersects(frame), "{what}");
+                    assert_eq!(line.height, 1, "{what}");
+                }
+                assert!(r.rule.bottom() <= frame.top() && r.message.top() >= frame.bottom());
+            }
+        }
+    }
+
+    /// The border drawn on the play screen changes only its strips: the
+    /// board, the gap and every line of text are as they are without it.
+    #[test]
+    fn the_border_leaves_the_board_and_the_hud_alone() {
+        use crate::gfx::{ColorDepth, Palette};
+        let st = UiStyle::new(Theme::Color);
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let area = Rect::new(0, 0, 100, 32);
+        let r = play_rects(area, LAYOUT, true);
+        let outer = r.frame.unwrap();
+        let inner = Rect::new(
+            outer.x + border::STRIP_COLS,
+            outer.y + border::STRIP_ROWS,
+            outer.width - 2 * border::STRIP_COLS,
+            outer.height - 2 * border::STRIP_ROWS,
+        );
+        for motif in 0..border::MOTIFS.len() {
+            let draw = |frame: Option<BorderWidget>| {
+                let mut buf = Buffer::empty(area);
+                let parts = Parts {
+                    layout: LAYOUT,
+                    info: &info(),
+                    overlay: &Overlay::None,
+                    notice: None,
+                    style: &st,
+                };
+                let board = Block::new().borders(Borders::ALL).title("board");
+                let logo = Block::new();
+                render_parts(area, &mut buf, &parts, board, frame, logo);
+                buf
+            };
+            // The same layout with no art: a motif that does not exist.
+            let plain = draw(Some(BorderWidget {
+                motif: usize::MAX,
+                palette,
+                smooth: true,
+            }));
+            let framed = draw(Some(BorderWidget {
+                motif,
+                palette,
+                smooth: true,
+            }));
+            for y in 0..area.height {
+                for x in 0..area.width {
+                    let p = (x, y).into();
+                    if outer.contains(p) && !inner.contains(p) {
+                        continue;
+                    }
+                    assert_eq!(framed[(x, y)], plain[(x, y)], "motif {motif} at ({x}, {y})");
+                    if inner.contains(p) && !r.board.contains(p) {
+                        assert_eq!(framed[(x, y)].symbol(), " ", "gap at ({x}, {y})");
+                    }
+                }
+            }
+        }
+    }
+
+    /// At 80×24 a game that may have a border draws exactly what it drew
+    /// before borders existed.
+    #[test]
+    fn eighty_by_twenty_four_has_no_border() {
+        use crate::game::GameConfig;
+        use crate::gfx::{ColorDepth, Palette};
+        let game = Game::new(GameConfig {
+            mode: Mode::Equals,
+            start_level: 2,
+            seed: 7,
+            grid_w: LAYOUT.grid_w,
+            grid_h: LAYOUT.grid_h,
+            tuning: nomnum_tuning::Tuning::default(),
+            hints: true,
+        });
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let st = UiStyle::new(Theme::Color);
+        let draw = |w, h, border_seed| {
+            let ctx = PlayCtx {
+                layout: LAYOUT,
+                palette: &palette,
+                time: 0.0,
+                smooth: true,
+                border_seed,
+                sound_note: None,
+                notice: None,
+                name_entry: None,
+                style: &st,
+            };
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            render_play(area, &mut buf, &game, &ctx);
+            buf
+        };
+        assert_eq!(draw(80, 24, Some(7)), draw(80, 24, None));
+        assert_eq!(draw(87, 40, Some(7)), draw(87, 40, None));
+        assert_ne!(draw(88, 30, Some(7)), draw(88, 30, None));
+    }
+
+    #[test]
+    fn bordered_playing_screen() {
+        use crate::gfx::{ColorDepth, Palette};
+        let st = UiStyle::new(Theme::Color);
+        let pipes = border::MOTIFS
+            .iter()
+            .position(|m| m.name == "pipes")
+            .unwrap();
+        let text = draw(100, 32, |area, buf| {
+            let board = Block::new().borders(Borders::ALL).title("board");
+            let frame = BorderWidget {
+                motif: pipes,
+                palette: Palette::new(ColorDepth::TrueColor, Theme::Color),
+                smooth: true,
+            };
+            let parts = Parts {
+                layout: LAYOUT,
+                info: &info(),
+                overlay: &Overlay::None,
+                notice: None,
+                style: &st,
+            };
+            render_parts(area, buf, &parts, board, Some(frame), Block::new())
+        });
+        assert!(text.contains("Level 3"), "{text}");
+        assert!(text.contains("6 left to eat"), "{text}");
+        assert_snapshot("play_bordered", &text);
     }
 }

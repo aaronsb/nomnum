@@ -22,7 +22,7 @@
 //! [`Palette::with_scheme`]: super::palette::Palette::with_scheme
 //! [`Palette::board_scheme`]: super::palette::Palette::board_scheme
 
-use super::palette::{GREEN_RGB, RGB, idx, phosphor, xterm_ghost};
+use super::palette::{GREEN_RGB, RGB, idx, nearest_xterm, phosphor, xterm_ghost};
 
 /// One board colour scheme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,12 +73,15 @@ pub const fn role(i: u8) -> Option<usize> {
     }
 }
 
+/// How many schemes there are.
+pub const SCHEME_COUNT: usize = 6;
+
 /// The schemes, in the order levels go through them. Neighbours differ in
 /// hue as well as colour, and the last differs from the first. Each board
 /// is dark and saturated: a dark grey board would sit too near the black
 /// of pupils and mouths and the grey of a guess's X, and a light one would
 /// lose the light sprites.
-pub const SCHEMES: [Scheme; 6] = [
+pub const SCHEMES: [Scheme; SCHEME_COUNT] = [
     Scheme {
         name: "deep blue",
         board: RGB[idx::DARK_BLUE as usize],
@@ -119,6 +122,45 @@ pub const SCHEMES: [Scheme; 6] = [
         xterm: [52, 131],
     },
 ];
+
+/// Each scheme's two border inks ([`idx::BORDER_LIGHT`] and
+/// [`idx::BORDER_ACCENT`]), in [`SCHEMES`] order. The board border
+/// (`gfx::border`) draws in these and the scheme's board and grid-line
+/// colours, on the screen's black, so a border always matches its board.
+/// The light ink is a pale tint of the grid lines; the accent a warm or
+/// contrasting colour for flowers, eyes and jewels.
+pub const BORDER_INKS: [[[u8; 3]; 2]; SCHEME_COUNT] = [
+    [[0xA4, 0xC0, 0xFF], [0xF4, 0xC4, 0x30]], // deep blue: ice, gold
+    [[0xEC, 0xB0, 0x78], [0x4E, 0xC8, 0xB4]], // rust: peach, turquoise
+    [[0x86, 0xDC, 0xBC], [0xFF, 0x8C, 0x6E]], // sea teal: mint, coral
+    [[0xD4, 0xA8, 0xF4], [0xF6, 0xCC, 0x48]], // plum: lilac, gold
+    [[0xBC, 0xDE, 0x74], [0xF4, 0x90, 0xB8]], // moss: lime, rose
+    [[0xF2, 0xA2, 0xB0], [0xEC, 0xCC, 0x64]], // maroon: blush, honey
+];
+
+/// [`BORDER_INKS`] as the nearest xterm colours.
+pub const BORDER_XTERM: [[u8; 2]; SCHEME_COUNT] = {
+    let mut t = [[0u8; 2]; SCHEME_COUNT];
+    let mut k = 0;
+    while k < SCHEME_COUNT {
+        t[k] = [
+            nearest_xterm(BORDER_INKS[k][0]),
+            nearest_xterm(BORDER_INKS[k][1]),
+        ];
+        k += 1;
+    }
+    t
+};
+
+/// Which border ink a palette index is: 0 light, 1 accent; `None` for
+/// every other index.
+pub const fn border_role(i: u8) -> Option<usize> {
+    match i {
+        idx::BORDER_LIGHT => Some(0),
+        idx::BORDER_ACCENT => Some(1),
+        _ => None,
+    }
+}
 
 /// The scheme for `level` (1-based): level 1 takes scheme 0, the deep blue,
 /// and each level after it the next scheme, round and round.

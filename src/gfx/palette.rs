@@ -68,34 +68,44 @@ pub mod idx {
     /// faded things drawn on it. Like the board and its grid lines it
     /// follows the level's scheme (see `gfx::scheme`).
     pub const GHOST: u8 = 17;
+    /// The board border's light ink: a pale tint of the scheme's grid
+    /// lines. Follows the level's scheme (see `gfx::scheme::BORDER_INKS`).
+    pub const BORDER_LIGHT: u8 = 18;
+    /// The board border's accent: a warm or contrasting colour picked
+    /// for each scheme, for flowers, eyes and jewels.
+    pub const BORDER_ACCENT: u8 = 19;
 }
 
-/// Number of palette entries, counting [`idx::CLEAR`] and [`idx::GHOST`].
-pub const ENTRIES: usize = 18;
+/// Number of palette entries, counting [`idx::CLEAR`], [`idx::GHOST`] and
+/// the two border inks.
+pub const ENTRIES: usize = 20;
 
 /// The base palette: sixteen colours in the spirit of 1980s low-res
 /// home-computer palettes. Our own values, indexed by [`idx`]. Then the
-/// entry that stands in for [`idx::CLEAR`] when measuring distances, and
-/// scheme 0's ghost, [`scheme::ghost`] of the dark blue.
+/// entry that stands in for [`idx::CLEAR`] when measuring distances,
+/// scheme 0's ghost, [`scheme::ghost`] of the dark blue, and scheme 0's
+/// border inks ([`scheme::BORDER_INKS`]).
 pub const RGB: [[u8; 3]; ENTRIES] = [
-    [0x00, 0x00, 0x00], // black
-    [0xD8, 0x2C, 0x3C], // red
-    [0x1C, 0x1E, 0x6A], // dark blue (the board)
-    [0xD0, 0x40, 0xE8], // purple, leaning magenta
-    [0x14, 0x74, 0x40], // dark green
-    [0x5C, 0x5C, 0x68], // grey
-    [0x34, 0x5E, 0xD8], // medium blue (grid lines)
-    [0x8C, 0xB8, 0xFF], // light blue
-    [0x7A, 0x4E, 0x14], // brown
-    [0xF2, 0x7E, 0x1A], // orange
-    [0xA8, 0xA8, 0xB4], // grey 2
-    [0xFF, 0x9A, 0xCC], // pink
-    [0x40, 0xE0, 0x44], // green
-    [0xF8, 0xE6, 0x3A], // yellow
-    [0x4C, 0xEA, 0xDA], // aqua
-    [0xFF, 0xFF, 0xFF], // white
-    [0x00, 0x00, 0x00], // clear (treated as black)
-    [0x12, 0x14, 0x46], // ghost: two thirds of the dark blue
+    [0x00, 0x00, 0x00],        // black
+    [0xD8, 0x2C, 0x3C],        // red
+    [0x1C, 0x1E, 0x6A],        // dark blue (the board)
+    [0xD0, 0x40, 0xE8],        // purple, leaning magenta
+    [0x14, 0x74, 0x40],        // dark green
+    [0x5C, 0x5C, 0x68],        // grey
+    [0x34, 0x5E, 0xD8],        // medium blue (grid lines)
+    [0x8C, 0xB8, 0xFF],        // light blue
+    [0x7A, 0x4E, 0x14],        // brown
+    [0xF2, 0x7E, 0x1A],        // orange
+    [0xA8, 0xA8, 0xB4],        // grey 2
+    [0xFF, 0x9A, 0xCC],        // pink
+    [0x40, 0xE0, 0x44],        // green
+    [0xF8, 0xE6, 0x3A],        // yellow
+    [0x4C, 0xEA, 0xDA],        // aqua
+    [0xFF, 0xFF, 0xFF],        // white
+    [0x00, 0x00, 0x00],        // clear (treated as black)
+    [0x12, 0x14, 0x46],        // ghost: two thirds of the dark blue
+    scheme::BORDER_INKS[0][0], // border light
+    scheme::BORDER_INKS[0][1], // border accent
 ];
 
 /// Weighted squared RGB distance; green counts most, then blue, then red.
@@ -129,7 +139,9 @@ pub const fn luma(c: [u8; 3]) -> u32 {
 /// The green-screen palette: every entry as a phosphor green of the same
 /// brightness order. Mid tones are lifted (half linear, half square
 /// root) so dim sprites still stand off the dark board. The ghost is the
-/// green board's own ghost, as in colour.
+/// green board's own ghost, as in colour. The border's two inks, about
+/// as bright as each other in colour, are a middle and a bright green, so
+/// they stay two inks.
 pub const GREEN_RGB: [[u8; 3]; ENTRIES] = {
     let mut t = [[0u8; 3]; ENTRIES];
     let mut i = 0;
@@ -140,6 +152,8 @@ pub const GREEN_RGB: [[u8; 3]; ENTRIES] = {
         i += 1;
     }
     t[idx::GHOST as usize] = scheme::ghost(t[idx::DARK_BLUE as usize]);
+    t[idx::BORDER_LIGHT as usize] = phosphor(170);
+    t[idx::BORDER_ACCENT as usize] = phosphor(240);
     t
 };
 
@@ -169,7 +183,7 @@ pub const fn xterm_rgb(n: u8) -> [u8; 3] {
 
 /// Nearest xterm colour among 16–255. Indices 0–15 are skipped: terminals
 /// let users redefine them, so they are not a fixed colour.
-const fn nearest_xterm(c: [u8; 3]) -> u8 {
+pub const fn nearest_xterm(c: [u8; 3]) -> u8 {
     nearest_xterm_darker(c, u32::MAX)
 }
 
@@ -241,6 +255,8 @@ const ANSI16: [Color; ENTRIES] = [
     Color::White,        // white
     Color::Reset,        // clear
     Color::Black,        // ghost, darker than the blue board
+    Color::Cyan,         // border light
+    Color::LightYellow,  // border accent
 ];
 
 fn ansi16_green(i: usize) -> Color {
@@ -325,10 +341,29 @@ impl Palette {
         }
     }
 
+    /// The scheme's colour for a border ink, or `None` for any other
+    /// index, for scheme 0 (the base tables hold its inks) and wherever
+    /// the base tables serve every scheme: the green screen keeps one
+    /// pair of border inks, its border dark and mid follow the board.
+    fn border_color(&self, i: u8) -> Option<Color> {
+        let role = scheme::border_role(i)?;
+        let k = self.board_scheme();
+        if k == 0 {
+            return None;
+        }
+        match (self.depth, self.theme) {
+            (ColorDepth::TrueColor, Theme::Color) => Some(rgb_color(scheme::BORDER_INKS[k][role])),
+            (ColorDepth::Ansi256, Theme::Color) => {
+                Some(Color::Indexed(scheme::BORDER_XTERM[k][role]))
+            }
+            _ => None,
+        }
+    }
+
     /// The terminal colour for palette index `i` at this depth and theme,
     /// the board's roles in this palette's scheme.
     pub fn color(&self, i: u8) -> Color {
-        if let Some(c) = self.scheme_color(i) {
+        if let Some(c) = self.scheme_color(i).or_else(|| self.border_color(i)) {
             return c;
         }
         let i = i as usize;

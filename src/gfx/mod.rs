@@ -15,6 +15,7 @@
 // Some helpers here are for screens that do not exist yet.
 #![allow(dead_code)]
 
+pub mod border;
 pub mod framebuffer;
 #[cfg(test)]
 mod golden;

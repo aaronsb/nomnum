@@ -6,18 +6,29 @@ Usage: tmux capture-pane -e -p -t <pane> | tools/ansi2png.py out.png [cols rows]
 Sextant (U+1FB00-1FB3B) and block glyphs are drawn as exact pixels, and smooth
 mosaics (U+1FB3C-1FB67) as their filled polygons, so the image shows what a
 terminal with working sextants and mosaics shows, whatever fonts are
-installed. Other text uses a monospace font.
+installed. Other text uses a monospace font, and for a character it lacks
+(the border motifs' florettes and moons) the first font in FONT_PATHS that
+has it, centred in its cell. Without cols and rows the image fits the input.
 """
 
+import os
 import re
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
+try:
+    from fontTools.ttLib import TTFont
+except ImportError:  # without fontTools, every character uses the first font
+    TTFont = None
+
 CW, CH = 10, 20  # pixels per terminal cell
 FONT_PATHS = [
     "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf",
 ]
 ANSI16 = [
     (0, 0, 0), (205, 49, 49), (13, 188, 121), (229, 229, 16),
@@ -85,6 +96,29 @@ def mosaic_polygon(ch):
 HALF = {"▀": "top", "▄": "bottom"}
 
 
+class Fonts:
+    """The fonts of FONT_PATHS that exist, and which characters each has."""
+
+    def __init__(self, size):
+        self.fonts = []
+        for path in FONT_PATHS:
+            if not os.path.exists(path):
+                continue
+            cmap = None
+            if TTFont is not None:
+                cmap = set(TTFont(path, lazy=True).getBestCmap())
+            self.fonts.append((ImageFont.truetype(path, size), cmap))
+        if not self.fonts:
+            sys.exit("no font found; edit FONT_PATHS")
+
+    def pick(self, ch):
+        """(font, whether it is the first) for ch."""
+        for i, (font, cmap) in enumerate(self.fonts):
+            if cmap is None or ord(ch) in cmap:
+                return font, i == 0
+        return self.fonts[0][0], True
+
+
 def parse_sgr(params, fg, bg, bold, rev):
     nums = [int(p) if p else 0 for p in params.split(";")] if params else [0]
     i = 0
@@ -131,14 +165,17 @@ def parse_sgr(params, fg, bg, bold, rev):
 
 def main():
     out = sys.argv[1]
-    cols = int(sys.argv[2]) if len(sys.argv) > 2 else 80
-    rows = int(sys.argv[3]) if len(sys.argv) > 3 else 24
-    font_path = next(p for p in FONT_PATHS if __import__("os").path.exists(p))
-    font = ImageFont.truetype(font_path, 16)
+    token = re.compile(r"\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[A-Za-z]|(.)", re.S)
+    lines = sys.stdin.read().split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    widths = [sum(1 for m in token.finditer(ln) if m.group(2) is not None) for ln in lines]
+    cols = int(sys.argv[2]) if len(sys.argv) > 2 else max(widths, default=80)
+    rows = int(sys.argv[3]) if len(sys.argv) > 3 else len(lines)
+    lines = lines[:rows]
+    fonts = Fonts(16)
     img = Image.new("RGB", (cols * CW, rows * CH), DEFAULT_BG)
     draw = ImageDraw.Draw(img)
-    token = re.compile(r"\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[A-Za-z]|(.)", re.S)
-    lines = sys.stdin.read().split("\n")[:rows]
     for y, line in enumerate(lines):
         fg = bg = None
         bold = rev = False
@@ -174,7 +211,13 @@ def main():
                 draw.rectangle([x0, y0 + (0 if top else CH // 2), x0 + CW - 1,
                                 y0 + (CH // 2 if top else CH) - 1], fill=f)
             else:
-                draw.text((x0, y0 + 1), ch, font=font, fill=f,
+                font, first = fonts.pick(ch)
+                dx = 0
+                if not first:
+                    # A fallback font's glyph, centred in the cell.
+                    left, _, right, _ = font.getbbox(ch)
+                    dx = (CW - (right - left)) // 2 - left
+                draw.text((x0 + dx, y0 + 1), ch, font=font, fill=f,
                           stroke_width=1 if bold else 0, stroke_fill=f)
             x += 1
     img.save(out)
