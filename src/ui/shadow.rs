@@ -49,6 +49,9 @@ fn darken(c: Color, background: bool) -> Color {
         Color::Indexed(n) if n >= 16 => Color::Indexed(darker_index(n)),
         Color::Black => Color::Black,
         _ if background => Color::Black,
+        // The green screen keeps to shades of green.
+        Color::LightGreen => Color::Green,
+        Color::Green => Color::Black,
         _ => Color::DarkGray,
     }
 }
@@ -123,6 +126,14 @@ mod tests {
         assert_eq!(darken(Color::Reset, false), Color::DarkGray);
         assert_eq!(darken(Color::Black, false), Color::Black);
         assert_eq!(darken(Color::Black, true), Color::Black);
+    }
+
+    #[test]
+    fn green_stays_green_on_the_green_screen() {
+        assert_eq!(darken(Color::LightGreen, false), Color::Green);
+        assert_eq!(darken(Color::Green, false), Color::Black);
+        assert_eq!(darken(Color::LightGreen, true), Color::Black);
+        assert_eq!(darken(Color::Green, true), Color::Black);
     }
 
     #[test]
