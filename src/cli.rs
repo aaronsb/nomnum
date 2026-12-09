@@ -23,11 +23,11 @@ pub struct Cli {
     #[arg(long)]
     pub seed: Option<u64>,
 
-    /// Start with sound off (M turns it back on).
+    /// Start with all sound off for this session (music and effects).
     #[arg(long)]
     pub mute: bool,
 
-    /// Write every sound effect as a WAV file into DIR, then exit.
+    /// Write every sound effect and music loop as a WAV file into DIR, then exit.
     #[arg(long, value_name = "DIR")]
     pub dump_sfx: Option<PathBuf>,
 }
