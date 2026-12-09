@@ -3,10 +3,10 @@
 
                  Multiples   Factors   Primes   Equals   Mixed
 
-                     Name             Score  Level  Date
+               Name             Score  Level  Difficulty  Date
 
-                 1.  Robin             1250      6  2026-12-01
-                 2.  Sam                340      2  2026-12-08
+           1.  Robin             1250      6  Extra hard  2026-12-01
+           2.  Sam                340      2  Normal      2026-12-08
 
 
 

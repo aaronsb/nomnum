@@ -14,6 +14,9 @@
 //! [`WALL_PX`]). On a Mixed board each cell wears its rule's badge at the
 //! top of its right margin, clear of all of these (see [`super::badge`]).
 //!
+//! On Extra hard a wrong number about to hatch into a Snark wobbles: its
+//! label shakes a column either way and flashes (see [`wobble`]).
+//!
 //! A Snark with an extra ability wears its badge, one glyph, on the
 //! terminal cell at the top right of its sprite (see [`snark_badge_cell`]).
 //! The Reviver inverts whatever it floats over through the fixed table
@@ -80,6 +83,12 @@ pub const MARK_AT: (i32, i32) = (8, 3);
 /// Warnings flash at this rate (full on/off cycles per second).
 pub const WARNING_HZ: f32 = 4.0;
 
+/// A hatching label shakes left, back, right and back this many times a
+/// second.
+pub const WOBBLE_HZ: f32 = 3.0;
+/// A hatching label's colour while it is shifted.
+pub const LABEL_HATCHING: u8 = idx::YELLOW;
+
 /// The glyph on a Snark's badge, drawn on the Snark's own colour.
 pub const SNARK_BADGE_INK: u8 = idx::BLACK;
 /// The Reviver's badge: a black ↺ on white.
@@ -101,6 +110,9 @@ pub struct Scene {
     /// Row-major like `labels`: on a Mixed board, the rule each cell must
     /// fit, drawn as its badge. Only on cells with a label.
     pub badges: Vec<Option<Rule>>,
+    /// Row-major like `labels`: whether each cell's number is about to
+    /// hatch into a Snark, so its label wobbles.
+    pub wobbles: Vec<bool>,
     /// Maze walls, each as a cell and the side it stands on,
     /// `Dir::Right` or `Dir::Down`.
     pub walls: Vec<(Pos, Dir)>,
@@ -133,6 +145,7 @@ impl Scene {
             marks: vec![None; grid_w as usize * grid_h as usize],
             ghosts: vec![None; grid_w as usize * grid_h as usize],
             badges: vec![None; grid_w as usize * grid_h as usize],
+            wobbles: vec![false; grid_w as usize * grid_h as usize],
             walls: Vec::new(),
             nommer: Motion {
                 from: home,
@@ -159,6 +172,7 @@ impl Scene {
                     scene.set_label(x, y, Some(&cell.label));
                     scene.set_mark(x, y, game.mark(Pos { x, y }));
                     scene.set_badge(x, y, cell.badge);
+                    scene.set_wobble(x, y, game.wobbling(Pos { x, y }));
                 } else {
                     scene.set_ghost(x, y, game.ghost(Pos { x, y }));
                 }
@@ -212,6 +226,17 @@ impl Scene {
     pub fn set_badge(&mut self, x: i32, y: i32, badge: Option<Rule>) {
         if let Some(i) = self.slot(x, y) {
             self.badges[i] = badge;
+        }
+    }
+
+    pub fn wobbling(&self, x: i32, y: i32) -> bool {
+        self.slot(x, y).is_some_and(|i| self.wobbles[i])
+    }
+
+    /// Set whether one cell's label wobbles; ignored off the grid.
+    pub fn set_wobble(&mut self, x: i32, y: i32, on: bool) {
+        if let Some(i) = self.slot(x, y) {
+            self.wobbles[i] = on;
         }
     }
 
@@ -392,6 +417,15 @@ pub fn flash_on(time: f32) -> bool {
     (time * WARNING_HZ * 2.0).floor() as i64 % 2 == 0
 }
 
+/// A hatching label at `time`: how many columns it shifts (left, back,
+/// right, back, [`WOBBLE_HZ`] times a second), and whether it flashes,
+/// which it does while shifted.
+pub fn wobble(time: f32) -> (i32, bool) {
+    let beat = (time * WOBBLE_HZ * 4.0).floor() as i64;
+    let shift = [-1, 0, 1, 0][beat.rem_euclid(4) as usize];
+    (shift, shift != 0)
+}
+
 /// The top-left pixel of a sprite following `m`, interpolated between
 /// cells. x snaps to even columns so sprites stay aligned to terminal
 /// cells as they slide sideways.
@@ -496,7 +530,7 @@ impl Widget for SceneWidget<'_> {
                         text.put(buf, at, ch, fg, Modifier::BOLD);
                     }
                 }
-                let (label, fg, modifier) = match scene.label(x, y) {
+                let (label, mut fg, mut modifier) = match scene.label(x, y) {
                     Some(label) => match scene.mark(x, y) {
                         Some(_) => (label, palette.color(LABEL_MARKED), Modifier::empty()),
                         None => (label, palette.color(LABEL), Modifier::BOLD),
@@ -506,8 +540,16 @@ impl Widget for SceneWidget<'_> {
                         None => continue,
                     },
                 };
+                let mut shift = 0;
+                if scene.wobbling(x, y) {
+                    let (by, flash) = wobble(scene.time);
+                    shift = by;
+                    if flash {
+                        (fg, modifier) = (palette.color(LABEL_HATCHING), Modifier::BOLD);
+                    }
+                }
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
-                for (col, ch) in label_columns(label) {
+                for (col, ch) in shifted(label, shift) {
                     text.put(buf, (gx * CELL_COLS + col, row), ch, fg, modifier);
                 }
             }
@@ -595,6 +637,20 @@ pub fn label_columns(label: &str) -> impl Iterator<Item = (u16, char)> + '_ {
         .take(room as usize)
         .enumerate()
         .map(move |(i, ch)| (start + i as u16, ch))
+}
+
+/// A label's columns as [`label_columns`] places them, moved `shift`
+/// columns sideways if it still clears the grid line on its left and the
+/// next cell on its right; else where they were.
+fn shifted(label: &str, shift: i32) -> impl Iterator<Item = (u16, char)> + '_ {
+    let cols: Vec<(u16, char)> = label_columns(label).collect();
+    let fits = cols.iter().all(|(c, _)| {
+        let to = i32::from(*c) + shift;
+        (1..i32::from(CELL_COLS)).contains(&to)
+    });
+    let shift = if fits { shift } else { 0 };
+    cols.into_iter()
+        .map(move |(c, ch)| ((i32::from(c) + shift) as u16, ch))
 }
 
 /// Snark badges, the crouch and the Reviver on the board.
@@ -720,6 +776,7 @@ pub(crate) mod tests {
                 grid_h: 5,
                 tuning: nomnum_tuning::Tuning::default(),
                 hints: false,
+                difficulty: crate::game::Challenge::Normal,
             });
             let scene = Scene::from_game(&game, 0.0);
             assert_eq!(scene.scheme, scheme::for_level(level), "level {level}");
@@ -741,6 +798,7 @@ pub(crate) mod tests {
                 grid_h: 5,
                 tuning: nomnum_tuning::Tuning::default(),
                 hints: false,
+                difficulty: crate::game::Challenge::Normal,
             });
             (Scene::from_game(&game, 0.0).walls, game.walls())
         };
@@ -897,6 +955,109 @@ pub(crate) mod tests {
             !text.contains('5'),
             "label under the sprite should be hidden: {text}"
         );
+    }
+
+    /// A label about to hatch shakes a column left, back, right and back,
+    /// in the hatching colour while it is off centre; a label with no room
+    /// to shift only flashes; a label that is not hatching never moves.
+    #[test]
+    fn a_hatching_label_wobbles_and_flashes() {
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let (white, yellow) = (palette.color(LABEL), palette.color(LABEL_HATCHING));
+        let mut s = Scene::new(6, 5);
+        s.nommer = at(5, 4);
+        s.set_label(0, 0, Some("21"));
+        s.set_label(1, 0, Some("21"));
+        s.set_label(2, 0, Some("123456789"));
+        s.set_wobble(0, 0, true);
+        s.set_wobble(2, 0, true);
+        let beat = 1.0 / (WOBBLE_HZ * 4.0);
+        let frames = [
+            ("  21     ", yellow),
+            ("   21    ", white),
+            ("    21   ", yellow),
+            ("   21    ", white),
+        ];
+        for (i, (want, fg)) in frames.into_iter().enumerate() {
+            s.time = (i as f32 + 0.5) * beat;
+            let buf = render(&s);
+            assert_eq!(row_text(&buf, 3, 1, 10), want, "beat {i}");
+            let two = (1..10).find(|x| buf[(*x, 3)].symbol() == "2").unwrap();
+            assert_eq!(buf[(two, 3)].fg, fg, "beat {i}");
+            // Its neighbour, not hatching, stays put and white.
+            assert_eq!(row_text(&buf, 3, 11, 20), "   21    ", "beat {i}");
+            assert_eq!(buf[(14, 3)].fg, white, "beat {i}");
+            // Nine columns have no room to shake, but flash.
+            assert_eq!(row_text(&buf, 3, 21, 30), "123456789", "beat {i}");
+            assert_eq!(buf[(21, 3)].fg, fg, "beat {i}");
+            // Nothing spills onto the grid line columns.
+            for x in [0, 10, 20, 30] {
+                let c = buf[(x, 3)].symbol().chars().next().unwrap();
+                assert!(!c.is_ascii_digit(), "beat {i}: {c:?} at column {x}");
+            }
+        }
+    }
+
+    /// A scene takes the wobble from the game: on Extra hard, a wrong
+    /// number close to hatching.
+    #[test]
+    fn from_game_takes_the_wobble() {
+        use crate::game::{Action, Challenge, GameConfig, Mode, Phase};
+        let mut game = Game::new(GameConfig {
+            mode: Mode::Multiples,
+            start_level: 1,
+            seed: 4,
+            grid_w: 6,
+            grid_h: 5,
+            tuning: nomnum_tuning::Tuning::default(),
+            hints: false,
+            difficulty: Challenge::ExtraHard,
+        });
+        game.handle(Action::Continue);
+        let wrong = (0..6)
+            .flat_map(|x| (0..5).map(move |y| Pos { x, y }))
+            .find(|p| game.cell(*p).is_some_and(|c| !c.correct))
+            .unwrap();
+        // Level 1 has no walls: walk there straight, eat it wrong, walk
+        // off and wait it out.
+        let walk = |game: &mut Game, to: Pos| {
+            while game.nommer().to != to {
+                let here = game.nommer().to;
+                let dir = match (to.x.cmp(&here.x), to.y.cmp(&here.y)) {
+                    (std::cmp::Ordering::Less, _) => Dir::Left,
+                    (std::cmp::Ordering::Greater, _) => Dir::Right,
+                    (_, std::cmp::Ordering::Less) => Dir::Up,
+                    _ => Dir::Down,
+                };
+                game.handle(Action::Move(dir));
+                game.tick(std::time::Duration::from_millis(200));
+            }
+        };
+        assert!(!Scene::from_game(&game, 0.0).wobbling(wrong.x, wrong.y));
+        walk(&mut game, wrong);
+        game.handle(Action::Eat);
+        game.handle(Action::Continue);
+        assert_eq!(game.phase(), &Phase::Playing);
+        let off = if wrong.x > 0 {
+            Pos {
+                x: wrong.x - 1,
+                ..wrong
+            }
+        } else {
+            Pos { x: 1, ..wrong }
+        };
+        walk(&mut game, off);
+        let mut seen = false;
+        for _ in 0..60 * 12 {
+            if game.wobbling(wrong) {
+                seen = true;
+                assert!(Scene::from_game(&game, 0.0).wobbling(wrong.x, wrong.y));
+                break;
+            }
+            assert!(!Scene::from_game(&game, 0.0).wobbling(wrong.x, wrong.y));
+            game.tick(std::time::Duration::from_nanos(16_666_667));
+        }
+        assert!(seen, "it never wobbled");
     }
 
     #[test]

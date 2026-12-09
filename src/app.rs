@@ -81,7 +81,7 @@ pub fn sfx_for(event: GameEvent) -> Option<Sfx> {
         GameEvent::Moved | GameEvent::Marked | GameEvent::Unmarked => Sfx::Move,
         GameEvent::CorrectEat => Sfx::Correct,
         GameEvent::WrongEat => Sfx::Wrong,
-        GameEvent::SnarkWarning => Sfx::Warning,
+        GameEvent::SnarkWarning | GameEvent::Hatched => Sfx::Warning,
         GameEvent::Caught => Sfx::Caught,
         GameEvent::LevelClear => Sfx::LevelClear,
         GameEvent::ExtraLife => Sfx::ExtraLife,
@@ -518,6 +518,7 @@ impl App {
             grid_h: layout.grid_h,
             tuning,
             hints: self.config.hints,
+            difficulty: self.config.difficulty,
         });
         Screen::Play(Box::new(Play {
             game,
@@ -733,6 +734,7 @@ impl App {
             score: game.score(),
             level: game.level(),
             date: store::today(),
+            difficulty: game.difficulty(),
         };
         let rank = self.scores.insert(game.mode(), entry);
         if self.store.save_scores(&self.scores).is_err() {
@@ -769,8 +771,9 @@ impl App {
                     }
                 }
                 Row::Sound => self.start_audio(),
-                // The board size is read when the next game starts.
-                Row::Smooth | Row::Hints | Row::Board | Row::Back => {}
+                // The board size and difficulty are read when the next
+                // game starts.
+                Row::Difficulty | Row::Smooth | Row::Hints | Row::Board | Row::Back => {}
             }
             self.save_config();
         }
@@ -877,7 +880,12 @@ impl App {
             }
             Screen::Title { sel } => crate::ui::title::render(area, buf, *sel, logo(), st),
             Screen::Modes { sel } => {
-                modes::render(area, buf, *sel, self.cli.level.unwrap_or(1), st);
+                let view = modes::ModesView {
+                    selected: *sel,
+                    start_level: self.cli.level.unwrap_or(1),
+                    difficulty: self.config.difficulty,
+                };
+                modes::render(area, buf, &view, st);
             }
             Screen::Play(play) => {
                 let ctx = PlayCtx {
@@ -929,6 +937,7 @@ mod tests {
             (GameEvent::GameOver, None),
             (GameEvent::Marked, Some(Sfx::Move)),
             (GameEvent::Unmarked, Some(Sfx::Move)),
+            (GameEvent::Hatched, Some(Sfx::Warning)),
         ];
         for (event, sfx) in cases {
             assert_eq!(sfx_for(event), sfx, "{event:?}");

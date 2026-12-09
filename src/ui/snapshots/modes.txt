@@ -1,6 +1,6 @@
 
                                    Pick a game
-
+                               Difficulty: Normal
 
           Multiples   Eat the numbers in the times table
                       MULTIPLES OF 7: 14, 21, 70

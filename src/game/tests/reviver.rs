@@ -8,10 +8,10 @@ const fn at(x: i32, y: i32) -> Pos {
     Pos { x, y }
 }
 
-/// A level-7 game in play with the right answers at `ghosts` eaten, no
-/// Snark due, and a Reviver due at once.
+/// A level-7 game on Hard in play with the right answers at `ghosts`
+/// eaten, no Snark due, and a Reviver due at once.
 fn reviver_game(seed: u64, ghosts: &[Pos]) -> Game {
-    let mut g = playing(Mode::Multiples, 7, seed);
+    let mut g = playing_on(Challenge::Hard, Mode::Multiples, 7, seed);
     put_nommer(&mut g, at(9, 9));
     let rule = g.rules()[0];
     for &p in ghosts {
@@ -51,7 +51,7 @@ fn fly_out(g: &mut Game) -> Vec<ReviverView> {
 }
 
 /// With no ghost on the board no Reviver comes, however often its clock
-/// runs out; and none comes before the tuning's level 7.
+/// runs out; and none comes before the tuning's level 7, even on Hard.
 #[test]
 fn no_reviver_without_a_ghost_or_before_its_level() {
     let mut g = reviver_game(1, &[]);
@@ -60,7 +60,7 @@ fn no_reviver_without_a_ghost_or_before_its_level() {
         g.tick(FRAME);
         assert_eq!(g.reviver(), None);
     }
-    let mut g = playing(Mode::Multiples, 6, 1);
+    let mut g = playing_on(Challenge::Hard, Mode::Multiples, 6, 1);
     assert_eq!(g.reviver_secs, f32::INFINITY);
     eat_all_but_one(&mut g);
     run(&mut g, 60.0);
