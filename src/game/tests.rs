@@ -1507,6 +1507,11 @@ fn a_scrambler_leaves_a_ghost_cell_empty() {
         &mut rng,
     ));
     run(&mut g, 0.55);
+    assert_ne!(
+        g.snarks()[0].motion.to,
+        left,
+        "the Scrambler must have stepped off"
+    );
     assert_eq!(g.cell(left), None);
     assert_eq!(g.ghost(left), Some("7"));
 }
