@@ -55,7 +55,7 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | X | Cross out the number you're on, or clear the cross |
 | P | Pause |
 | M | Music on or off |
-| N | Sound effects on or off |
+| N | Sound effects, the Snarks' steps included, on or off |
 | Q, Esc | Back to the menu |
 
 ## Options
@@ -67,11 +67,13 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | `--seed <n>` | The same boards every time |
 | `--mute` | No sound at all |
 | `--autoplay` | Let the computer play, game after game, until you press a key; then you are at the title screen. Works with `--mode`, `--level` and `--seed` |
-| `--dump-sfx <dir>` | Write every sound effect and tune as a WAV file, plus 30 s of the ambience and 3 minutes of one level's music, then exit |
+| `--dump-sfx <dir>` | Write every sound effect, Snark step sound and tune as a WAV file, plus 30 s of the ambience, 3 minutes of one level's music and 12 s of a level with Snarks stepping about, then exit |
 
 **Meet the Snarks**, on the main menu after "How to play", is a field guide to everything that moves on the board. Every kind of Snark walks an empty board, one of them wearing each extra trick's badge, with the Reviver floating by, the Helper's friend wandering about and the power-ups on a shelf along the bottom. Steer the magnifying glass over one with the arrows and press Enter to read its field notes: how fast it moves, when it first turns up, what it can learn and how to beat it, all from the game's own numbers. Esc closes the notes, and again goes back to the menu.
 
 "Difficulty" in Settings picks Normal, Hard or Extra hard. Hard gives the Snarks their extra tricks sooner and brings the Reviver, which un-eats numbers; on Extra hard the tricks come sooner still, and a wrong answer hatches into a Snark a few seconds after you step off it. The mode screen shows the difficulty, and each high score says which one it was played on.
+
+Every Snark makes a small sound of its own as it steps, so you can hear one coming. "Music", "Ambience" and "Effects" in Settings turn the tunes, the quiet wind, footsteps and creaks between them, and the sound effects (the steps among them) on or off one by one; M and N do the music and the effects during play. With the music off and the ambience on, the ambience still plays between where the tunes would be.
 
 Leave the title or a menu screen alone for 30 seconds and the computer plays a short demo game, with the sound effects off; press any key to get back to where you were.
 

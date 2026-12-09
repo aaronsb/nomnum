@@ -60,9 +60,13 @@ pub struct Config {
     pub audio_device: Option<String>,
     /// False when the player picked "No sound".
     pub sound: bool,
-    /// Background music on (M key).
+    /// The tunes on (M key, or Settings).
     pub music: bool,
-    /// Sound effects on (N key).
+    /// The ambience between a level's tunes on (Settings). A config
+    /// saved before the setting turns it on.
+    pub ambience: bool,
+    /// Sound effects, the Snarks' steps among them, on (N key, or
+    /// Settings).
     pub sfx: bool,
     /// Draw diagonal edges with smooth mosaic glyphs where the art allows.
     pub smooth: bool,
@@ -84,6 +88,7 @@ impl Default for Config {
             audio_device: None,
             sound: true,
             music: true,
+            ambience: true,
             sfx: true,
             smooth: true,
             hints: true,
@@ -125,6 +130,9 @@ impl Config {
         }
         if let Some(toml::Value::Boolean(b)) = table.get("music") {
             cfg.music = *b;
+        }
+        if let Some(toml::Value::Boolean(b)) = table.get("ambience") {
+            cfg.ambience = *b;
         }
         if let Some(toml::Value::Boolean(b)) = table.get("sfx") {
             cfg.sfx = *b;
@@ -401,6 +409,7 @@ mod tests {
             audio_device: Some("USB Speakers".into()),
             sound: true,
             music: false,
+            ambience: false,
             sfx: true,
             smooth: false,
             hints: false,
@@ -413,6 +422,9 @@ mod tests {
         assert!(text.contains("color = \"256\""), "{text}");
         assert!(text.contains("theme = \"green\""), "{text}");
         assert!(text.contains("hints = false"), "{text}");
+        assert!(text.contains("music = false"), "{text}");
+        assert!(text.contains("ambience = false"), "{text}");
+        assert!(text.contains("sfx = true"), "{text}");
         assert!(text.contains("board = \"large\""), "{text}");
         assert!(text.contains("difficulty = \"extra_hard\""), "{text}");
         assert!(!dir.join("config/config.toml.tmp").exists());
@@ -464,6 +476,31 @@ mod tests {
         let old = Config::parse("theme = \"green\"\nsfx = false\n");
         assert!(old.smooth && old.hints);
         assert_eq!(old.board, BoardSize::Normal);
+    }
+
+    /// A config saved before the ambience setting keeps its music and
+    /// effects choices and has the ambience on; each of the three reads
+    /// back on its own.
+    #[test]
+    fn music_ambience_and_effects_load_apart() {
+        let old = Config::parse("volume = 0.5\nsound = true\nmusic = false\nsfx = false\n");
+        assert!(!old.music && !old.sfx);
+        assert!(old.ambience);
+        for (music, ambience, sfx) in [(true, false, true), (false, true, false)] {
+            let cfg = Config {
+                music,
+                ambience,
+                sfx,
+                ..Config::default()
+            };
+            let back = Config::parse(&toml::to_string(&cfg).unwrap());
+            assert_eq!(
+                (back.music, back.ambience, back.sfx),
+                (music, ambience, sfx)
+            );
+        }
+        assert!(!Config::parse("ambience = false").ambience);
+        assert!(Config::parse("ambience = 0").ambience);
     }
 
     /// Each difficulty reads back as saved; a config from before the

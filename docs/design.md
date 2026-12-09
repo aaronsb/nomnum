@@ -242,6 +242,21 @@ Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycl
 | A shield takes a catch | Two short high chirps |
 | Intermission | A short original tune (8–16 notes) |
 
+**Steps.** Everything that walks the board makes a short, quiet sound of its own on each step that moves it, so the player hears the Snarks coming without looking:
+
+| Who | Step sound |
+|---|---|
+| Drifter | A soft glide: a triangle sliding up a fourth and settling, 60 ms |
+| Hopper | A small boing: a quarter-duty pulse swooping up, then down past where it began, 70 ms |
+| Stalker | A low tick: a narrow pulse at about 150 Hz, 18 ms |
+| Scrambler | A scratchy blip: noise, a squeak, noise, 38 ms |
+| A Jumper's crouch | A square winding down, 70 ms |
+| A Jumper's leap | A pulse springing up two octaves, 100 ms |
+| The Reviver | A faint high triangle shimmer, when it comes on and when it restores its ghost (not while it floats) |
+| The Helper's friend | A friendly two-note up-chirp |
+
+A Snark notes a step as it enters from its warning and on each step that moves it, off the board included; a step on the spot (walled in) is silent, and so is every Snark and the Reviver while play is paused, frozen or held. A Jumper's crouch and leap take the place of its kind's step. The game notes these as `Footstep`s in a queue of their own (`Game::take_footsteps`), apart from `GameEvent`, so the event stream and the determinism digests over it are as they were; noting one draws from no random stream. They are effects: the Effects setting and N silence them, and the demo plays none. They play on two voices of their own, so they never take a voice from an effect, at most a third of an eat's peak. Five Snarks stepping together must not become a racket, so the synth drops a step sound when both step voices are busy, or when the same sound started less than 90 ms ago. Each step's pitch is scaled by a factor between 0.95 and 1.05 drawn from the synth's own seeded generator, which no game stream touches. The numbers are in `audio/steps.rs`. `--dump-sfx` writes each as `step_<who>.wav`, and `snark_steps_mix.wav`: 12 s of a Hard level 10 the computer plays, with every kind, a Jumper and the Reviver about, rendered offline through the whole mix with the level's music.
+
 **Music.** Background music uses the same instruments: triangle bass, pulse lead, noise drums, on 4 voices of its own so effects never cut it off, mixed below the effects. The title screen loops the title tune. In play a director runs each level as a series of sections:
 
 1. A tune from a pool of nine original 8–16 bar tunes, played once or twice through. They vary in key, major or minor, tempo (104–136 BPM) and feel: bright, bouncy, marching, mysterious, sneaky, a lazy swing, an adventure.
@@ -260,7 +275,7 @@ Each note still starts and stops hard. Nothing in the ambience runs past its end
 
 When 3 or fewer correct cells are left, Hurry starts. A tune plays about 20% faster with an extra arpeggio layer, and the ambience's blips come twice as often. The next level starts Calm again. The whole director holds still while the game is paused or an explanation box is up; held music fades out in about 2 ms, and back in on resume, to avoid a click. Under an explanation box a quiet cue of its own plays on two more music voices: half a second after the effects fall silent, a slow triangle arpeggio in F major at 76 BPM steps up to about the ambience's loudness and loops until the box closes, then fades out in 30 ms (`music_reflect.wav` plays a wrong eat through it). The same cue plays over the field notes of Meet the Snarks, holding the menus' tune. `--dump-sfx` also writes each tune, calm and hurry (`music_play_<n>_*.wav`), 30 s of ambience (`music_ambient.wav`), and 3 minutes of one level's director (`music_level_sample.wav`).
 
-**Output.** cpal, ALSA by default (PipeWire desktops route it via pipewire-alsa); a `pipewire` cargo feature enables cpal's native backend. The game thread sends sound events over a lock-free ring buffer; the cpal callback runs the synth with no locks or allocation. With no audio device the game runs silent and the status line shows "sound off". `--mute` silences everything; M toggles music and N toggles effects, and both choices are saved. `nomnum --dump-sfx <dir>` writes each effect as a WAV.
+**Output.** cpal, ALSA by default (PipeWire desktops route it via pipewire-alsa); a `pipewire` cargo feature enables cpal's native backend. The game thread sends sound events over a lock-free ring buffer; the cpal callback runs the synth with no locks or allocation. With no audio device the game runs silent and the status line shows "sound off". The note names what is off: "music off", "effects off" or "music and effects off", and "sound off" only when music, ambience and effects are all off (or `--mute`, or there is no device); the ambience is never named, since it plays while it is on. `--mute` silences everything for the session. Three settings turn the rest on and off apart, and each is saved: Music (the tunes, the title's included, and the reflect cue; M in play), Ambience (the director's ambient stretches; Settings only) and Effects (every effect and the steps; N in play). The director keeps time whichever is off: it runs its plan as ever, and a mute only gates what it plays. With the music off and the ambience on, the ambience plays where it always did, between tunes that pass in silence; with the ambience off, the tunes play and the stretches between them are quiet. A tune's last note fades out over 2 ms where a muted stretch begins, so it does not click; switching a mute cuts at once. A config saved before the Ambience setting has it on. `nomnum --dump-sfx <dir>` writes each effect as a WAV.
 
 **Device choice.** At startup, enumerate the output devices and let the player pick one. The choice is saved in config and preselected next time.
 
@@ -280,7 +295,8 @@ Single binary, in a Cargo workspace with two library crates beside it: `nomnum-t
 | `crates/nomnum-builders` | rules, cell values, expressions, the problem builders and the dealer; property tests over many seeds, targets and levels |
 | `game/` | rule choice per level, the board grid, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code; reads its numbers from `Tuning` and its cells from the builders. |
 | `gfx/` | framebuffer, cell packer, sprites, palette, board widget, rule badges, board borders and their motif art, sextant test, title logo |
-| `audio/` | oscillators, effect sequencer, cpal output, device list, WAV dump |
+| `audio/` | oscillators, effect sequencer, step sounds, music director, cpal output, device list, WAV dump |
+| `mixdown.rs` | the offline render of a stretch of real play for `--dump-sfx` |
 | `ui/` | screens, status line, key mapping |
 | `game/bot.rs` | the computer player of demo games and `--autoplay`, and the scripted players of the determinism tests (Seek, Dodge and the gate player) |
 | `app.rs` | main loop, screen state machine, resize check |
@@ -299,11 +315,11 @@ Screens: startup check (sextant test + audio device pick), title (animated sexta
 | Space, Enter | Eat; in the gate box only Enter takes the answer showing (Space does nothing) |
 | X | Cross out a number, or clear the cross |
 | P | Pause |
-| M | Music on or off |
-| N | Sound effects on or off |
+| M | Music (the tunes) on or off |
+| N | Sound effects, the Snarks' steps included, on or off |
 | Q, Esc | Quit to the menu (asks to confirm); in the gate box, back off with no try |
 
-Files (XDG): `~/.config/nomnum/config.toml` with `difficulty = "normal" | "hard" | "extra_hard"`, `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `smooth = true|false`, `hints = true|false`, `board = "normal" | "large"`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, difficulty, date.
+Files (XDG): `~/.config/nomnum/config.toml` with `difficulty = "normal" | "hard" | "extra_hard"`, `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `ambience = true|false`, `sfx = true|false`, `smooth = true|false`, `hints = true|false`, `board = "normal" | "large"`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, difficulty, date.
 
 Flags: `--mode`, `--level`, `--seed` (repeatable boards), `--mute`, `--autoplay`, `--dump-sfx <dir>`.
 
@@ -335,7 +351,7 @@ The facts wrap in a column 35 wide and at most 8 rows beside the portrait, a dif
 
 **Attract mode.** After 30 s without a key press (`demo.idle_secs` in `nomnum-tuning`) on the title or a menu screen (mode select, settings, high scores, how to play, Meet the Snarks), the computer starts a demo game. Play, pause, the name entry at game over and the quit question never start one, and neither does the startup check, nor a window smaller than the game's (the size the startup check passed at) or the menus' own. The play screen looks as in a game, at 80×24 as everywhere, except that its key line, the last line, shows `DEMO · press any key` instead of the keys. Any key press ends the demo and goes back to exactly the screen it came from, with the same choice selected; that key does nothing else, so it cannot change a setting or open a menu. Only a key press does it: a resize, a focus change or a key's release does not. (Ctrl+C still quits.) Terminals without key releases send a held key as repeated presses, so key presses are ignored for 0.15 s (`demo.key_quiet_secs`) after a demo ends, and a held key does not go on to move the menu. A demo also ends by itself after 90 s of game time (`demo.time_limit_secs`), or 3 s after its game is over (`demo.game_over_secs`), with the game-over box showing for those seconds; either way it goes back to its screen, and the idle timer starts again from then. Each demo is the next mode in menu order (Multiples, Factors, Primes, Equals, Mixed, then round again), starting at the next of `demo.levels` (3, 6, 2, 5: four levels against five modes, so every pairing comes up in twenty demos), always on Normal whatever the difficulty setting, on the board size set, from a fresh seed. So the demos show walls, Mixed badges, Snarks and, at level 6, Snark extras.
 
-The demo's sound effects are off. Its music is the game's own, as the director plays any game: the title tune stops when the demo starts, each level plays its tunes and ambience, the explanation box has its cue, and the menu's title tune comes back with the menu. The status line's sound note says what the settings say, since the demo changes none of them.
+The demo's sound effects, the Snarks' steps among them, are off. Its music is the game's own, as the director plays any game: the title tune stops when the demo starts, each level plays its tunes and ambience, the explanation box has its cue, and the menu's title tune comes back with the menu. The status line's sound note says what the settings say, since the demo changes none of them.
 
 **`--autoplay`.** Starts the computer playing at launch, with the sound as set. When the window is big enough for a board it skips the startup check and uses the saved sound choice; otherwise the startup check shows first and play starts once it passes. It plays level after level, and 3 s after a game over starts a new one: `--mode`, or each mode in turn; from `--level`, or level 1; on the difficulty set; with `--seed` for the first game and the next seed for each one after (so a run repeats), or a fresh seed each game. The key line shows `AUTOPLAY · press any key`. While the computer plays, the animation (blinks, flashes, wobbles) is timed by game steps, not the clock, and `--autoplay` draws once per two steps (30 frames a second), so with `--seed` and the same terminal size every run draws the same frames; a stall delays frames and does not change them. A key press goes to the title screen, swallowed as in a demo, and the app goes on as usual from there, attract mode included.
 

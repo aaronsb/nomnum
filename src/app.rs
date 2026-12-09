@@ -100,6 +100,22 @@ pub fn sfx_for(event: GameEvent) -> Option<Sfx> {
     })
 }
 
+/// The sound of a step on the board.
+pub fn step_sound_for(step: crate::game::Footstep) -> audio::StepSound {
+    use crate::game::{Footstep, SnarkKind};
+    use audio::StepSound;
+    match step {
+        Footstep::Snark(SnarkKind::Drifter) => StepSound::Drifter,
+        Footstep::Snark(SnarkKind::Hopper) => StepSound::Hopper,
+        Footstep::Snark(SnarkKind::Stalker) => StepSound::Stalker,
+        Footstep::Snark(SnarkKind::Scrambler) => StepSound::Scrambler,
+        Footstep::Crouch => StepSound::Crouch,
+        Footstep::Leap => StepSound::Leap,
+        Footstep::Reviver => StepSound::Shimmer,
+        Footstep::Friend => StepSound::Chirp,
+    }
+}
+
 /// The board for a new game: the setting's size on the terminal the
 /// startup check passed at. That check found a board that fits there, so
 /// if a tuned normal grid would not, the game falls back to that one.
@@ -395,6 +411,15 @@ impl App {
         events.into_iter().filter_map(sfx_for).collect()
     }
 
+    /// The step sounds to play for these steps: none in a demo, like the
+    /// effects.
+    fn steps_to_play(&self, steps: Vec<crate::game::Footstep>) -> Vec<audio::StepSound> {
+        if !self.plays_effects() {
+            return vec![];
+        }
+        steps.into_iter().map(step_sound_for).collect()
+    }
+
     /// One game step, with the computer's move first when it plays.
     fn step(&mut self, dt: Duration) {
         self.steps += 1;
@@ -415,14 +440,18 @@ impl App {
     fn after_update(&mut self) {
         self.sync_music();
         let scoring = self.attract.demo.is_none();
-        let events = match &mut self.screen {
-            Screen::Play(play) => play.game.take_events(),
-            _ => vec![],
+        let (events, steps) = match &mut self.screen {
+            Screen::Play(play) => (play.game.take_events(), play.game.take_footsteps()),
+            _ => (vec![], vec![]),
         };
         let sounds = self.effects_to_play(events);
+        let steps = self.steps_to_play(steps);
         if let Some(audio) = self.audio.as_mut() {
             for sfx in sounds {
                 audio.play(sfx);
+            }
+            for step in steps {
+                audio.play_step(step);
             }
         }
         if let Screen::Play(play) = &mut self.screen
@@ -478,12 +507,8 @@ impl App {
     /// The status line's note about sound, or `None` when all is on.
     fn sound_note(&self) -> Option<&'static str> {
         let available = self.audio.as_ref().is_some_and(Audio::available);
-        match (self.muted || !available, self.config.music, self.config.sfx) {
-            (true, _, _) | (false, false, false) => Some("sound off"),
-            (false, false, true) => Some("music off"),
-            (false, true, false) => Some("effects off"),
-            (false, true, true) => None,
-        }
+        let c = &self.config;
+        sound_note_for(self.muted || !available, c.music, c.ambience, c.sfx)
     }
 
     /// What the music should be doing on the current screen.
@@ -574,16 +599,23 @@ impl App {
     fn start_audio(&mut self) {
         self.audio = None; // close the old device first
         if self.config.sound && !self.devices.is_empty() {
-            let mut audio = Audio::start(
+            self.audio = Some(Audio::start(
                 self.config.audio_device.as_deref(),
                 self.config.volume,
                 self.muted,
-            );
-            audio.set_music_muted(!self.config.music);
-            audio.set_sfx_muted(!self.config.sfx);
-            self.audio = Some(audio);
+            ));
+            self.apply_sound_toggles();
         }
         self.music_sent = None;
+    }
+
+    /// Pass the music, ambience and effects settings to the output.
+    fn apply_sound_toggles(&mut self) {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.set_music_muted(!self.config.music);
+            audio.set_ambience_muted(!self.config.ambience);
+            audio.set_sfx_muted(!self.config.sfx);
+        }
     }
 
     fn save_config(&mut self) {
@@ -809,16 +841,12 @@ impl App {
             Some(PlayInput::Quit) => self.confirm = Some(Confirm::ToMenu),
             Some(PlayInput::ToggleMusic) => {
                 self.config.music = !self.config.music;
-                if let Some(audio) = self.audio.as_mut() {
-                    audio.set_music_muted(!self.config.music);
-                }
+                self.apply_sound_toggles();
                 self.save_config();
             }
             Some(PlayInput::ToggleSfx) => {
                 self.config.sfx = !self.config.sfx;
-                if let Some(audio) = self.audio.as_mut() {
-                    audio.set_sfx_muted(!self.config.sfx);
-                }
+                self.apply_sound_toggles();
                 self.save_config();
             }
             Some(PlayInput::Game(action)) if !play.too_small => {
@@ -877,6 +905,7 @@ impl App {
                     }
                 }
                 Row::Sound => self.start_audio(),
+                Row::Music | Row::Ambience | Row::Effects => self.apply_sound_toggles(),
                 // The board size and difficulty are read when the next
                 // game starts.
                 Row::Difficulty | Row::Smooth | Row::Hints | Row::Board | Row::Back => {}
@@ -1061,9 +1090,42 @@ impl App {
     }
 }
 
+/// What the status line says is off: "sound off" only when nothing
+/// plays, else the settings that are off (the ambience has no note of
+/// its own: it is on or the sound is off).
+fn sound_note_for(silent: bool, music: bool, ambience: bool, sfx: bool) -> Option<&'static str> {
+    match (silent || !(music || ambience || sfx), music, sfx) {
+        (true, _, _) => Some("sound off"),
+        (false, false, false) => Some("music and effects off"),
+        (false, false, true) => Some("music off"),
+        (false, true, false) => Some("effects off"),
+        (false, true, true) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sound_note_names_what_is_off() {
+        // (music, ambience, effects) -> the note, with the sound available.
+        let cases = [
+            ((true, true, true), None),
+            ((false, true, true), Some("music off")),
+            ((true, false, true), None),
+            ((true, true, false), Some("effects off")),
+            ((false, false, true), Some("music off")),
+            ((false, true, false), Some("music and effects off")),
+            ((true, false, false), Some("effects off")),
+            ((false, false, false), Some("sound off")),
+        ];
+        for ((m, a, e), note) in cases {
+            assert_eq!(sound_note_for(false, m, a, e), note, "{m} {a} {e}");
+            // Muted or no device: silent whatever the settings say.
+            assert_eq!(sound_note_for(true, m, a, e), Some("sound off"));
+        }
+    }
 
     #[test]
     fn every_event_maps_to_its_sound() {
@@ -1099,6 +1161,28 @@ mod tests {
         // Every effect except none is reachable from some event.
         for sfx in Sfx::ALL {
             assert!(cases.iter().any(|(_, s)| *s == Some(sfx)), "{sfx:?}");
+        }
+    }
+
+    #[test]
+    fn every_footstep_maps_to_its_sound() {
+        use crate::game::{Footstep, SnarkKind};
+        use audio::StepSound;
+        let cases = [
+            (Footstep::Snark(SnarkKind::Drifter), StepSound::Drifter),
+            (Footstep::Snark(SnarkKind::Hopper), StepSound::Hopper),
+            (Footstep::Snark(SnarkKind::Stalker), StepSound::Stalker),
+            (Footstep::Snark(SnarkKind::Scrambler), StepSound::Scrambler),
+            (Footstep::Crouch, StepSound::Crouch),
+            (Footstep::Leap, StepSound::Leap),
+            (Footstep::Reviver, StepSound::Shimmer),
+            (Footstep::Friend, StepSound::Chirp),
+        ];
+        for (step, sound) in cases {
+            assert_eq!(step_sound_for(step), sound, "{step:?}");
+        }
+        for sound in StepSound::ALL {
+            assert!(cases.iter().any(|(_, s)| *s == sound), "{sound:?}");
         }
     }
 

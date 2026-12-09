@@ -409,6 +409,26 @@ fn a_demo_plays_no_effects() {
     assert_eq!(auto.effects_to_play(events()).len(), 3);
 }
 
+/// The Snarks' steps are effects: quiet in the demo, heard in the
+/// player's games and in `--autoplay`.
+#[test]
+fn a_demo_plays_no_steps() {
+    use crate::game::{Footstep, SnarkKind};
+    let steps = || vec![Footstep::Snark(SnarkKind::Hopper), Footstep::Leap];
+    let mut app = app("steps");
+    assert_eq!(
+        app.steps_to_play(steps()),
+        [audio::StepSound::Hopper, audio::StepSound::Leap]
+    );
+    app.update_attract(idle_out(&app));
+    assert!(app.attract.demo.is_some());
+    assert!(app.steps_to_play(steps()).is_empty());
+
+    let mut auto = app_with("steps-auto", &["--autoplay"]);
+    auto.begin_autoplay((80, 24));
+    assert_eq!(auto.steps_to_play(steps()).len(), 2);
+}
+
 /// The banner shows on the key line while the computer plays, and the
 /// player's own game keeps its key hints.
 #[test]

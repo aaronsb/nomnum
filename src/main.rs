@@ -3,6 +3,7 @@ mod audio;
 mod cli;
 mod game;
 mod gfx;
+mod mixdown;
 mod store;
 mod ui;
 
@@ -14,9 +15,11 @@ fn main() -> color_eyre::Result<()> {
 
     if let Some(dir) = &cli.dump_sfx {
         audio::dump_sfx(dir)?;
+        mixdown::write_snark_mix(dir)?;
         println!(
-            "Wrote {} sound effects and the music loops to {}",
+            "Wrote {} sound effects, {} step sounds, a mix of Snarks stepping and the music loops to {}",
             audio::Sfx::ALL.len(),
+            audio::StepSound::ALL.len(),
             dir.display()
         );
         return Ok(());

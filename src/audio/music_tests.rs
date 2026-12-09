@@ -672,6 +672,119 @@ fn hurry_does_not_touch_the_cue_and_the_music_mute_does() {
     }
 }
 
+/// A level's director sample by sample, with what it was playing, the
+/// tunes and the ambience muted as given.
+fn level_run(seed: u64, secs: f32, tunes_muted: bool, ambience_muted: bool) -> Vec<(Now, f32)> {
+    let mut m = Music::new(FAST_RATE);
+    m.tunes_muted = tunes_muted;
+    m.ambience_muted = ambience_muted;
+    m.command(MusicCmd::Play(Track::Play(seed)));
+    (0..(secs * FAST_RATE as f32) as usize)
+        .map(|_| {
+            let s = m.next_sample();
+            (m.now(), s)
+        })
+        .collect()
+}
+
+/// With the music off the director plays its ambience where it always
+/// did, between silent tunes; with the ambience off it plays the tunes
+/// and keeps quiet between them. Either way it keeps time: the same
+/// sections start on the same samples, each section that is on sounds
+/// exactly as with everything on once a 2 ms ramp is past, and each
+/// that is off is silent past the same ramp. (The one exception: with the
+/// music off the tune's last notes do not ring into the ambience as they
+/// do with everything on, so the ambience is compared from its first
+/// event; `a_muted_tune_does_not_ring_into_the_ambience` covers the
+/// silence before it.)
+#[test]
+fn music_and_ambience_mute_apart_and_the_director_keeps_time() {
+    let ramp = ramp_len(FAST_RATE);
+    let first_event = (super::ambience::params::DRONE_FIRST.0 * FAST_RATE as f32) as usize;
+    for seed in [1, 2] {
+        let all = level_run(seed, 240.0, false, false);
+        let no_music = level_run(seed, 240.0, true, false);
+        let no_ambience = level_run(seed, 240.0, false, true);
+        let sections = |run: &[(Now, f32)]| run.iter().map(|x| x.0).collect::<Vec<_>>();
+        assert_eq!(sections(&no_music), sections(&all), "seed {seed}");
+        assert_eq!(sections(&no_ambience), sections(&all), "seed {seed}");
+        let mut since_change = usize::MAX;
+        let mut heard = [0usize; 2];
+        for i in 0..all.len() {
+            since_change = if i > 0 && all[i].0 != all[i - 1].0 {
+                0
+            } else {
+                since_change.saturating_add(1)
+            };
+            if since_change < ramp {
+                continue;
+            }
+            let (now, full) = all[i];
+            let (on, off) = match now {
+                Now::Ambient => (no_music[i].1, no_ambience[i].1),
+                _ => (no_ambience[i].1, no_music[i].1),
+            };
+            let tail = now == Now::Ambient && since_change < first_event;
+            if !tail {
+                assert_eq!(on, full, "seed {seed} sample {i} {now:?}");
+            }
+            assert_eq!(off, 0.0, "seed {seed} sample {i} {now:?}");
+            heard[usize::from(now == Now::Ambient)] += usize::from(on != 0.0 && !tail);
+        }
+        assert!(heard[0] > 0 && heard[1] > 0, "seed {seed}: {heard:?}");
+    }
+}
+
+/// With the music off and the ambience on, nothing sounds from each
+/// tune-to-ambience handover (once the gate's ramp is past) until the
+/// ambience's first event: the muted tune's last bass note and drum hit
+/// do not ring into the stretch.
+#[test]
+fn a_muted_tune_does_not_ring_into_the_ambience() {
+    let ramp = ramp_len(FAST_RATE);
+    let quiet = (super::ambience::params::DRONE_FIRST.0 * FAST_RATE as f32) as usize;
+    let mut boundaries = 0;
+    for seed in 1..=5 {
+        let run = level_run(seed, 300.0, true, false);
+        for i in 1..run.len() {
+            if run[i].0 == Now::Ambient && run[i - 1].0 != Now::Ambient {
+                boundaries += 1;
+                let end = (i + quiet).min(run.len());
+                for (j, x) in run.iter().enumerate().take(end).skip(i + ramp) {
+                    assert_eq!(x.1, 0.0, "seed {seed} boundary {i} sample {j}");
+                }
+            }
+        }
+    }
+    assert!(boundaries >= 5, "only {boundaries} boundaries");
+}
+
+/// Muting the music cuts the tune at once, as it always has, and the
+/// ambience comes in on time at the next ambient stretch; muting both
+/// is silence.
+#[test]
+fn muting_mid_level_cuts_the_tune_and_keeps_the_ambience() {
+    let tl = timeline(3, 200.0);
+    let amb = tl.iter().find(|s| s.1 == Now::Ambient).unwrap().0;
+    let mut s = synth::Synth::new(FAST_RATE);
+    s.music_command(MusicCmd::Play(Track::Play(3)));
+    let rate = FAST_RATE as f32;
+    for _ in 0..(rate * 2.0) as usize {
+        s.next_sample();
+    }
+    s.music_muted = true;
+    let tune: Vec<f32> = (0..((amb - 2.0) * rate) as usize)
+        .map(|_| s.next_sample())
+        .collect();
+    assert!(tune.iter().all(|&x| x == 0.0), "the tune went on");
+    let ambience: Vec<f32> = (0..(rate * 10.0) as usize)
+        .map(|_| s.next_sample())
+        .collect();
+    assert!(ambience.iter().any(|&x| x != 0.0), "no ambience");
+    s.ambience_muted = true;
+    assert!((0..rate as usize).all(|_| s.next_sample() == 0.0));
+}
+
 fn note_name(m: u8) -> String {
     const N: [&str; 12] = [
         "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
