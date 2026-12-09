@@ -7,7 +7,7 @@ use nomnum_tuning::{RuleKind, Tuning};
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt};
 
-use super::{Mode, Rule, SnarkKind};
+use super::{Ability, Mode, Rule, SnarkKind, badge_glyph};
 
 /// What a board deals: one rule for every cell, or on a Mixed board a
 /// badge on each cell with the rule that cell must fit, one rule for each
@@ -134,8 +134,19 @@ pub(crate) fn wrong_text(rule: &Rule, value: &Value, badged: bool) -> String {
     }
 }
 
-/// What the box says after a Snark catches the Nommer.
-pub(crate) fn caught_text(kind: SnarkKind) -> String {
+/// What the box says after a Snark of `kind` catches the Nommer: its
+/// kind's way, or with an extra, the one its `badge` shows.
+pub(crate) fn caught_text(kind: SnarkKind, badge: Option<Ability>) -> String {
+    if let Some(ability) = badge {
+        let why = match ability {
+            Ability::Jumper => "crouch, then leap two cells, even over a wall.",
+            Ability::Chaser => "often chase you, round the walls.",
+            Ability::Scrambling => "change the numbers they walk over.",
+            Ability::Wanderer => "wander off their usual path.",
+        };
+        let g = badge_glyph(ability);
+        return format!("A {kind:?} with {g} got you! Snarks with {g} {why}");
+    }
     match kind {
         SnarkKind::Drifter => "A Drifter got you! Drifters go straight and turn right at walls.",
         SnarkKind::Hopper => {

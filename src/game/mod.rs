@@ -8,6 +8,7 @@
 
 mod board;
 mod hints;
+mod reviver;
 mod rules;
 mod snark;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use rand::{RngExt, SeedableRng};
 
 use board::Board;
 use hints::Gaze;
+use reviver::Reviver;
 use rules::Rules;
 use snark::Snark;
 use walls::Walls;
@@ -139,6 +141,8 @@ pub struct Motion {
     pub progress: f32,
 }
 
+/// The grid-bound Snarks. The Reviver, which floats free of the grid and
+/// harms no one, is not among them (see [`ReviverView`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SnarkKind {
     Drifter,
@@ -147,13 +151,119 @@ pub enum SnarkKind {
     Scrambler,
 }
 
+/// An extra ability a Snark may carry on top of its kind's own ways.
+pub use nomnum_tuning::Ability;
+
+/// The extra abilities one Snark carries: none, or some of [`Ability::ALL`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Extras(u8);
+
+impl Extras {
+    pub const NONE: Extras = Extras(0);
+
+    fn bit(a: Ability) -> u8 {
+        1 << Ability::ALL.iter().position(|b| *b == a).unwrap_or(0)
+    }
+
+    /// These extras and `a`.
+    pub fn with(self, a: Ability) -> Extras {
+        Extras(self.0 | Extras::bit(a))
+    }
+
+    pub fn has(self, a: Ability) -> bool {
+        self.0 & Extras::bit(a) != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Each extra, the most dangerous first.
+    pub fn iter(self) -> impl Iterator<Item = Ability> {
+        Ability::ALL.into_iter().filter(move |a| self.has(*a))
+    }
+
+    /// The one extra the Snark's badge shows: its most dangerous,
+    /// `^` Jumper, then `!` Chaser, `~` Scrambling, `?` Wanderer. `None`
+    /// with no extra, and then it wears no badge.
+    pub fn badge(self) -> Option<Ability> {
+        self.iter().next()
+    }
+}
+
+/// The glyph a Snark's badge shows for `ability`.
+pub fn badge_glyph(ability: Ability) -> char {
+    match ability {
+        Ability::Jumper => '^',
+        Ability::Chaser => '!',
+        Ability::Scrambling => '~',
+        Ability::Wanderer => '?',
+    }
+}
+
+/// The glyph the Reviver's badge always shows: one column everywhere,
+/// since its East Asian Width is neutral, not ambiguous.
+pub const REVIVER_GLYPH: char = '↺';
+
+impl FromIterator<Ability> for Extras {
+    fn from_iter<I: IntoIterator<Item = Ability>>(iter: I) -> Extras {
+        iter.into_iter().fold(Extras::NONE, Extras::with)
+    }
+}
+
 /// What the renderer needs to draw one Snark.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct SnarkView {
     pub kind: SnarkKind,
     pub motion: Motion,
     /// Walk animation frame, 0 or 1. Flips on each step.
     pub frame: u8,
+    /// Its extra abilities; the badge shows the most dangerous.
+    pub extras: Extras,
+    /// A Jumper crouching: it stands still this step and leaps the next.
+    pub crouching: bool,
+}
+
+impl SnarkView {
+    /// A Snark with no extras, standing up.
+    pub fn plain(kind: SnarkKind, motion: Motion, frame: u8) -> SnarkView {
+        SnarkView {
+            kind,
+            motion,
+            frame,
+            extras: Extras::NONE,
+            crouching: false,
+        }
+    }
+}
+
+/// Written as it was before Snarks had extras, with the extras and the
+/// crouch added only when there are any, so the recorded digests of games
+/// that never meet an extra stay as they were.
+impl std::fmt::Debug for SnarkView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("SnarkView");
+        d.field("kind", &self.kind)
+            .field("motion", &self.motion)
+            .field("frame", &self.frame);
+        if !self.extras.is_empty() {
+            d.field("extras", &self.extras.iter().collect::<Vec<_>>());
+        }
+        if self.crouching {
+            d.field("crouching", &true);
+        }
+        d.finish()
+    }
+}
+
+/// What the renderer needs to draw the Reviver. It floats free of the
+/// grid: `x` and `y` are in cells, where whole numbers put it where a
+/// Snark resting in cell (x, y) stands, and values outside `0..w` or
+/// `0..h` put it off the board.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReviverView {
+    pub x: f32,
+    pub y: f32,
 }
 
 /// A pending Snark entry: draw a flashing marker at the board edge beside
@@ -255,6 +365,12 @@ pub struct Game {
     warnings: Vec<Warning>,
     /// Seconds until the next spawn attempt.
     spawn_secs: f32,
+    /// The Reviver, while one floats over the board. It is no part of
+    /// `snarks`: it harms no one and counts toward no limit on them.
+    reviver: Option<Reviver>,
+    /// Seconds until the next chance of a Reviver; infinite on a level
+    /// before the tuning's first Reviver level.
+    reviver_secs: f32,
     spawns_this_level: u32,
     events: Vec<GameEvent>,
 }
@@ -308,6 +424,8 @@ impl Game {
             warnings: Vec::new(),
             spawn_secs: 0.0,
             spawns_this_level: 0,
+            reviver: None,
+            reviver_secs: f32::INFINITY,
             events: Vec::new(),
         };
         game.reset_level_state();
@@ -466,6 +584,10 @@ impl Game {
     pub fn warnings(&self) -> Vec<Warning> {
         self.warnings.clone()
     }
+    /// The Reviver, while one floats over the board.
+    pub fn reviver(&self) -> Option<ReviverView> {
+        self.reviver.as_ref().map(Reviver::view)
+    }
 
     /// The cell the Nommer is on (or moving into).
     fn nommer_pos(&self) -> Pos {
@@ -494,6 +616,8 @@ impl Game {
         self.warnings.clear();
         self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
         self.spawns_this_level = 0;
+        self.reviver = None;
+        self.reviver_secs = self.reviver_gap();
         self.phase = Phase::LevelIntro;
         self.phase_secs = 0.0;
     }
@@ -544,8 +668,8 @@ impl Game {
         self.nommer_secs = 0.0;
         self.legs.step();
         self.events.push(GameEvent::Moved);
-        if let Some(kind) = self.snarks.iter().find(|s| s.pos == to).map(|s| s.kind) {
-            self.caught(kind);
+        if let Some(s) = self.snarks.iter().find(|s| s.pos == to) {
+            self.caught(s.kind, s.extras.badge());
         }
     }
 
@@ -592,19 +716,22 @@ impl Game {
     fn level_clear(&mut self) {
         self.board.clear_marks();
         self.board.clear_ghosts();
+        self.reviver = None;
         self.phase = Phase::LevelClear;
         self.phase_secs = 0.0;
         self.events.push(GameEvent::LevelClear);
         self.add_score(self.cfg.tuning.clear_bonus(self.level));
     }
 
-    fn caught(&mut self, kind: SnarkKind) {
+    /// A Snark of `kind` showing the `badge` extra caught the Nommer. The
+    /// Snarks leave; a Reviver, harmless, floats on.
+    fn caught(&mut self, kind: SnarkKind, badge: Option<Ability>) {
         self.lives = self.lives.saturating_sub(1);
         self.events.push(GameEvent::Caught);
         self.snarks.clear();
         self.warnings.clear();
         self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
-        self.phase = Phase::Explaining(rules::caught_text(kind));
+        self.phase = Phase::Explaining(rules::caught_text(kind, badge));
     }
 
     fn tick_playing(&mut self, dt: f32) {
@@ -628,6 +755,7 @@ impl Game {
             self.try_spawn();
             self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
         }
+        self.tick_reviver(dt);
         // Last, so the gaze sees any value a Scrambler changed this frame.
         if self.cfg.hints && self.nommer.progress >= 1.0 {
             let at = self.nommer_pos();
@@ -653,9 +781,12 @@ impl Game {
                 &self.cfg.tuning,
                 &mut self.rng,
             );
+            let extras = snark::draw_extras(w.kind, self.level, &self.cfg.tuning, &mut self.rng);
+            let snark = snark.with_extras(extras);
+            let badge = snark.extras.badge();
             self.snarks.push(snark);
             if w.cell == self.nommer_pos() {
-                self.caught(w.kind);
+                self.caught(w.kind, badge);
                 return true;
             }
         }
@@ -701,23 +832,31 @@ impl Game {
             tuning: &self.cfg.tuning,
         };
         let left = self.snarks[i].step(&around, &mut self.rng);
-        let (kind, pos) = (self.snarks[i].kind, self.snarks[i].pos);
+        let s = &self.snarks[i];
+        let (kind, pos, extras) = (s.kind, s.pos, s.extras);
 
-        // A Scrambler rewrites the number it leaves under the same rule,
-        // and on a Mixed board the same badge.
-        if kind == SnarkKind::Scrambler
+        // A Scrambler, or a Snark with the Scrambling extra, rewrites the
+        // number it leaves under the same rule, and on a Mixed board the
+        // same badge. A Scrambler draws the new value from the board
+        // stream, as it always has; the extra draws from the Snark
+        // stream, so it never shifts the boards of later levels.
+        if (kind == SnarkKind::Scrambler || extras.has(Ability::Scrambling))
+            && left != pos
             && let Some((rule, badged)) = self
                 .board
                 .get(left)
                 .map(|s| (s.rule, s.cell.badge.is_some()))
         {
             let tuning = &self.cfg.tuning;
-            let correct = self
-                .boards
-                .random_bool(tuning.snarks.scrambler_correct_chance);
-            let value =
-                self.board
-                    .fresh_value(&rule, self.level, correct, tuning, &mut self.boards);
+            let rng = if kind == SnarkKind::Scrambler {
+                &mut self.boards
+            } else {
+                &mut self.rng
+            };
+            let correct = rng.random_bool(tuning.snarks.scrambler_correct_chance);
+            let value = self
+                .board
+                .fresh_value(&rule, self.level, correct, tuning, rng);
             self.board
                 .set(left, board::Slot::dealt(&rule, value, badged));
             if self.board.remaining() == 0 {
@@ -726,10 +865,45 @@ impl Game {
             }
         }
         if pos == self.nommer_pos() {
-            self.caught(kind);
+            self.caught(kind, extras.badge());
             return true;
         }
         false
+    }
+
+    /// Seconds until the next chance of a Reviver: a draw from the
+    /// tuning's gap from its first level on, else never.
+    fn reviver_gap(&mut self) -> f32 {
+        let r = &self.cfg.tuning.reviver;
+        if self.level >= r.from_level {
+            self.rng.random_range(r.gap_secs.range())
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// Floats the Reviver along, restoring its ghost when it arrives and
+    /// dropping it once it is off the board; and when the clock runs out
+    /// and none is flying, sends one in if there is a ghost to restore.
+    /// It never touches the Nommer.
+    fn tick_reviver(&mut self, dt: f32) {
+        if let Some(r) = &mut self.reviver {
+            let speed = self.cfg.tuning.reviver.cells_per_sec;
+            if let Some(cell) = r.fly(speed * dt) {
+                self.board.revive(cell);
+                r.leave(&mut self.rng);
+            }
+            if r.gone(self.board.w, self.board.h) {
+                self.reviver = None;
+            }
+        }
+        self.reviver_secs -= dt;
+        if self.reviver_secs <= 0.0 {
+            if self.reviver.is_none() {
+                self.reviver = Reviver::enter(&self.board, &mut self.rng);
+            }
+            self.reviver_secs = self.reviver_gap();
+        }
     }
 
     /// Queues a Snark at a random edge cell, if there is room for one.

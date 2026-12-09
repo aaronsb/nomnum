@@ -19,6 +19,12 @@ mod maze;
 /// Mixed boards: kinds per level, badges on cells.
 mod mixed;
 
+/// Snark abilities: each extra's moves, badges, recipes by level.
+mod abilities;
+
+/// The Reviver: when it comes, where it flies, what it restores.
+mod reviver;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.
@@ -473,7 +479,10 @@ fn explanations_are_short() {
         }
     }
     for kind in SnarkKind::ALL {
-        assert!(rules::caught_text(kind).chars().count() <= 100);
+        for badge in std::iter::once(None).chain(Ability::ALL.map(Some)) {
+            let text = rules::caught_text(kind, badge);
+            assert!(text.chars().count() <= 100, "{text}");
+        }
     }
 }
 
@@ -1647,7 +1656,7 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
         let rules: Vec<String> = g.rules().iter().map(Rule::title).collect();
         let events = g.take_events();
         let line = format!(
-            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}\n",
+            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}{}\n",
             g.phase(),
             g.level(),
             g.score(),
@@ -1659,10 +1668,18 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
             g.nommer_chomping(),
             g.snarks(),
             g.warnings(),
+            reviver_part(g),
         );
         fnv1a(&mut hash, line.as_bytes());
     }
     hash
+}
+
+/// The Reviver for a digest line, when one is flying: nothing at all
+/// otherwise, so a game that never meets one hashes as it did before
+/// there were Revivers.
+fn reviver_part(g: &Game) -> String {
+    g.reviver().map(|r| format!("|{r:?}")).unwrap_or_default()
 }
 
 /// The seeded games the digest plays: mode, start level, seed, frames
@@ -1676,8 +1693,16 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
     (Mode::Factors, 8, 11, 20, Bot::Dodge),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. The Mixed game was
-/// recorded again when Mixed boards took a badge on every cell, three or
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. Three were recorded
+/// again when Snarks took extra abilities from level 6 and the Reviver
+/// came from level 7: the Equals game (levels 4 to 12) and the Factors
+/// game (level 8), which meet both, and the Primes level 5 game, which
+/// reaches level 6 and meets extras only. The digest line now ends with
+/// the Reviver while one flies, and with nothing otherwise. The games that
+/// stay below level 6 (Mixed from 3, Multiples from 1, Primes from 4)
+/// kept theirs, and with the ability table cut to its level-1 stage and
+/// the Reviver tuned past every level played all six came out as before.
+/// The Mixed game was recorded again when Mixed boards took a badge on every cell, three or
 /// four kinds of rule a board instead of one rule a level; its digest now
 /// also sees each cell's badge and every rule on the board. The five games
 /// of one mode kept theirs, and so did every board-blind digest, the Mixed
@@ -1692,11 +1717,11 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// generation.
 const DIGESTS: [u64; 6] = [
     0x24cc_8bd4_b46b_5917,
-    0x2482_289c_be0b_1519,
+    0xe890_4c76_ea63_d7c7,
     0x3be2_a05f_0e16_f2c7,
-    0x6c7c_9129_3f2b_b64e,
+    0x090a_9451_d487_38c9,
     0xe6e2_8357_2455_a7f9,
-    0xe4f1_6bd1_fe59_6c86,
+    0xd7a5_798c_cce1_1ab7,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
@@ -1753,7 +1778,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
         }
         let events = g.take_events();
         let line = format!(
-            "{i}|{:?}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{events:?}\n",
+            "{i}|{:?}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{events:?}{}\n",
             g.phase(),
             g.level(),
             g.score(),
@@ -1762,6 +1787,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
             g.nommer_chomping(),
             g.snarks(),
             g.warnings(),
+            reviver_part(g),
         );
         fnv1a(&mut hash, line.as_bytes());
     }
@@ -1778,16 +1804,21 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
     (Mode::Mixed, 5, 2024),
 ];
 
-/// Digests of [`BLIND_GAMES`], recorded when maze walls arrived: walls
+/// Digests of [`BLIND_GAMES`]. The Factors level 8 game and the Equals
+/// level 6 game were recorded again when Snarks took extra abilities from
+/// level 6 and the Reviver came from level 7 (the Equals game meets the
+/// extras only); the three that stay below level 6 kept theirs, and with
+/// both tuned away all five came out as before. Before that they were
+/// recorded when maze walls arrived: walls
 /// change where the Nommer and the Snarks can go, so all five games, each
 /// past level 1, moved; with the walls tuned away all five came out as
 /// before. Before that they were recorded when boards moved to a random
 /// stream of their own.
 const BLIND_DIGESTS: [u64; 5] = [
     0x12ed_1c13_8bff_5da2,
-    0xbe8c_9b78_c00c_5f06,
+    0x2f4d_a5a0_9942_d6ef,
     0x9ef2_f28b_d4f1_d3a2,
-    0x5a38_5ef3_e320_83d2,
+    0x284e_7473_a591_02f8,
     0x7c31_4c1d_92d7_b2c4,
 ];
 

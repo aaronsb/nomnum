@@ -228,6 +228,21 @@ impl Board {
         self.index(p).and_then(|i| self.ghosts[i].as_ref())
     }
 
+    /// Bring the ghost at `p` back as the live right answer it was, with
+    /// its label and any badge, and no cross. False if `p` has no ghost.
+    pub(crate) fn revive(&mut self, p: Pos) -> bool {
+        let Some(i) = self.index(p) else {
+            return false;
+        };
+        match self.ghosts[i].take() {
+            Some(slot) => {
+                self.slots[i] = Some(Slot { mark: None, ..slot });
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(crate) fn clear_ghosts(&mut self) {
         self.ghosts.fill(None);
     }

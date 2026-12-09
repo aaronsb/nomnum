@@ -14,6 +14,12 @@
 //! [`WALL_PX`]). On a Mixed board each cell wears its rule's badge at the
 //! top of its right margin, clear of all of these (see [`super::badge`]).
 //!
+//! A Snark with an extra ability wears its badge, one glyph, on the
+//! terminal cell at the top right of its sprite (see [`snark_badge_cell`]).
+//! The Reviver inverts whatever it floats over through the fixed table
+//! [`INVERT`], and a label or badge under it swaps its colours; it always
+//! wears the [`REVIVER_GLYPH`] badge.
+//!
 //! The board, its grid lines, its ghost and its walls take the colours of
 //! the scene's board scheme ([`super::scheme`]), one per level; everything
 //! else keeps its colour.
@@ -28,11 +34,13 @@ use ratatui::{
 use super::badge;
 use super::framebuffer::Framebuffer;
 use super::packer;
-use super::palette::{Palette, idx};
+use super::palette::{INVERT, Palette, idx};
 use super::scheme;
 use super::sprites::{self, NommerFrame};
 use super::{CELL_COLS, CELL_ROWS};
-use crate::game::{Dir, Game, Mark, Motion, Pos, Rule, SnarkView, Warning};
+use crate::game::{
+    Dir, Game, Mark, Motion, Pos, REVIVER_GLYPH, ReviverView, Rule, SnarkView, Warning, badge_glyph,
+};
 
 /// Pixels per grid cell.
 pub const CELL_PX_W: i32 = CELL_COLS as i32 * 2;
@@ -72,6 +80,12 @@ pub const MARK_AT: (i32, i32) = (8, 3);
 /// Warnings flash at this rate (full on/off cycles per second).
 pub const WARNING_HZ: f32 = 4.0;
 
+/// The glyph on a Snark's badge, drawn on the Snark's own colour.
+pub const SNARK_BADGE_INK: u8 = idx::BLACK;
+/// The Reviver's badge: a black ↺ on white.
+pub const REVIVER_BADGE_INK: u8 = idx::BLACK;
+pub const REVIVER_BADGE_BG: u8 = idx::WHITE;
+
 /// Everything the board renderer draws, copied out of the game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -100,6 +114,8 @@ pub struct Scene {
     pub legs: Option<u8>,
     pub snarks: Vec<SnarkView>,
     pub warnings: Vec<Warning>,
+    /// The Reviver, while one floats over the board.
+    pub reviver: Option<ReviverView>,
     /// Seconds since launch: warning flashes and idle blinks.
     pub time: f32,
     /// The board's colour scheme, from the level ([`scheme::for_level`]).
@@ -128,6 +144,7 @@ impl Scene {
             legs: None,
             snarks: Vec::new(),
             warnings: Vec::new(),
+            reviver: None,
             time: 0.0,
             scheme: 0,
         }
@@ -154,6 +171,7 @@ impl Scene {
         scene.legs = game.nommer_legs();
         scene.snarks = game.snarks();
         scene.warnings = game.warnings();
+        scene.reviver = game.reviver();
         scene.time = time;
         scene.scheme = scheme::for_level(game.level());
         scene
@@ -232,6 +250,7 @@ impl Scene {
     pub fn draw(&self) -> Framebuffer {
         let mut fb = self.draw_board();
         self.draw_sprites(&mut fb);
+        self.draw_reviver(&mut fb);
         fb
     }
 
@@ -283,7 +302,12 @@ impl Scene {
         }
         for s in &self.snarks {
             let (x, y) = sprite_pos(s.motion);
-            fb.blit(sprites::snark(s.kind, s.frame), x, y, at_rest(s.motion));
+            let sprite = if s.crouching {
+                sprites::snark_crouch(s.kind)
+            } else {
+                sprites::snark(s.kind, s.frame)
+            };
+            fb.blit(sprite, x, y, at_rest(s.motion));
         }
         let (x, y) = sprite_pos(self.nommer);
         // The Nommer rests once it has stopped and tucked its legs away:
@@ -296,6 +320,64 @@ impl Scene {
             fb.blit(legs, x, y + sprites::SPRITE_H as i32, false);
         }
     }
+}
+
+impl Scene {
+    /// The Reviver, over everything else: each pixel of its shape takes
+    /// the [`INVERT`] colour of the pixel under it, and loses any
+    /// smoothing hint.
+    fn draw_reviver(&self, fb: &mut Framebuffer) {
+        let Some(r) = self.reviver else { return };
+        let (x, y) = reviver_pos(r);
+        let shape = sprites::reviver();
+        for sy in 0..shape.h {
+            for sx in 0..shape.w {
+                if shape.px[sy * shape.w + sx] == sprites::TRANSPARENT {
+                    continue;
+                }
+                let (px, py) = (x + sx as i32, y + sy as i32);
+                if let Some(c) = fb.get(px, py) {
+                    fb.set(px, py, INVERT[c as usize]);
+                }
+            }
+        }
+    }
+}
+
+/// The top-left pixel of the Reviver's sprite at `r`, x on an even
+/// column, as [`sprite_pos`] places a sprite between cells.
+pub fn reviver_pos(r: ReviverView) -> (i32, i32) {
+    let x = r.x * CELL_PX_W as f32 + SPRITE_REST.0 as f32;
+    let y = r.y * CELL_PX_H as f32 + SPRITE_REST.1 as f32;
+    ((x / 2.0).round() as i32 * 2, y.round() as i32)
+}
+
+/// The terminal cell of a `cols × rows` board a badge sits on for a
+/// sprite whose top-left pixel is `(x, y)`: the top right of the sprite,
+/// its last column and the row nearest its top, one row lower for a
+/// crouch, whose top rows are empty. At rest that is column 7 and row 0
+/// of the grid cell, clear of a Mixed badge (columns 8 and 9, rows 1 and
+/// 2) and the label row. A sprite part way off the board keeps its badge
+/// on the nearest cell of it still on the board; `None` once none is.
+pub fn snark_badge_cell(
+    (x, y): (i32, i32),
+    crouching: bool,
+    (cols, rows): (u16, u16),
+) -> Option<(u16, u16)> {
+    let (left, top) = (x.div_euclid(2), y.div_euclid(3));
+    let right = left + sprites::SPRITE_W as i32 / 2 - 1;
+    let bottom = (y + sprites::SPRITE_H as i32 - 1).div_euclid(3);
+    let (first_col, last_col) = (left.max(0), right.min(i32::from(cols) - 1));
+    let (first_row, last_row) = (top.max(0), bottom.min(i32::from(rows) - 1));
+    if first_col > last_col || first_row > last_row {
+        return None;
+    }
+    let row = (y + 1).div_euclid(3) + i32::from(crouching);
+    let (col, row) = (
+        right.clamp(first_col, last_col),
+        row.clamp(first_row, last_row),
+    );
+    Some((col as u16, row as u16))
 }
 
 /// Whether a sprite following `m` stands still. Only then do its smoothing
@@ -390,14 +472,17 @@ impl Widget for SceneWidget<'_> {
         let scene = self.scene;
         let palette = self.palette.with_scheme(scene.scheme);
         let base = scene.draw_board();
-        let mut fb = base.clone();
-        scene.draw_sprites(&mut fb);
+        let mut sprites = base.clone();
+        scene.draw_sprites(&mut sprites);
+        let mut fb = sprites.clone();
+        scene.draw_reviver(&mut fb);
         packer::pack(&fb, &palette, area, buf, Some(BOARD), self.smooth);
 
         let area = area.intersection(buf.area);
         let text = Text {
             area,
             fb: &fb,
+            sprites: &sprites,
             base: &base,
             bg: palette.color(BOARD),
         };
@@ -427,14 +512,33 @@ impl Widget for SceneWidget<'_> {
                 }
             }
         }
+
+        let size = scene.size();
+        for s in &scene.snarks {
+            if let Some(ability) = s.extras.badge()
+                && let Some(at) = snark_badge_cell(sprite_pos(s.motion), s.crouching, size)
+            {
+                let bg = palette.color(sprites::snark_color(s.kind));
+                let fg = palette.color(SNARK_BADGE_INK);
+                text.badge(buf, at, badge_glyph(ability), fg, bg);
+            }
+        }
+        if let Some(r) = scene.reviver
+            && let Some(at) = snark_badge_cell(reviver_pos(r), false, size)
+        {
+            let (fg, bg) = (REVIVER_BADGE_INK, REVIVER_BADGE_BG);
+            text.badge(buf, at, REVIVER_GLYPH, palette.color(fg), palette.color(bg));
+        }
     }
 }
 
 /// Text on the board: labels and badges, on the board's colour.
 struct Text<'a> {
     area: Rect,
-    /// The packed pixels with sprites, and without.
+    /// The pixels as packed; with the sprites but not the Reviver; and
+    /// with neither.
     fb: &'a Framebuffer,
+    sprites: &'a Framebuffer,
     base: &'a Framebuffer,
     bg: Color,
 }
@@ -442,19 +546,40 @@ struct Text<'a> {
 impl Text<'_> {
     /// Writes `ch` at terminal cell `(cx, cy)` of the board, unless it
     /// falls outside the area or a sprite is passing over it: pixels win.
+    /// Under the Reviver it swaps its colours, as the Reviver inverts the
+    /// pixels round it.
     fn put(&self, buf: &mut Buffer, (cx, cy): (u16, u16), ch: char, fg: Color, modifier: Modifier) {
         if cx >= self.area.width || cy >= self.area.height {
             return;
         }
         let (ux, uy) = (cx as usize, cy as usize);
-        if self.fb.cell(ux, uy, 0) != self.base.cell(ux, uy, 0) {
+        if self.sprites.cell(ux, uy, 0) != self.base.cell(ux, uy, 0) {
+            return;
+        }
+        let (fg, bg) = if self.fb.cell(ux, uy, 0) != self.sprites.cell(ux, uy, 0) {
+            (self.bg, fg)
+        } else {
+            (fg, self.bg)
+        };
+        if let Some(cell) = buf.cell_mut((self.area.x + cx, self.area.y + cy)) {
+            cell.set_char(ch);
+            cell.fg = fg;
+            cell.bg = bg;
+            cell.modifier = modifier;
+        }
+    }
+
+    /// A sprite's badge: `ch` in `fg` on `bg` at board cell `(cx, cy)`,
+    /// over whatever is there, if it falls inside the area.
+    fn badge(&self, buf: &mut Buffer, (cx, cy): (u16, u16), ch: char, fg: Color, bg: Color) {
+        if cx >= self.area.width || cy >= self.area.height {
             return;
         }
         if let Some(cell) = buf.cell_mut((self.area.x + cx, self.area.y + cy)) {
             cell.set_char(ch);
             cell.fg = fg;
-            cell.bg = self.bg;
-            cell.modifier = modifier;
+            cell.bg = bg;
+            cell.modifier = Modifier::BOLD;
         }
     }
 }
@@ -471,6 +596,10 @@ pub fn label_columns(label: &str) -> impl Iterator<Item = (u16, char)> + '_ {
         .enumerate()
         .map(move |(i, ch)| (start + i as u16, ch))
 }
+
+/// Snark badges, the crouch and the Reviver on the board.
+#[cfg(test)]
+mod abilities;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -499,30 +628,18 @@ pub(crate) mod tests {
         s.set_label(4, 3, Some("123456789"));
         s.nommer = at(1, 1);
         s.snarks = vec![
-            SnarkView {
-                kind: SnarkKind::Drifter,
-                motion: at(3, 2),
-                frame: 0,
-            },
-            SnarkView {
-                kind: SnarkKind::Hopper,
-                motion: at(5, 2),
-                frame: 1,
-            },
-            SnarkView {
-                kind: SnarkKind::Stalker,
-                motion: at(0, 3),
-                frame: 0,
-            },
-            SnarkView {
-                kind: SnarkKind::Scrambler,
-                motion: Motion {
+            SnarkView::plain(SnarkKind::Drifter, at(3, 2), 0),
+            SnarkView::plain(SnarkKind::Hopper, at(5, 2), 1),
+            SnarkView::plain(SnarkKind::Stalker, at(0, 3), 0),
+            SnarkView::plain(
+                SnarkKind::Scrambler,
+                Motion {
                     from: Pos { x: 2, y: 3 },
                     to: Pos { x: 2, y: 4 },
                     progress: 0.5,
                 },
-                frame: 1,
-            },
+                1,
+            ),
         ];
         s.warnings = vec![
             Warning {
@@ -813,15 +930,15 @@ pub(crate) mod tests {
     fn off_board_sprites_clip_without_panicking() {
         let mut s = Scene::new(6, 5);
         s.nommer = at(-3, 9);
-        s.snarks = vec![SnarkView {
-            kind: SnarkKind::Drifter,
-            motion: Motion {
+        s.snarks = vec![SnarkView::plain(
+            SnarkKind::Drifter,
+            Motion {
                 from: Pos { x: 6, y: 0 },
                 to: Pos { x: 5, y: 0 },
                 progress: 0.3,
             },
-            frame: 0,
-        }];
+            0,
+        )];
         let buf = render(&s);
         assert_eq!(buf.area.width, 60);
     }
@@ -1122,11 +1239,7 @@ pub(crate) mod tests {
             for frame in 0..2 {
                 let mut s = Scene::new(1, 1);
                 s.nommer = at(-5, -5);
-                s.snarks.push(SnarkView {
-                    kind,
-                    motion: at(0, 0),
-                    frame,
-                });
+                s.snarks.push(SnarkView::plain(kind, at(0, 0), frame));
                 scenes.push((palette.color(sprites::snark_color(kind)), s));
             }
         }
