@@ -355,3 +355,26 @@ impl Game {
         self.phase = Phase::Explaining(text);
     }
 }
+
+#[cfg(test)]
+impl Game {
+    /// Knocks the first gate, if the board has one: for the app's tests,
+    /// which cannot reach the gates themselves.
+    pub(crate) fn knock_first_gate(&mut self) -> bool {
+        if self.gates.is_empty() {
+            return false;
+        }
+        self.knock(0);
+        true
+    }
+
+    /// Clears the board into the bonus dash, if a power-up is left: for
+    /// the app's tests.
+    pub(crate) fn start_dash(&mut self) -> bool {
+        if self.items.is_empty() {
+            return false;
+        }
+        self.board_cleared();
+        true
+    }
+}

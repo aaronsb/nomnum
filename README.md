@@ -47,9 +47,12 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | `--level <n>` | Start at level n |
 | `--seed <n>` | The same boards every time |
 | `--mute` | No sound at all |
+| `--autoplay` | Let the computer play, game after game, until you press a key; then you are at the title screen. Works with `--mode`, `--level` and `--seed` |
 | `--dump-sfx <dir>` | Write every sound effect and tune as a WAV file, plus 30 s of the ambience and 3 minutes of one level's music, then exit |
 
 "Difficulty" in Settings picks Normal, Hard or Extra hard. Hard gives the Snarks their extra tricks sooner and brings the Reviver, which un-eats numbers; on Extra hard the tricks come sooner still, and a wrong answer hatches into a Snark a few seconds after you step off it. The mode screen shows the difficulty, and each high score says which one it was played on.
+
+Leave the title or a menu screen alone for 30 seconds and the computer plays a short demo game, with the sound effects off; press any key to get back to where you were.
 
 Hints are on by default: stand still for a few seconds and the Nommer may peek at a right answer nearby. Turn them off with "Hints" in Settings.
 

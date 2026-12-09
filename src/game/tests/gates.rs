@@ -8,8 +8,8 @@ use crate::game::walls::{Edge, Walls};
 use nomnum_tuning::{HELPER_PRIMES, PowerUp};
 
 /// The Gates bot's next move: a power-up it can reach, else a shut gate
-/// to bump, else as [`Bot::Seek`].
-pub(super) fn gates_move(g: &Game) -> Option<Dir> {
+/// to bump, else as [`Script::Seek`].
+pub(in crate::game) fn gates_move(g: &Game) -> Option<Dir> {
     let here = g.nommer().to;
     let walls = &g.board.walls;
     let moves = walls.distances(here);
@@ -37,7 +37,7 @@ pub(super) fn gates_move(g: &Game) -> Option<Dir> {
     match gate {
         Some((p, d, _)) if p == here => Some(d),
         Some((p, _, _)) => toward(p),
-        None => bot_move(g, Bot::Seek),
+        None => scripted_move(g, Script::Seek),
     }
 }
 
@@ -92,7 +92,7 @@ const fn at(x: i32, y: i32) -> Pos {
 
 /// A game in play at level 4 (gates' first level) with at least one
 /// pocket, its Snarks held off.
-fn gate_game(seed: u64) -> Game {
+pub(super) fn gate_game(seed: u64) -> Game {
     (seed..)
         .map(|s| playing(Mode::Multiples, 4, s))
         .find(|g| !g.items.is_empty())
@@ -112,7 +112,7 @@ fn near_side(g: &Game, i: usize) -> (Pos, Dir) {
 }
 
 /// Puts the Nommer beside gate `i` and bumps it.
-fn bump(g: &mut Game, i: usize) {
+pub(super) fn bump(g: &mut Game, i: usize) {
     let (p, d) = near_side(g, i);
     put_nommer(g, p);
     g.handle(Action::Move(d));
@@ -834,7 +834,7 @@ fn a_helper_clears_n_right_answers_for_no_points() {
 // ---- the bonus dash ----
 
 /// Clears the board's right answers, the last one with the Nommer's eat.
-fn clear_board(g: &mut Game) {
+pub(super) fn clear_board(g: &mut Game) {
     for (p, s) in cells(g) {
         if s.cell.correct {
             put_nommer(g, p);
@@ -999,7 +999,7 @@ fn the_digest_games_meet_gates_power_ups_and_the_dash() {
         }
         seen
     };
-    let seen = play(Mode::Multiples, 4, 2, Bot::Gates);
+    let seen = play(Mode::Multiples, 4, 2, Script::Gates);
     for e in [
         GameEvent::GateKnock,
         GameEvent::GateMissed,
@@ -1011,6 +1011,6 @@ fn the_digest_games_meet_gates_power_ups_and_the_dash() {
         assert!(seen.contains(&GameEvent::PowerUp(kind)), "{kind:?}");
     }
     assert!(seen.contains(&GameEvent::HelperAte));
-    let seen = play(Mode::Equals, 4, 99, Bot::Seek);
+    let seen = play(Mode::Equals, 4, 99, Script::Seek);
     assert!(seen.contains(&GameEvent::BonusDash));
 }

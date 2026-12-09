@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 mod board;
+mod bot;
 mod gates;
 mod hatch;
 mod hints;
@@ -167,6 +168,8 @@ pub use nomnum_tuning::Challenge;
 /// A power-up waiting in a pocket: Freeze, Shield, Peek, Heart or Helper.
 pub use nomnum_tuning::PowerUp;
 
+/// The computer player of demo games and `--autoplay`.
+pub use bot::Bot;
 /// The power-ups' effects in play, and whether a gate is shut, open or
 /// sealed.
 pub use gates::{Effects, GateState};
