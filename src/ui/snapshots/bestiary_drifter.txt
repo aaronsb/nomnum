@@ -1,0 +1,24 @@
+          Meet the Snarks                                  field notes
+                Move the glass onto a creature, then press Enter.
+              🬹🬹    ▌         ▌         ▌  🬹🬹🬹🬹3  ▌         ▌
+            ╭──────────────────── Field notes ─────────────────────╮
+            │ █▀▄ █▀█ ▀█▀ █▀▀ ▀█▀ █▀▀ █▀█                          │
+            │ █ █ █▀▄  █  █▀   █  █▀  █▀▄                          │
+          🬂🬂│ ▀▀  ▀ ▀ ▀▀▀ ▀    ▀  ▀▀▀ ▀ ▀                          │🬂🬂
+            │ a spiky one-eyed floater                             │
+            │                                                      │
+            │ ╭──────────────╮  Pace: a step every 1.03 s at level │
+          🬂🬂│ │     🬹🬹🬹🬹     │    1, 0.4 s at level 10             │🬂🬂
+            │ │  🬭🬭🬭🬭🬭🬭🬭🬭🬭🬭  │  First seen: level 1                │
+            │ │ 🬹    🬂🬂    🬹 │  Can learn: ^ ! ~ ? from level 6 on │
+            │ │ 🬭   🬭🬭🬭🬭   🬭 │    Normal (Hard 4, Extra hard 3)    │
+          🬂🬂│ │ 🬂🬂        🬂🬂 │  How it moves: Goes straight. At a  │🬂🬂
+            │ │  🬎  🬎🬎🬎🬎  🬎  │    wall it turns right (or left),   │
+            │ ╰──────────────╯    and 12 steps later heads off.    │
+            │                                                      │
+          🬂🬂│ How to beat it: Step out of its line. It never turns │🬂🬂
+            │   to follow you.                                     │
+            ╰──────────────────────────────────────────────────────╯
+                    ▌         ▌         ▌         ▌         ▌
+                             Under the glass: Hopper
+                               Esc close the notes
