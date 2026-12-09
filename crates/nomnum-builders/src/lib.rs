@@ -1,0 +1,338 @@
+//! Problem builders for nomnum: given a rule, they compute cells that fit
+//! it and tempting ones that don't.
+//!
+//! Pure code: no terminal, no game state. A [`Builder`] takes a target, a
+//! difficulty tier and a random stream, and returns a right answer for
+//! the target, or a wrong one built to tempt (an operand off by one, a
+//! swapped operator, a carry slip, doubling where the label halves). Every
+//! label is checked by evaluation before it is returned.
+//!
+//! Which builders a level uses, and how often, is data: the recipes in
+//! `nomnum-tuning`. A [`Dealer`] reads the level's recipe and fills a
+//! board's cells one at a time, falling back to another builder of the
+//! recipe when one can't reach the target.
+//!
+//! Equals cells are [`Expr`] trees. Multiples, Factors and Primes cells
+//! stay bare numbers, since an expression would give the answer away.
+
+mod dealer;
+mod equals;
+mod expr;
+mod numbers;
+#[cfg(test)]
+mod tests;
+
+use nomnum_tuning::{Recipes, Stage, Tuning};
+use rand::{Rng, RngExt};
+
+pub use dealer::Dealer;
+pub use equals::equals_target;
+pub use expr::{Expr, MAX_LABEL, Op};
+
+/// A level's rule: what a cell must be to be eaten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    MultiplesOf(u32),
+    FactorsOf(u32),
+    Primes,
+    Equals(i64),
+}
+
+impl Rule {
+    /// The rule line shown above the board, e.g. "MULTIPLES OF 7".
+    pub fn title(&self) -> String {
+        match self {
+            Rule::MultiplesOf(n) => format!("MULTIPLES OF {n}"),
+            Rule::FactorsOf(t) => format!("FACTORS OF {t}"),
+            Rule::Primes => "PRIMES".to_string(),
+            Rule::Equals(t) => format!("EQUALS {t}"),
+        }
+    }
+
+    /// Whether `v` fits the rule.
+    pub fn fits(&self, v: &Value) -> bool {
+        match (self, v) {
+            (Rule::MultiplesOf(n), Value::Num(x)) => *x > 0 && x % n == 0,
+            (Rule::FactorsOf(t), Value::Num(x)) => *x > 0 && t % x == 0,
+            (Rule::Primes, Value::Num(x)) => is_prime(*x),
+            (Rule::Equals(t), Value::Expr(e)) => e.eval() == Some(*t),
+            _ => false,
+        }
+    }
+
+    /// Why `v` does not fit the rule, in a sentence or two.
+    pub fn explain(&self, v: &Value) -> String {
+        match (self, v) {
+            (Rule::MultiplesOf(n), Value::Num(x)) => {
+                let k = x / n;
+                format!(
+                    "{x} is not a multiple of {n}: {n}×{k} = {} and {n}×{} = {}.",
+                    n * k,
+                    k + 1,
+                    n * (k + 1)
+                )
+            }
+            (Rule::FactorsOf(t), Value::Num(x)) if x > t => {
+                format!("{x} is not a factor of {t}: a factor of {t} can't be bigger than {t}.")
+            }
+            (Rule::FactorsOf(t), Value::Num(x)) if *x > 0 => {
+                format!(
+                    "{x} is not a factor of {t}: {t} ÷ {x} = {} remainder {}.",
+                    t / x,
+                    t % x
+                )
+            }
+            (Rule::Primes, Value::Num(1)) => {
+                "1 is not prime: a prime has exactly two factors, 1 and itself.".to_string()
+            }
+            (Rule::Primes, Value::Num(x)) if *x > 1 => {
+                let p = smallest_factor(*x);
+                format!("{x} is not prime: {x} = {p}×{}.", x / p)
+            }
+            (Rule::Equals(t), Value::Expr(e)) if e.eval().is_some_and(|r| r != *t) => {
+                equals::explain(*t, e)
+            }
+            _ => format!(
+                "{} does not fit {}.",
+                v.label(),
+                self.title().to_lowercase()
+            ),
+        }
+    }
+
+    /// The recipe stages for this rule's mode.
+    fn stages<'a>(&self, tuning: &'a Tuning) -> &'a [Stage] {
+        let r = &tuning.recipes;
+        match self {
+            Rule::MultiplesOf(_) => &r.multiples,
+            Rule::FactorsOf(_) => &r.factors,
+            Rule::Primes => &r.primes,
+            Rule::Equals(_) => &r.equals,
+        }
+    }
+
+    /// The recipe stage in force at `level`.
+    pub fn stage<'a>(&self, level: u32, tuning: &'a Tuning) -> Option<&'a Stage> {
+        Recipes::stage(self.stages(tuning), level)
+    }
+}
+
+/// What a cell holds, behind its label.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Value {
+    Num(u32),
+    Expr(Expr),
+}
+
+impl Value {
+    /// The text a cell shows: "21", "7+5", "½ of 48".
+    pub fn label(&self) -> String {
+        match self {
+            Value::Num(n) => n.to_string(),
+            Value::Expr(e) => e.label(),
+        }
+    }
+}
+
+/// What a builder is asked to build for.
+#[derive(Clone, Copy, Debug)]
+pub struct Ask<'a> {
+    pub rule: &'a Rule,
+    /// The level, 1-based: bare-number ranges grow with it.
+    pub level: u32,
+    /// The recipe's difficulty tier, from 1.
+    pub tier: u8,
+    pub tuning: &'a Tuning,
+}
+
+/// One way of making cells. In Equals a builder makes right answers and
+/// wrong ones of its own shape; in the bare-number modes it is a kind of
+/// tempting wrong answer, and right answers come from the rule alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Builder {
+    /// `16+8`: one part lands on a ten.
+    MakeTen,
+    /// `12+12`, `11+13`.
+    NearDoubles,
+    /// `30−6`: down from a round number.
+    SubtractTo,
+    /// `19+5`, `33−9`, `29−5`: a number next to a ten.
+    Compensation,
+    /// `4×6`.
+    TimesFact,
+    /// `72÷3`.
+    DivisionFact,
+    /// `10+10+4`, `30−8+2`.
+    ThreeTerms,
+    /// `5×4+4`.
+    MultiplyAdd,
+    /// `(2+4)×4`.
+    Brackets,
+    /// `5²−1`, `½ of 48`.
+    SquaresHalves,
+    /// Multiples: just off a multiple, 27 by 28 or 44 by 42.
+    MultipleNear,
+    /// Multiples: in another times table, 48 for 7.
+    MultipleOtherTable,
+    /// Multiples: anything in range.
+    MultipleAny,
+    /// Factors: a factor of a nearby number, 8 (of 32) for 36.
+    FactorOfNeighbour,
+    /// Factors: a multiple of a real factor, 24 for 36.
+    FactorMultiple,
+    /// Factors: anything below the target.
+    FactorAny,
+    /// Primes: an odd composite, 21, 27, 51, 91.
+    PrimeOddComposite,
+    /// Primes: the square of a prime, 49.
+    PrimeSquare,
+    /// Primes: an even number above 2.
+    PrimeEven,
+    /// Primes: 1.
+    PrimeOne,
+}
+
+impl Builder {
+    pub const ALL: [Builder; 20] = [
+        Builder::MakeTen,
+        Builder::NearDoubles,
+        Builder::SubtractTo,
+        Builder::Compensation,
+        Builder::TimesFact,
+        Builder::DivisionFact,
+        Builder::ThreeTerms,
+        Builder::MultiplyAdd,
+        Builder::Brackets,
+        Builder::SquaresHalves,
+        Builder::MultipleNear,
+        Builder::MultipleOtherTable,
+        Builder::MultipleAny,
+        Builder::FactorOfNeighbour,
+        Builder::FactorMultiple,
+        Builder::FactorAny,
+        Builder::PrimeOddComposite,
+        Builder::PrimeSquare,
+        Builder::PrimeEven,
+        Builder::PrimeOne,
+    ];
+
+    /// The name recipes use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Builder::MakeTen => "make_ten",
+            Builder::NearDoubles => "near_doubles",
+            Builder::SubtractTo => "subtract_to",
+            Builder::Compensation => "compensation",
+            Builder::TimesFact => "times_fact",
+            Builder::DivisionFact => "division_fact",
+            Builder::ThreeTerms => "three_terms",
+            Builder::MultiplyAdd => "multiply_add",
+            Builder::Brackets => "brackets",
+            Builder::SquaresHalves => "squares_halves",
+            Builder::MultipleNear => "multiple_near",
+            Builder::MultipleOtherTable => "multiple_other_table",
+            Builder::MultipleAny => "multiple_any",
+            Builder::FactorOfNeighbour => "factor_of_neighbour",
+            Builder::FactorMultiple => "factor_multiple",
+            Builder::FactorAny => "factor_any",
+            Builder::PrimeOddComposite => "prime_odd_composite",
+            Builder::PrimeSquare => "prime_square",
+            Builder::PrimeEven => "prime_even",
+            Builder::PrimeOne => "prime_one",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Builder> {
+        Builder::ALL.into_iter().find(|b| b.name() == name)
+    }
+
+    /// Whether it makes Equals expressions.
+    pub fn is_equals(self) -> bool {
+        equals::FORMS.iter().any(|(b, _)| *b == self)
+    }
+
+    /// A right answer for the rule, or `None` if this builder can't reach
+    /// the target (or doesn't serve the rule's mode).
+    pub fn correct<R: Rng + ?Sized>(self, ask: &Ask, rng: &mut R) -> Option<Value> {
+        let v = match *ask.rule {
+            Rule::Equals(t) if self.is_equals() => {
+                Value::Expr(equals::build(self, t, ask.tier, ask.tuning, rng)?.0)
+            }
+            Rule::Equals(_) => return None,
+            _ if self.is_equals() => return None,
+            _ => Value::Num(numbers::right(ask, rng)?),
+        };
+        Some(v).filter(|v| ask.rule.fits(v))
+    }
+
+    /// A wrong answer of this builder's kind, built to tempt, or `None`
+    /// if it has none for the target.
+    pub fn distractor<R: Rng + ?Sized>(self, ask: &Ask, rng: &mut R) -> Option<Value> {
+        let v = match *ask.rule {
+            Rule::Equals(t) if self.is_equals() => {
+                Value::Expr(equals::distractor(self, t, ask.tier, ask.tuning, rng)?)
+            }
+            Rule::Equals(_) => return None,
+            _ if self.is_equals() => return None,
+            _ => Value::Num(numbers::wrong(self, ask, rng)?),
+        };
+        Some(v).filter(|v| !ask.rule.fits(v) && v.label().chars().count() <= MAX_LABEL)
+    }
+}
+
+/// Draws one of `items` in proportion to its weight; `None` if every
+/// weight is 0.
+pub fn pick_weighted<T: Copy, R: Rng + ?Sized>(items: &[(T, u32)], rng: &mut R) -> Option<T> {
+    let total: u64 = items.iter().map(|(_, w)| u64::from(*w)).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut roll = rng.random_range(0..total);
+    for (item, w) in items {
+        let w = u64::from(*w);
+        if roll < w {
+            return Some(*item);
+        }
+        roll -= w;
+    }
+    None
+}
+
+/// `items` in a random order where heavier ones tend to come first: each
+/// place is drawn by weight from those left. Weight-0 items come last.
+pub(crate) fn weighted_order<T: Copy + PartialEq, R: Rng + ?Sized>(
+    items: &[(T, u32)],
+    rng: &mut R,
+) -> Vec<T> {
+    let mut left: Vec<(T, u32)> = items.to_vec();
+    let mut out = Vec::with_capacity(left.len());
+    while let Some(item) = pick_weighted(&left, rng) {
+        out.push(item);
+        left.retain(|(i, _)| *i != item);
+    }
+    out.extend(left.into_iter().map(|(i, _)| i));
+    out
+}
+
+pub fn is_prime(n: u32) -> bool {
+    if n < 2 {
+        return false;
+    }
+    let mut d = 2;
+    while d * d <= n {
+        if n.is_multiple_of(d) {
+            return false;
+        }
+        d += 1;
+    }
+    true
+}
+
+fn smallest_factor(n: u32) -> u32 {
+    (2..n).find(|d| n.is_multiple_of(*d)).unwrap_or(n)
+}
+
+/// Every divisor of `n`, smallest first.
+pub fn divisors(n: u32) -> Vec<u32> {
+    (1..=n).filter(|d| n.is_multiple_of(*d)).collect()
+}

@@ -1154,6 +1154,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nomnum-builders"
+version = "0.1.0"
+dependencies = [
+ "nomnum-tuning",
+ "rand 0.10.4",
+]
+
+[[package]]
 name = "nomnum-tuning"
 version = "0.1.0"
 dependencies = [

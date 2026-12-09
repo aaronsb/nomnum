@@ -1,0 +1,178 @@
+//! The dealer: fills a board's cells one at a time from the level's
+//! recipe.
+
+use std::collections::{HashMap, HashSet};
+
+use nomnum_tuning::Tuning;
+use rand::seq::IndexedRandom;
+use rand::{Rng, RngExt};
+
+use crate::expr::{Expr, Op};
+use crate::{Ask, Builder, Rule, Value, numbers, weighted_order};
+
+/// Tries for a label not already on the board before one repeats.
+const FRESH_TRIES: usize = 8;
+
+/// Deals the cells of one board for a rule and level. Each cell asks a
+/// builder drawn by the recipe's weights; when that builder can't reach
+/// the target, the recipe's others are tried, heaviest first at random.
+///
+/// Bare-number right answers come from a deck: every distinct one is
+/// dealt before any repeats, so a Factors board shows 2, 3, 4, 6, 8, 9,
+/// 12 and 18 for 36, not 2, 3, 2, 6, 3. Labels already on the board are
+/// avoided where there is a choice.
+pub struct Dealer<'a> {
+    ask: Ask<'a>,
+    builders: Vec<(Builder, u32)>,
+    deck: Option<Deck>,
+    used: HashSet<String>,
+}
+
+/// Bare-number right answers and how often each has been dealt.
+struct Deck {
+    answers: Vec<u32>,
+    /// An answer allowed only once (1 in Factors, as a lesson).
+    once: Option<u32>,
+    dealt: HashMap<u32, usize>,
+}
+
+impl Deck {
+    fn deal<R: Rng + ?Sized>(&mut self, rng: &mut R) -> Option<u32> {
+        let open: Vec<u32> = self
+            .answers
+            .iter()
+            .copied()
+            .filter(|x| Some(*x) != self.once || self.count(*x) == 0)
+            .collect();
+        let least = open.iter().map(|x| self.count(*x)).min()?;
+        let fresh: Vec<u32> = open
+            .into_iter()
+            .filter(|x| self.count(*x) == least)
+            .collect();
+        fresh.choose(rng).copied()
+    }
+
+    fn count(&self, x: u32) -> usize {
+        self.dealt.get(&x).copied().unwrap_or(0)
+    }
+}
+
+impl<'a> Dealer<'a> {
+    /// A dealer for a board of `rule` at `level` (1-based).
+    pub fn new<R: Rng + ?Sized>(
+        rule: &'a Rule,
+        level: u32,
+        tuning: &'a Tuning,
+        rng: &mut R,
+    ) -> Dealer<'a> {
+        let level = level.max(1);
+        let stage = rule.stage(level, tuning);
+        let ask = Ask {
+            rule,
+            level,
+            tier: stage.map_or(1, |s| s.tier.max(1)),
+            tuning,
+        };
+        let builders = stage
+            .map(|s| {
+                s.builders
+                    .iter()
+                    .filter_map(|(name, w)| Some((Builder::from_name(name)?, *w)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let deck = match rule {
+            Rule::Equals(_) => None,
+            _ => {
+                let mut answers = numbers::answers(&ask);
+                let mut once = None;
+                if matches!(rule, Rule::FactorsOf(_))
+                    && !answers.contains(&1)
+                    && rng.random_bool(tuning.factors.one_answer_chance)
+                {
+                    answers.insert(0, 1);
+                    once = Some(1);
+                }
+                Some(Deck {
+                    answers,
+                    once,
+                    dealt: HashMap::new(),
+                })
+            }
+        };
+        Dealer {
+            ask,
+            builders,
+            deck,
+            used: HashSet::new(),
+        }
+    }
+
+    /// How many different right answers it can deal, for a bare-number
+    /// rule; `None` for Equals, which has plenty.
+    pub fn distinct_correct(&self) -> Option<usize> {
+        self.deck.as_ref().map(|d| d.answers.len())
+    }
+
+    /// Notes a value already on the board, so the dealer avoids repeating
+    /// it where it can.
+    pub fn seen(&mut self, v: &Value) {
+        if let (Some(deck), Value::Num(x)) = (self.deck.as_mut(), v) {
+            *deck.dealt.entry(*x).or_insert(0) += 1;
+        }
+        self.used.insert(v.label());
+    }
+
+    /// The next cell: a right answer if `correct`, else a tempting wrong
+    /// one.
+    pub fn cell<R: Rng + ?Sized>(&mut self, correct: bool, rng: &mut R) -> Value {
+        let dealt = if correct {
+            self.deck.as_mut().and_then(|d| d.deal(rng)).map(Value::Num)
+        } else {
+            None
+        };
+        let v = dealt.unwrap_or_else(|| {
+            let mut v = self.build(correct, rng);
+            for _ in 1..FRESH_TRIES {
+                if !self.used.contains(&v.label()) {
+                    break;
+                }
+                v = self.build(correct, rng);
+            }
+            v
+        });
+        debug_assert_eq!(self.ask.rule.fits(&v), correct, "{v:?}");
+        self.seen(&v);
+        v
+    }
+
+    /// One cell from the recipe's builders, or a plain fallback if none
+    /// can make one.
+    fn build<R: Rng + ?Sized>(&self, correct: bool, rng: &mut R) -> Value {
+        weighted_order(&self.builders, rng)
+            .into_iter()
+            .find_map(|b| {
+                if correct {
+                    b.correct(&self.ask, rng)
+                } else {
+                    b.distractor(&self.ask, rng)
+                }
+            })
+            .unwrap_or_else(|| self.fallback(correct))
+    }
+
+    /// A plain cell for when no builder of the recipe has one.
+    fn fallback(&self, correct: bool) -> Value {
+        match (*self.ask.rule, correct) {
+            (Rule::Equals(t), true) if t >= 2 => Value::Expr(Expr::pair(t - 1, Op::Add, 1)),
+            (Rule::Equals(t), true) => Value::Expr(Expr::pair(t + 1, Op::Sub, 1)),
+            (Rule::Equals(t), false) => Value::Expr(Expr::pair(t, Op::Add, 1)),
+            (Rule::MultiplesOf(n), true) => Value::Num(n),
+            (Rule::MultiplesOf(n), false) => Value::Num(n + 1),
+            (Rule::FactorsOf(_), true) => Value::Num(1),
+            (Rule::FactorsOf(t), false) => Value::Num(t + 1),
+            (Rule::Primes, true) => Value::Num(2),
+            (Rule::Primes, false) => Value::Num(1),
+        }
+    }
+}
