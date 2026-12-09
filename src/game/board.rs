@@ -6,6 +6,7 @@ use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 
+use super::walls::Walls;
 use super::{Cell, Mark, Pos, Rule};
 
 /// A cell that still holds a value, with the value behind its label and
@@ -39,6 +40,9 @@ pub(crate) struct Board {
     /// the level clears. A ghost cell is empty (`slots` holds `None`);
     /// the whole slot is kept so a Reviver can restore it later.
     ghosts: Vec<Option<Slot>>,
+    /// Walls between cells. A fresh board has none; the game deals them
+    /// from a stream of their own, so the cells come out the same.
+    pub walls: Walls,
 }
 
 /// How many cells of `n` fit the rule: the tuning's share, never fewer
@@ -84,6 +88,7 @@ impl Board {
             h,
             slots,
             ghosts: vec![None; n],
+            walls: Walls::none(w, h),
         }
     }
 
