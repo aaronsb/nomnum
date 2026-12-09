@@ -1,0 +1,599 @@
+//! Every game-rule number of nomnum in one place.
+//!
+//! [`Tuning::default()`] is the game as designed. Each group below holds
+//! the numbers for one part of the rules, and the formulas that combine
+//! them with the level number are methods on [`Tuning`], so the shape of a
+//! formula sits beside its numbers. The game reads all of them from the
+//! `Tuning` it was started with; none are repeated in its code.
+//!
+//! Levels are 1-based. Rendering, sound and layout numbers are not game
+//! rules and live with their code in the game crate.
+//!
+//! The struct is serde-ready with `#[serde(default)]` on every group, so a
+//! partial file fills the rest from the defaults.
+
+use std::ops::RangeInclusive;
+
+use serde::{Deserialize, Serialize};
+
+/// An inclusive range of values, drawn uniformly unless a field says
+/// otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Span<T> {
+    pub min: T,
+    pub max: T,
+}
+
+impl<T: Copy> Span<T> {
+    pub const fn new(min: T, max: T) -> Self {
+        Span { min, max }
+    }
+
+    /// `min..=max`, for drawing from.
+    pub fn range(&self) -> RangeInclusive<T> {
+        self.min..=self.max
+    }
+}
+
+/// All the game-rule numbers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tuning {
+    pub scoring: Scoring,
+    pub lives: Lives,
+    pub board: Board,
+    pub multiples: Multiples,
+    pub factors: Factors,
+    pub primes: Primes,
+    pub equals: Equals,
+    pub snarks: Snarks,
+    pub difficulty: Difficulty,
+    pub timings: Timings,
+    pub music: Music,
+    pub hints: Hints,
+    pub marks: Marks,
+}
+
+/// Points.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scoring {
+    /// Points for eating a correct cell, times the level number.
+    pub correct_per_level: u64,
+    /// Bonus points for clearing a level, times the level number.
+    pub clear_per_level: u64,
+}
+
+impl Default for Scoring {
+    fn default() -> Self {
+        Scoring {
+            correct_per_level: 5,
+            clear_per_level: 25,
+        }
+    }
+}
+
+/// Lives and extra lives.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lives {
+    /// Lives at the start of a game.
+    pub start: u8,
+    /// Most lives the player can hold; extra lives past it are lost.
+    pub max: u8,
+    /// Points between extra lives.
+    pub points_per_extra: u64,
+}
+
+impl Default for Lives {
+    fn default() -> Self {
+        Lives {
+            start: 3,
+            max: 6,
+            points_per_extra: 1000,
+        }
+    }
+}
+
+/// A board's size in cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grid {
+    /// Columns of cells.
+    pub w: u16,
+    /// Rows of cells.
+    pub h: u16,
+}
+
+/// The board's size and how a fresh board is filled.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Board {
+    /// Cells on a Normal board, whatever the terminal size (a Large board
+    /// fills the window instead).
+    pub normal_grid: Grid,
+    /// Share of a board's cells that fit the rule, a fraction drawn once
+    /// per board.
+    pub correct_share: Span<f64>,
+    /// Fewest correct cells per 30 cells, scaled up for bigger boards.
+    pub min_correct_per_30: usize,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Board {
+            normal_grid: Grid { w: 6, h: 5 },
+            correct_share: Span::new(0.36, 0.44),
+            min_correct_per_30: 7,
+        }
+    }
+}
+
+/// MULTIPLES OF n.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Multiples {
+    /// Smallest n at level 1.
+    pub n_low_first: u32,
+    /// Levels it takes for the smallest n to grow by one.
+    pub n_low_every: u32,
+    /// Largest n at level 1.
+    pub n_high_first: u32,
+    /// How much the largest n grows per level.
+    pub n_high_per_level: u32,
+    /// Largest n at any level.
+    pub n_max: u32,
+    /// Least gap between the smallest and the largest n.
+    pub n_spread: u32,
+    /// Largest k in k×n: values run up to this many times n.
+    pub max_multiplier: u32,
+    /// Chance (0–1) that a wrong value sits just off a multiple rather
+    /// than anywhere in the range.
+    pub near_miss_chance: f64,
+}
+
+impl Default for Multiples {
+    fn default() -> Self {
+        Multiples {
+            n_low_first: 2,
+            n_low_every: 3,
+            n_high_first: 5,
+            n_high_per_level: 1,
+            n_max: 12,
+            n_spread: 3,
+            max_multiplier: 12,
+            near_miss_chance: 0.6,
+        }
+    }
+}
+
+/// FACTORS OF t.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Factors {
+    /// Smallest target at level 1.
+    pub target_low_first: u32,
+    /// How much the smallest target grows per level.
+    pub target_low_per_level: u32,
+    /// Largest value the smallest target reaches.
+    pub target_low_max: u32,
+    /// Largest target at level 1.
+    pub target_high_first: u32,
+    /// How much the largest target grows per level.
+    pub target_high_per_level: u32,
+    /// Largest target at any level.
+    pub target_high_max: u32,
+    /// Fewest divisors a target needs, so a board has enough factors.
+    pub min_divisors: usize,
+    /// Target used if no number in range has enough divisors.
+    pub fallback_target: u32,
+    /// Chance (0–1) that a wrong value is a lookalike: a multiple of a
+    /// real factor that does not divide the target.
+    pub lookalike_chance: f64,
+}
+
+impl Default for Factors {
+    fn default() -> Self {
+        Factors {
+            target_low_first: 12,
+            target_low_per_level: 6,
+            target_low_max: 60,
+            target_high_first: 30,
+            target_high_per_level: 10,
+            target_high_max: 100,
+            min_divisors: 6,
+            fallback_target: 36,
+            lookalike_chance: 0.7,
+        }
+    }
+}
+
+/// PRIMES.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Primes {
+    /// Largest number on the board at level 1.
+    pub max_first: u32,
+    /// How much the largest number grows per level.
+    pub max_per_level: u32,
+    /// Largest number on the board at any level.
+    pub max_cap: u32,
+    /// Chance (0–1) that a wrong value is 1.
+    pub one_chance: f64,
+    /// Chance (0–1) that a wrong value other than 1 is odd.
+    pub odd_chance: f64,
+}
+
+impl Default for Primes {
+    fn default() -> Self {
+        Primes {
+            max_first: 29,
+            max_per_level: 15,
+            max_cap: 150,
+            one_chance: 0.06,
+            odd_chance: 0.75,
+        }
+    }
+}
+
+/// EQUALS t.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Equals {
+    /// Smallest target at level 1.
+    pub target_low_first: i64,
+    /// How much the smallest target grows per level.
+    pub target_low_per_level: i64,
+    /// Largest value the smallest target reaches.
+    pub target_low_max: i64,
+    /// Largest target at level 1.
+    pub target_high_first: i64,
+    /// How much the largest target grows per level.
+    pub target_high_per_level: i64,
+    /// Largest target at any level.
+    pub target_high_max: i64,
+    /// Level at which − joins (+ is always in play).
+    pub sub_level: u32,
+    /// Level at which × joins; from then on, targets that × can reach
+    /// are preferred.
+    pub mul_level: u32,
+    /// Level at which ÷ joins.
+    pub div_level: u32,
+    /// The numbers either side of × run over this range.
+    pub times_factors: Span<i64>,
+    /// The number taken away in a − expression.
+    pub sub_amount: Span<i64>,
+    /// The divisor in a ÷ expression.
+    pub divisor: Span<i64>,
+    /// Chance (0–1) that a wrong value is a right pair of numbers with
+    /// the wrong operator, once there are two operators.
+    pub swap_chance: f64,
+    /// How far from the target a near-miss expression lands.
+    pub near_miss_offset: Span<i64>,
+}
+
+impl Default for Equals {
+    fn default() -> Self {
+        Equals {
+            target_low_first: 5,
+            target_low_per_level: 1,
+            target_low_max: 20,
+            target_high_first: 13,
+            target_high_per_level: 3,
+            target_high_max: 60,
+            sub_level: 2,
+            mul_level: 3,
+            div_level: 4,
+            times_factors: Span::new(2, 12),
+            sub_amount: Span::new(1, 12),
+            divisor: Span::new(2, 10),
+            swap_chance: 0.35,
+            near_miss_offset: Span::new(1, 3),
+        }
+    }
+}
+
+/// What each kind of Snark does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Snarks {
+    /// Level at which Drifters join; the first Snark of that level is one.
+    pub drifter_level: u32,
+    /// Level at which Hoppers join.
+    pub hopper_level: u32,
+    /// Level at which Stalkers join.
+    pub stalker_level: u32,
+    /// Level at which Scramblers join.
+    pub scrambler_level: u32,
+    /// Steps a Hopper takes before it heads for the nearest edge.
+    pub hopper_moves: Span<u32>,
+    /// Steps a Stalker takes before it heads for the nearest edge.
+    pub stalker_moves: Span<u32>,
+    /// Steps a Scrambler takes before it heads for the nearest edge.
+    pub scrambler_moves: Span<u32>,
+    /// Chance (0–1) that a Stalker's step goes toward the Nommer.
+    pub stalker_chase_chance: f64,
+    /// A Stalker's seconds per step, as a multiple of the base step time.
+    pub stalker_step_factor: f32,
+    /// Chance (0–1) that a value a Scrambler leaves behind fits the rule.
+    pub scrambler_correct_chance: f64,
+}
+
+impl Default for Snarks {
+    fn default() -> Self {
+        Snarks {
+            drifter_level: 1,
+            hopper_level: 2,
+            stalker_level: 3,
+            scrambler_level: 4,
+            hopper_moves: Span::new(8, 12),
+            stalker_moves: Span::new(14, 20),
+            scrambler_moves: Span::new(12, 18),
+            stalker_chase_chance: 0.8,
+            stalker_step_factor: 1.4,
+            scrambler_correct_chance: 0.4,
+        }
+    }
+}
+
+/// How Snark pressure rises with the level.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Difficulty {
+    /// Most Snarks on the board at once at level 0, before growth.
+    pub max_snarks_base: usize,
+    /// Levels per extra Snark allowed on the board.
+    pub max_snarks_every: usize,
+    /// Most Snarks on the board at once at any level.
+    pub max_snarks_cap: usize,
+    /// Seconds between spawns at level 0, before the per-level drop.
+    pub spawn_gap_base: f32,
+    /// Seconds the spawn gap drops per level.
+    pub spawn_gap_per_level: f32,
+    /// Shortest spawn gap in seconds.
+    pub spawn_gap_min: f32,
+    /// Random spread of each spawn gap, as a fraction either way.
+    pub spawn_jitter: f32,
+    /// Seconds per Snark step at level 0, before the per-level drop.
+    pub step_secs_base: f32,
+    /// Seconds the Snark step time drops per level.
+    pub step_secs_per_level: f32,
+    /// Shortest Snark step time in seconds.
+    pub step_secs_min: f32,
+}
+
+impl Default for Difficulty {
+    fn default() -> Self {
+        Difficulty {
+            max_snarks_base: 1,
+            max_snarks_every: 2,
+            max_snarks_cap: 5,
+            spawn_gap_base: 8.0,
+            spawn_gap_per_level: 0.6,
+            spawn_gap_min: 2.5,
+            spawn_jitter: 0.2,
+            step_secs_base: 1.1,
+            step_secs_per_level: 0.07,
+            step_secs_min: 0.35,
+        }
+    }
+}
+
+/// How long things take.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Timings {
+    /// Seconds the Nommer takes to slide one cell.
+    pub nommer_move_secs: f32,
+    /// Seconds the chomp animation lasts after an eat.
+    pub chomp_secs: f32,
+    /// Seconds the Nommer's legs stay out after it stops, before they
+    /// tuck away.
+    pub legs_linger_secs: f32,
+    /// Seconds the level intro shows before play starts by itself.
+    pub level_intro_secs: f32,
+    /// Seconds the level-clear pause lasts.
+    pub level_clear_secs: f32,
+    /// Seconds the intermission lasts if not skipped.
+    pub intermission_secs: f32,
+    /// Seconds between a Snark's entry warning and its stepping in.
+    pub warning_secs: f32,
+    /// An intermission follows every this many levels.
+    pub intermission_every: u32,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Timings {
+            nommer_move_secs: 0.1,
+            chomp_secs: 0.2,
+            legs_linger_secs: 0.3,
+            level_intro_secs: 2.5,
+            level_clear_secs: 1.5,
+            intermission_secs: 6.0,
+            warning_secs: 1.5,
+            intermission_every: 3,
+        }
+    }
+}
+
+/// When the music changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Music {
+    /// Correct cells left (and at least one) when the music turns Hurry.
+    pub hurry_at: usize,
+}
+
+impl Default for Music {
+    fn default() -> Self {
+        Music { hurry_at: 3 }
+    }
+}
+
+/// Hint mode: the Nommer peeks at a nearby right answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hints {
+    /// Farthest a correct cell may be for the Nommer to peek at it, in
+    /// moves (Manhattan distance; its own cell is 0).
+    pub radius: u32,
+    /// Seconds the Nommer must stand still before it peeks, drawn
+    /// uniformly each time the wait restarts.
+    pub delay_secs: Span<f32>,
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Hints {
+            radius: 3,
+            delay_secs: Span::new(2.0, 5.0),
+        }
+    }
+}
+
+/// Crossing numbers out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Marks {
+    /// Last level on which a wrong eat crosses the number out by itself,
+    /// once its explanation is closed; from the next level on, only the
+    /// player's own crosses remain.
+    pub auto_mark_through_level: u32,
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Marks {
+            auto_mark_through_level: 5,
+        }
+    }
+}
+
+impl Tuning {
+    /// Points for a correct eat at `level`.
+    pub fn eat_points(&self, level: u32) -> u64 {
+        self.scoring.correct_per_level * u64::from(level)
+    }
+
+    /// Bonus for clearing `level`.
+    pub fn clear_bonus(&self, level: u32) -> u64 {
+        self.scoring.clear_per_level * u64::from(level)
+    }
+
+    /// Fewest correct cells on a board of `cells` cells.
+    pub fn min_correct(&self, cells: usize) -> usize {
+        (self.board.min_correct_per_30 * cells).div_ceil(30)
+    }
+
+    /// The range n is drawn from in MULTIPLES OF n at `level` (≥ 1).
+    pub fn multiples_range(&self, level: u32) -> (u32, u32) {
+        let m = &self.multiples;
+        let hi = (m.n_high_first + m.n_high_per_level * (level - 1)).min(m.n_max);
+        let lo = (m.n_low_first + (level - 1) / m.n_low_every).min(hi - m.n_spread);
+        (lo, hi)
+    }
+
+    /// The range the target is drawn from in FACTORS OF t at `level` (≥ 1).
+    pub fn factors_range(&self, level: u32) -> (u32, u32) {
+        let f = &self.factors;
+        let hi =
+            (f.target_high_first + f.target_high_per_level * (level - 1)).min(f.target_high_max);
+        let lo = (f.target_low_first + f.target_low_per_level * (level - 1)).min(f.target_low_max);
+        (lo, hi)
+    }
+
+    /// Largest number on a PRIMES board at `level` (≥ 1).
+    pub fn primes_max(&self, level: u32) -> u32 {
+        let p = &self.primes;
+        (p.max_first + p.max_per_level * (level - 1)).min(p.max_cap)
+    }
+
+    /// The range the target is drawn from in EQUALS t at `level` (≥ 1).
+    pub fn equals_range(&self, level: u32) -> (i64, i64) {
+        let e = &self.equals;
+        let l = i64::from(level) - 1;
+        (
+            (e.target_low_first + e.target_low_per_level * l).min(e.target_low_max),
+            (e.target_high_first + e.target_high_per_level * l).min(e.target_high_max),
+        )
+    }
+
+    /// Most Snarks on the board at once at `level`.
+    pub fn max_snarks(&self, level: u32) -> usize {
+        let d = &self.difficulty;
+        (d.max_snarks_base + level as usize / d.max_snarks_every).min(d.max_snarks_cap)
+    }
+
+    /// Mean seconds between Snark spawns at `level`, before jitter.
+    pub fn spawn_gap(&self, level: u32) -> f32 {
+        let d = &self.difficulty;
+        (d.spawn_gap_base - d.spawn_gap_per_level * level as f32).max(d.spawn_gap_min)
+    }
+
+    /// The factor each spawn gap is multiplied by, drawn uniformly.
+    pub fn spawn_jitter_range(&self) -> RangeInclusive<f32> {
+        let j = self.difficulty.spawn_jitter;
+        (1.0 - j)..=(1.0 + j)
+    }
+
+    /// Seconds per Snark step at `level` (a Stalker takes longer).
+    pub fn step_secs(&self, level: u32) -> f32 {
+        let d = &self.difficulty;
+        (d.step_secs_base - d.step_secs_per_level * level as f32).max(d.step_secs_min)
+    }
+
+    /// Whether clearing `level` leads to an intermission.
+    pub fn intermission_after(&self, level: u32) -> bool {
+        level.is_multiple_of(self.timings.intermission_every)
+    }
+
+    /// Whether the music should hurry with `left` correct cells left.
+    pub fn hurry(&self, left: usize) -> bool {
+        (1..=self.music.hurry_at).contains(&left)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formulas_match_the_design() {
+        let t = Tuning::default();
+        assert_eq!(t.multiples_range(1), (2, 5));
+        assert_eq!(t.multiples_range(30), (9, 12));
+        assert_eq!(t.factors_range(1), (12, 30));
+        assert_eq!(t.factors_range(20), (60, 100));
+        assert_eq!(t.primes_max(1), 29);
+        assert_eq!(t.primes_max(50), 150);
+        assert_eq!(t.equals_range(1), (5, 13));
+        assert_eq!(t.equals_range(30), (20, 60));
+        assert_eq!(t.min_correct(30), 7);
+        assert_eq!(t.min_correct(31), 8);
+        assert_eq!((t.eat_points(3), t.clear_bonus(3)), (15, 75));
+        assert_eq!(t.max_snarks(1), 1);
+        assert_eq!(t.max_snarks(12), 5);
+        assert!((t.spawn_gap(4) - 5.6).abs() < 1e-4);
+        assert!((t.step_secs(12) - 0.35).abs() < 1e-6);
+        assert!(t.intermission_after(3) && !t.intermission_after(4));
+        assert!(!t.hurry(0) && t.hurry(1) && t.hurry(3) && !t.hurry(4));
+    }
+
+    /// The jitter range is built from a fraction; it must come out as the
+    /// exact `0.8..=1.2` the game drew from before, or seeded games drift.
+    #[test]
+    fn jitter_range_is_exact() {
+        assert_eq!(Tuning::default().spawn_jitter_range(), 0.8..=1.2);
+    }
+
+    #[test]
+    fn a_partial_file_fills_the_rest() {
+        let t: Tuning = toml::from_str("[lives]\nstart = 5\n[music]\n").unwrap();
+        assert_eq!(t.lives.start, 5);
+        assert_eq!(t.lives.max, 6);
+        assert_eq!(t.music, Music::default());
+        assert_eq!(t.snarks, Snarks::default());
+        let back: Tuning = toml::from_str(&toml::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back, t);
+    }
+}

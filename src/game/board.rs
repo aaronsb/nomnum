@@ -2,18 +2,21 @@
 
 use std::collections::HashSet;
 
+use nomnum_tuning::Tuning;
 use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 
 use super::rules::Value;
-use super::{Cell, Pos, Rule};
+use super::{Cell, Mark, Pos, Rule};
 
-/// A cell that still holds a value, with the value behind its label.
+/// A cell that still holds a value, with the value behind its label and
+/// any cross on it. A fresh value starts with no cross.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Slot {
     pub cell: Cell,
     pub value: Value,
+    pub mark: Option<Mark>,
 }
 
 impl Slot {
@@ -24,6 +27,7 @@ impl Slot {
                 correct: rule.fits(&value),
             },
             value,
+            mark: None,
         }
     }
 }
@@ -35,18 +39,26 @@ pub(crate) struct Board {
     slots: Vec<Option<Slot>>,
 }
 
-/// How many cells of `n` fit the rule: about 40%, never fewer than 7 per 30.
-pub(crate) fn correct_count(n: usize, rng: &mut StdRng) -> usize {
-    let floor = (7 * n).div_ceil(30);
-    let share = (n as f64 * rng.random_range(0.36..=0.44)).round() as usize;
+/// How many cells of `n` fit the rule: the tuning's share, never fewer
+/// than its minimum.
+pub(crate) fn correct_count(n: usize, tuning: &Tuning, rng: &mut StdRng) -> usize {
+    let floor = tuning.min_correct(n);
+    let share = (n as f64 * rng.random_range(tuning.board.correct_share.range())).round() as usize;
     share.max(floor).min(n)
 }
 
 impl Board {
-    pub(crate) fn generate(rule: &Rule, level: u32, w: i32, h: i32, rng: &mut StdRng) -> Board {
+    pub(crate) fn generate(
+        rule: &Rule,
+        level: u32,
+        w: i32,
+        h: i32,
+        tuning: &Tuning,
+        rng: &mut StdRng,
+    ) -> Board {
         let n = (w * h) as usize;
         let mut flags = vec![false; n];
-        for f in flags.iter_mut().take(correct_count(n, rng)) {
+        for f in flags.iter_mut().take(correct_count(n, tuning, rng)) {
             *f = true;
         }
         flags.shuffle(rng);
@@ -56,12 +68,12 @@ impl Board {
             .into_iter()
             .map(|correct| {
                 // Prefer labels not already on the board.
-                let mut value = rule.gen_value(level, correct, rng);
+                let mut value = rule.gen_value(level, correct, tuning, rng);
                 for _ in 0..8 {
                     if !used.contains(&value.label()) {
                         break;
                     }
-                    value = rule.gen_value(level, correct, rng);
+                    value = rule.gen_value(level, correct, tuning, rng);
                 }
                 used.insert(value.label());
                 Some(Slot::new(rule, value))
@@ -89,6 +101,20 @@ impl Board {
     pub(crate) fn set(&mut self, p: Pos, slot: Slot) {
         if let Some(i) = self.index(p) {
             self.slots[i] = Some(slot);
+        }
+    }
+
+    /// Cross out the value at `p`, or clear its cross; ignored on an
+    /// empty cell.
+    pub(crate) fn set_mark(&mut self, p: Pos, mark: Option<Mark>) {
+        if let Some(slot) = self.index(p).and_then(|i| self.slots[i].as_mut()) {
+            slot.mark = mark;
+        }
+    }
+
+    pub(crate) fn clear_marks(&mut self) {
+        for slot in self.slots.iter_mut().flatten() {
+            slot.mark = None;
         }
     }
 

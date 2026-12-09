@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 mod board;
+mod hints;
 mod rules;
 mod snark;
 #[cfg(test)]
@@ -14,11 +15,13 @@ mod tests;
 
 use std::time::Duration;
 
+use nomnum_tuning::Tuning;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 use rand::{RngExt, SeedableRng};
 
 use board::Board;
+use hints::Gaze;
 use snark::Snark;
 
 /// Which kind of rule the levels draw from.
@@ -77,6 +80,17 @@ pub enum Action {
     TogglePause,
     /// Closes an explanation box, skips a level intro or intermission.
     Continue,
+    /// Crosses out the number the Nommer stands on, or clears the cross.
+    ToggleMark,
+}
+
+/// A cross on a number the player should not eat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mark {
+    /// The player crossed it out (X); X again clears it.
+    Guess,
+    /// A wrong eat proved it wrong; it stays until the value changes.
+    Proven,
 }
 
 /// The rule for the current level.
@@ -150,7 +164,8 @@ pub struct Warning {
 /// What the game is doing. `ui` chooses the overlay from this.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
-    /// Shows the level number and rule. `Continue` or 2.5 s → `Playing`.
+    /// Shows the level number and rule. `Continue` or the intro time
+    /// (2.5 s by default) → `Playing`.
     LevelIntro,
     Playing,
     Paused,
@@ -158,7 +173,7 @@ pub enum Phase {
     /// explanation. `Continue` → `Playing`, or `GameOver` if no lives left.
     Explaining(String),
     /// Board cleared; lasts about 1.5 s, then `Intermission` (after every
-    /// third level) or `LevelIntro` for the next level.
+    /// third level by default) or `LevelIntro` for the next level.
     LevelClear,
     /// `Continue` or about 6 s → `LevelIntro`.
     Intermission,
@@ -177,9 +192,13 @@ pub enum GameEvent {
     ExtraLife,
     Intermission,
     GameOver,
+    /// The player crossed a number out.
+    Marked,
+    /// The player cleared a cross.
+    Unmarked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GameConfig {
     pub mode: Mode,
     /// 1-based.
@@ -188,20 +207,13 @@ pub struct GameConfig {
     /// Grid size in cells, at least 6×5.
     pub grid_w: u16,
     pub grid_h: u16,
+    /// Every game-rule number: scoring, lives, board generation, Snarks,
+    /// difficulty and timings.
+    pub tuning: Tuning,
+    /// Hint mode: the Nommer, left standing still, may peek at a nearby
+    /// right answer (see [`Game::nommer_gaze`]).
+    pub hints: bool,
 }
-
-/// Seconds the Nommer takes to slide one cell.
-const NOMMER_MOVE_SECS: f32 = 0.1;
-/// Seconds the chomp animation lasts after an eat.
-const CHOMP_SECS: f32 = 0.2;
-const INTRO_SECS: f32 = 2.5;
-const CLEAR_SECS: f32 = 1.5;
-const INTERMISSION_SECS: f32 = 6.0;
-/// Seconds between an entry warning and its Snark stepping in.
-const WARNING_SECS: f32 = 1.5;
-const START_LIVES: u8 = 3;
-const MAX_LIVES: u8 = 6;
-const POINTS_PER_LIFE: u64 = 1000;
 
 /// The whole game state.
 pub struct Game {
@@ -220,6 +232,11 @@ pub struct Game {
     nommer: Motion,
     nommer_secs: f32,
     chomp_secs: f32,
+    /// Walking legs: out while the Nommer moves and for a moment after.
+    legs: Legs,
+    /// The cell of a wrong eat, crossed out when its box is closed.
+    proven: Option<Pos>,
+    gaze: Gaze,
     snarks: Vec<Snark>,
     warnings: Vec<Warning>,
     /// Seconds until the next spawn attempt.
@@ -238,14 +255,18 @@ impl Game {
         };
         let mut rng = StdRng::seed_from_u64(cfg.seed);
         let level = cfg.start_level;
-        let rule = Rule::for_level(cfg.mode, level, &mut rng);
+        let rule = Rule::for_level(cfg.mode, level, &cfg.tuning, &mut rng);
         let board = Board::generate(
             &rule,
             level,
             i32::from(cfg.grid_w),
             i32::from(cfg.grid_h),
+            &cfg.tuning,
             &mut rng,
         );
+        let lives = cfg.tuning.lives.start;
+        let next_life_at = cfg.tuning.lives.points_per_extra;
+        let gaze = Gaze::new(cfg.seed, &cfg.tuning);
         let mut game = Game {
             cfg,
             rng,
@@ -253,13 +274,16 @@ impl Game {
             phase_secs: 0.0,
             level,
             score: 0,
-            lives: START_LIVES,
-            next_life_at: POINTS_PER_LIFE,
+            lives,
+            next_life_at,
             rule,
             board,
             nommer: still(Pos::default()),
             nommer_secs: 0.0,
             chomp_secs: 0.0,
+            legs: Legs::default(),
+            proven: None,
+            gaze,
             snarks: Vec::new(),
             warnings: Vec::new(),
             spawn_secs: 0.0,
@@ -277,12 +301,16 @@ impl Game {
             (Action::TogglePause, Phase::Playing) => self.phase = Phase::Paused,
             (Action::TogglePause, Phase::Paused) => self.phase = Phase::Playing,
             (Action::Continue, Phase::LevelIntro) => self.phase = Phase::Playing,
+            (Action::ToggleMark, Phase::Playing) => self.toggle_mark(),
             (Action::Continue, Phase::Explaining(_)) => {
                 if self.lives == 0 {
                     self.phase = Phase::GameOver;
                     self.events.push(GameEvent::GameOver);
                 } else {
                     self.phase = Phase::Playing;
+                    if let Some(pos) = self.proven.take() {
+                        self.board.set_mark(pos, Some(Mark::Proven));
+                    }
                 }
             }
             (Action::Continue, Phase::Intermission) => self.next_level(),
@@ -293,16 +321,22 @@ impl Game {
     /// Advance by `dt`. The app calls this with fixed 1/60 s steps.
     pub fn tick(&mut self, dt: Duration) {
         let dt = dt.as_secs_f32();
+        let timings = &self.cfg.tuning.timings;
+        let (intro, clear, intermission) = (
+            timings.level_intro_secs,
+            timings.level_clear_secs,
+            timings.intermission_secs,
+        );
         match self.phase {
             Phase::Playing => self.tick_playing(dt),
             Phase::LevelIntro => {
-                if self.timed_phase_done(dt, INTRO_SECS) {
+                if self.timed_phase_done(dt, intro) {
                     self.phase = Phase::Playing;
                 }
             }
             Phase::LevelClear => {
-                if self.timed_phase_done(dt, CLEAR_SECS) {
-                    if self.level.is_multiple_of(3) {
+                if self.timed_phase_done(dt, clear) {
+                    if self.cfg.tuning.intermission_after(self.level) {
                         self.phase = Phase::Intermission;
                         self.phase_secs = 0.0;
                         self.events.push(GameEvent::Intermission);
@@ -312,7 +346,7 @@ impl Game {
                 }
             }
             Phase::Intermission => {
-                if self.timed_phase_done(dt, INTERMISSION_SECS) {
+                if self.timed_phase_done(dt, intermission) {
                     self.next_level();
                 }
             }
@@ -334,6 +368,10 @@ impl Game {
     pub fn mode(&self) -> Mode {
         self.cfg.mode
     }
+    /// The game-rule numbers this game runs on.
+    pub fn tuning(&self) -> &Tuning {
+        &self.cfg.tuning
+    }
     pub fn level(&self) -> u32 {
         self.level
     }
@@ -351,6 +389,14 @@ impl Game {
     pub fn cell(&self, pos: Pos) -> Option<&Cell> {
         self.board.get(pos).map(|s| &s.cell)
     }
+    /// The cross on the number at `pos`, if it has one.
+    pub fn mark(&self, pos: Pos) -> Option<Mark> {
+        self.board.get(pos).and_then(|s| s.mark)
+    }
+    /// Whether the number at `pos` is crossed out, either way.
+    pub fn marked(&self, pos: Pos) -> bool {
+        self.mark(pos).is_some()
+    }
     /// Correct cells still on the board.
     pub fn remaining(&self) -> usize {
         self.board.remaining()
@@ -358,9 +404,24 @@ impl Game {
     pub fn nommer(&self) -> Motion {
         self.nommer
     }
-    /// True for about 200 ms after an eat, for the chomp animation.
+    /// True for a moment after an eat (200 ms by default), for the chomp
+    /// animation.
     pub fn nommer_chomping(&self) -> bool {
         self.chomp_secs > 0.0
+    }
+    /// The Nommer's walk frame, 0 or 1, while its legs are out: from a
+    /// move until a moment after it stops. `None` when they are tucked.
+    pub fn nommer_legs(&self) -> Option<u8> {
+        self.legs.out.then_some(self.legs.stride)
+    }
+    /// Hint mode: which way the Nommer's eyes look, toward the nearest
+    /// right answer within reach once it has stood still for a while.
+    /// `None` is straight ahead; always `None` with hints off.
+    pub fn nommer_gaze(&self) -> Option<Dir> {
+        if !self.cfg.hints {
+            return None;
+        }
+        self.gaze.dir(self.nommer_pos())
     }
     pub fn snarks(&self) -> Vec<SnarkView> {
         self.snarks.iter().map(Snark::view).collect()
@@ -390,9 +451,11 @@ impl Game {
         self.nommer = still(centre);
         self.nommer_secs = 0.0;
         self.chomp_secs = 0.0;
+        self.legs = Legs::default();
+        self.gaze.restart(&self.cfg.tuning);
         self.snarks.clear();
         self.warnings.clear();
-        self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+        self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
         self.spawns_this_level = 0;
         self.phase = Phase::LevelIntro;
         self.phase_secs = 0.0;
@@ -400,24 +463,27 @@ impl Game {
 
     fn next_level(&mut self) {
         self.level += 1;
-        let mut rule = Rule::for_level(self.cfg.mode, self.level, &mut self.rng);
+        let tuning = &self.cfg.tuning;
+        let mut rule = Rule::for_level(self.cfg.mode, self.level, tuning, &mut self.rng);
         // Avoid the same rule twice running when there is a choice.
         for _ in 0..4 {
             if rule != self.rule {
                 break;
             }
-            rule = Rule::for_level(self.cfg.mode, self.level, &mut self.rng);
+            rule = Rule::for_level(self.cfg.mode, self.level, tuning, &mut self.rng);
         }
-        self.board = Board::generate(&rule, self.level, self.board.w, self.board.h, &mut self.rng);
+        let (w, h) = (self.board.w, self.board.h);
+        self.board = Board::generate(&rule, self.level, w, h, tuning, &mut self.rng);
         self.rule = rule;
         self.reset_level_state();
     }
 
     fn add_score(&mut self, points: u64) {
         self.score += points;
+        let lives = &self.cfg.tuning.lives;
         while self.score >= self.next_life_at {
-            self.next_life_at += POINTS_PER_LIFE;
-            if self.lives < MAX_LIVES {
+            self.next_life_at += lives.points_per_extra;
+            if self.lives < lives.max {
                 self.lives += 1;
                 self.events.push(GameEvent::ExtraLife);
             }
@@ -425,6 +491,8 @@ impl Game {
     }
 
     fn move_nommer(&mut self, dir: Dir) {
+        // Even a move blocked at the edge makes the Nommer look ahead.
+        self.gaze.restart(&self.cfg.tuning);
         let from = self.nommer_pos();
         let to = from.step(dir);
         if !self.board.in_bounds(to) {
@@ -436,6 +504,7 @@ impl Game {
             progress: 0.0,
         };
         self.nommer_secs = 0.0;
+        self.legs.step();
         self.events.push(GameEvent::Moved);
         if let Some(kind) = self.snarks.iter().find(|s| s.pos == to).map(|s| s.kind) {
             self.caught(kind);
@@ -444,30 +513,50 @@ impl Game {
 
     fn eat(&mut self) {
         let pos = self.nommer_pos();
-        let Some(slot) = self.board.get(pos) else {
+        // An empty or crossed-out cell: nothing happens.
+        let Some(slot) = self.board.get(pos).filter(|s| s.mark.is_none()) else {
             return;
         };
-        self.chomp_secs = CHOMP_SECS;
+        self.chomp_secs = self.cfg.tuning.timings.chomp_secs;
+        self.gaze.restart(&self.cfg.tuning);
         if slot.cell.correct {
             self.board.take(pos);
             self.events.push(GameEvent::CorrectEat);
-            self.add_score(5 * u64::from(self.level));
+            self.add_score(self.cfg.tuning.eat_points(self.level));
             if self.board.remaining() == 0 {
                 self.level_clear();
             }
         } else {
             let text = self.rule.explain(&slot.value);
+            // On easier levels the box's Continue crosses the number out.
+            if self.level <= self.cfg.tuning.marks.auto_mark_through_level {
+                self.proven = Some(pos);
+            }
             self.lives = self.lives.saturating_sub(1);
             self.events.push(GameEvent::WrongEat);
             self.phase = Phase::Explaining(text);
         }
     }
 
+    /// X on the Nommer's cell: cross out a number or clear the cross. A
+    /// proven cross stays, and an empty cell takes none.
+    fn toggle_mark(&mut self) {
+        let pos = self.nommer_pos();
+        let (mark, event) = match self.board.get(pos).map(|s| s.mark) {
+            Some(None) => (Some(Mark::Guess), GameEvent::Marked),
+            Some(Some(Mark::Guess)) => (None, GameEvent::Unmarked),
+            Some(Some(Mark::Proven)) | None => return,
+        };
+        self.board.set_mark(pos, mark);
+        self.events.push(event);
+    }
+
     fn level_clear(&mut self) {
+        self.board.clear_marks();
         self.phase = Phase::LevelClear;
         self.phase_secs = 0.0;
         self.events.push(GameEvent::LevelClear);
-        self.add_score(25 * u64::from(self.level));
+        self.add_score(self.cfg.tuning.clear_bonus(self.level));
     }
 
     fn caught(&mut self, kind: SnarkKind) {
@@ -475,14 +564,19 @@ impl Game {
         self.events.push(GameEvent::Caught);
         self.snarks.clear();
         self.warnings.clear();
-        self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+        self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
         self.phase = Phase::Explaining(rules::caught_text(kind));
     }
 
     fn tick_playing(&mut self, dt: f32) {
         if self.nommer.progress < 1.0 {
             self.nommer_secs += dt;
-            self.nommer.progress = (self.nommer_secs / NOMMER_MOVE_SECS).min(1.0);
+            let slide = self.cfg.tuning.timings.nommer_move_secs;
+            self.nommer.progress = (self.nommer_secs / slide).min(1.0);
+        }
+        if self.nommer.progress >= 1.0 {
+            self.legs
+                .linger(dt, self.cfg.tuning.timings.legs_linger_secs);
         }
         self.chomp_secs = (self.chomp_secs - dt).max(0.0);
 
@@ -493,7 +587,12 @@ impl Game {
         self.spawn_secs -= dt;
         if self.spawn_secs <= 0.0 {
             self.try_spawn();
-            self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+            self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
+        }
+        // Last, so the gaze sees any value a Scrambler changed this frame.
+        if self.cfg.hints && self.nommer.progress >= 1.0 {
+            let at = self.nommer_pos();
+            self.gaze.tick(dt, at, &self.board, &self.cfg.tuning);
         }
     }
 
@@ -505,9 +604,16 @@ impl Game {
         let (due, waiting): (Vec<Warning>, Vec<Warning>) =
             self.warnings.iter().partition(|w| w.remaining <= 0.0);
         self.warnings = waiting;
-        let base_step = rules::step_secs(self.level);
+        let base_step = self.cfg.tuning.step_secs(self.level);
         for w in due {
-            let snark = Snark::enter(w.kind, w.cell, w.edge, base_step, &mut self.rng);
+            let snark = Snark::enter(
+                w.kind,
+                w.cell,
+                w.edge,
+                base_step,
+                &self.cfg.tuning,
+                &mut self.rng,
+            );
             self.snarks.push(snark);
             if w.cell == self.nommer_pos() {
                 self.caught(w.kind);
@@ -554,13 +660,17 @@ impl Game {
             h: self.board.h,
             nommer: self.nommer_pos(),
             others: &others,
+            tuning: &self.cfg.tuning,
         };
         let left = self.snarks[i].step(&around, &mut self.rng);
         let (kind, pos) = (self.snarks[i].kind, self.snarks[i].pos);
 
         if kind == SnarkKind::Scrambler && self.board.get(left).is_some() {
-            let correct = self.rng.random_bool(0.4);
-            let value = self.rule.gen_value(self.level, correct, &mut self.rng);
+            let tuning = &self.cfg.tuning;
+            let correct = self.rng.random_bool(tuning.snarks.scrambler_correct_chance);
+            let value = self
+                .rule
+                .gen_value(self.level, correct, tuning, &mut self.rng);
             self.board.set(left, board::Slot::new(&self.rule, value));
             if self.board.remaining() == 0 {
                 self.level_clear();
@@ -576,16 +686,17 @@ impl Game {
 
     /// Queues a Snark at a random edge cell, if there is room for one.
     fn try_spawn(&mut self) {
-        if self.snarks.len() + self.warnings.len() >= rules::max_snarks(self.level) {
+        let tuning = &self.cfg.tuning;
+        if self.snarks.len() + self.warnings.len() >= tuning.max_snarks(self.level) {
             return;
         }
-        // The first Snark of levels 1–4 is the kind that joins there.
+        // The first Snark of the level a kind joins at is that kind.
         let newcomer = SnarkKind::ALL
             .into_iter()
-            .find(|k| k.first_level() == self.level && self.spawns_this_level == 0);
+            .find(|k| k.first_level(tuning) == self.level && self.spawns_this_level == 0);
         let unlocked: Vec<SnarkKind> = SnarkKind::ALL
             .into_iter()
-            .filter(|k| k.first_level() <= self.level)
+            .filter(|k| k.first_level(tuning) <= self.level)
             .collect();
         let Some(kind) = newcomer.or_else(|| unlocked.choose(&mut self.rng).copied()) else {
             return;
@@ -611,10 +722,37 @@ impl Game {
             cell,
             edge,
             kind,
-            remaining: WARNING_SECS,
+            remaining: self.cfg.tuning.timings.warning_secs,
         });
         self.spawns_this_level += 1;
         self.events.push(GameEvent::SnarkWarning);
+    }
+}
+
+/// The Nommer's walking legs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Legs {
+    out: bool,
+    /// Walk frame, flipped on each move.
+    stride: u8,
+    /// Seconds stood still with the legs out.
+    rest_secs: f32,
+}
+
+impl Legs {
+    /// A move: legs out, the other foot forward.
+    fn step(&mut self) {
+        self.out = true;
+        self.stride ^= 1;
+        self.rest_secs = 0.0;
+    }
+
+    /// `dt` seconds standing still: tuck the legs away after `linger`.
+    fn linger(&mut self, dt: f32, linger: f32) {
+        if self.out {
+            self.rest_secs += dt;
+            self.out = self.rest_secs < linger;
+        }
     }
 }
 

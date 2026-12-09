@@ -1,4 +1,5 @@
-//! Settings: colour depth, theme, smooth edges, volume and sound device.
+//! Settings: colour depth, theme, smooth edges, hints, board size, volume
+//! and sound device.
 //! The app saves each change as soon as it is made.
 
 use ratatui::buffer::Buffer;
@@ -7,23 +8,28 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use super::{UiStyle, centered, centered_lines, clear, hint_line, row};
-use crate::gfx::Theme;
+use crate::gfx::{BoardSize, Theme};
 use crate::store::{ColorSetting, Config};
+use nomnum_tuning::Tuning;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Color,
     Theme,
     Smooth,
+    Hints,
+    Board,
     Volume,
     Sound,
     Back,
 }
 
-pub const ROWS: [Row; 6] = [
+pub const ROWS: [Row; 8] = [
     Row::Color,
     Row::Theme,
     Row::Smooth,
+    Row::Hints,
+    Row::Board,
     Row::Volume,
     Row::Sound,
     Row::Back,
@@ -34,6 +40,8 @@ fn row_label(r: Row) -> &'static str {
         Row::Color => "Colours",
         Row::Theme => "Look",
         Row::Smooth => "Smooth edges",
+        Row::Hints => "Hints",
+        Row::Board => "Board size",
         Row::Volume => "Volume",
         Row::Sound => "Sound",
         Row::Back => "Back",
@@ -48,6 +56,19 @@ fn color_label(c: ColorSetting) -> &'static str {
         ColorSetting::Ansi16 => "16 colours",
     }
 }
+
+fn board_label(b: BoardSize) -> String {
+    match b {
+        BoardSize::Normal => {
+            let g = Tuning::default().board.normal_grid;
+            format!("Normal ({}×{})", g.w, g.h)
+        }
+        BoardSize::Large => "Large (fills the window)".to_string(),
+    }
+}
+
+/// Said under the list while the board size is selected.
+pub const BOARD_NOTE: &str = "The board size applies from the next game.";
 
 fn theme_label(t: Theme) -> &'static str {
     match t {
@@ -104,6 +125,10 @@ pub fn adjust(cfg: &mut Config, row: Row, delta: i32, devices: &[String]) -> boo
         Row::Color => cfg.color = cycle(&ColorSetting::ALL, cfg.color, delta),
         Row::Theme => cfg.theme = cycle(&[Theme::Color, Theme::Green], cfg.theme, delta),
         Row::Smooth => cfg.smooth = !cfg.smooth,
+        Row::Hints => cfg.hints = !cfg.hints,
+        Row::Board => {
+            cfg.board = cycle(&[BoardSize::Normal, BoardSize::Large], cfg.board, delta);
+        }
         Row::Volume => {
             let steps = (cfg.volume * 10.0).round() as i32 + delta.signum();
             cfg.volume = steps.clamp(0, 10) as f32 / 10.0;
@@ -117,6 +142,10 @@ pub fn adjust(cfg: &mut Config, row: Row, delta: i32, devices: &[String]) -> boo
         Row::Back => {}
     }
     *cfg != before
+}
+
+fn on_off(on: bool) -> String {
+    if on { "On" } else { "Off" }.to_string()
 }
 
 fn volume_bar(volume: f32) -> String {
@@ -158,7 +187,9 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
         let value = match r {
             Row::Color => color_label(cfg.color).to_string(),
             Row::Theme => theme_label(cfg.theme).to_string(),
-            Row::Smooth => if cfg.smooth { "On" } else { "Off" }.to_string(),
+            Row::Smooth => on_off(cfg.smooth),
+            Row::Hints => on_off(cfg.hints),
+            Row::Board => board_label(cfg.board),
             Row::Volume => volume_bar(cfg.volume),
             Row::Sound => {
                 let options = sound_options(view.devices);
@@ -185,6 +216,9 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
         }
         lines.push(Line::from(spans));
         lines.push(Line::raw(""));
+    }
+    if ROWS.get(view.selected) == Some(&Row::Board) {
+        lines.push(Line::styled(format!("  {BOARD_NOTE}"), st.dim));
     }
     if view.devices.is_empty() {
         lines.push(Line::styled("  No sound devices were found.", st.dim));
@@ -223,7 +257,7 @@ mod tests {
         };
         let devices = devices();
         let view = SettingsView {
-            selected: 3,
+            selected: 4,
             config: &cfg,
             devices: &devices,
             message: None,
@@ -234,12 +268,36 @@ mod tests {
             "Automatic",
             "Colour",
             "Smooth edges",
+            "Hints",
+            "Board size",
+            "Normal (6×5)",
             "■■■■■□□□□□  50%",
             "USB Headset",
         ] {
             assert!(text.contains(needle), "{needle}\n{text}");
         }
         assert_snapshot("settings", &text);
+    }
+
+    #[test]
+    fn board_sizes_say_what_they_do() {
+        let st = UiStyle::new(Theme::Color);
+        let cfg = Config {
+            board: BoardSize::Large,
+            ..Config::default()
+        };
+        let view = SettingsView {
+            selected: 0,
+            config: &cfg,
+            devices: &[],
+            message: None,
+        };
+        let text = draw(80, 24, |area, buf| render(area, buf, &view, &st));
+        assert!(text.contains("Large (fills the window)"), "{text}");
+        assert!(
+            !text.contains(BOARD_NOTE),
+            "the note shows with the row selected"
+        );
     }
 
     #[test]
@@ -276,6 +334,18 @@ mod tests {
         assert!(!cfg.smooth);
         assert!(adjust(&mut cfg, Row::Smooth, -1, &d));
         assert!(cfg.smooth);
+
+        assert!(cfg.hints);
+        assert!(adjust(&mut cfg, Row::Hints, 1, &d));
+        assert!(!cfg.hints);
+        assert!(adjust(&mut cfg, Row::Hints, -1, &d));
+        assert!(cfg.hints);
+
+        assert_eq!(cfg.board, BoardSize::Normal);
+        assert!(adjust(&mut cfg, Row::Board, 1, &d));
+        assert_eq!(cfg.board, BoardSize::Large);
+        assert!(adjust(&mut cfg, Row::Board, 1, &d));
+        assert_eq!(cfg.board, BoardSize::Normal);
 
         cfg.volume = 0.95;
         assert!(adjust(&mut cfg, Row::Volume, 1, &d));

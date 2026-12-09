@@ -13,7 +13,7 @@ It must run well in kitty and in vtium (a Linux-console terminal that draws Symb
 
 ## Gameplay
 
-The board is a grid of cells, each holding a number or an expression. It is 6 columns × 5 rows at 80×24 and gains cells on larger terminals. A rule sits above the board. A level is cleared by eating every cell that fits the rule.
+The board is a grid of cells, each holding a number or an expression. It is 6 columns × 5 rows by default, whatever the terminal size ("Board size: Normal" in Settings, `board = "normal"`); "Large" (`board = "large"`) instead fills the window with as many cells as fit, which makes each level much longer. The setting is read when a game starts, so a change applies from the next game, including one started with `--mode`. A rule sits above the board. A level is cleared by eating every cell that fits the rule.
 
 | Mode | Rule shown | Correct examples | How it gets harder |
 |---|---|---|---|
@@ -28,7 +28,9 @@ The board is a grid of cells, each holding a number or an expression. It is 6 co
 **Moving and eating.** Each key press moves the Nommer one cell (no wrap at edges). Space or Enter eats the cell it sits on. Eating an empty cell does nothing.
 
 - Correct: the cell empties; score += 5 × level.
-- Wrong: lose a life, play freezes, and a box explains the mistake. The wrong value stays on the board.
+- Wrong: lose a life, play freezes, and a box explains the mistake. The wrong value stays on the board. Through level 5 (`marks.auto_mark_through_level` in `nomnum-tuning`), closing the box crosses that number out with a red X, a proven mark; from level 6 on the number is left as it was.
+
+**Crossing out.** X crosses out the number the Nommer stands on, like a flag in minesweeper, and X again clears the cross; it does nothing on an empty cell, on a proven mark, or outside play. A crossed-out number cannot be eaten: Space does nothing there, with no sound and no life lost. Crossing out scores nothing and costs nothing. A guess draws a small grey X in the cell's sprite space and a proven mark a red one; either way the label is dimmed to grey, and sprites draw over the X. A Scrambler that replaces a number clears its cross, either kind, and clearing a level clears them all. Crosses do not affect hints: a crossed-out right answer can still catch the Nommer's eye.
 
 Example explanations:
 
@@ -39,6 +41,8 @@ Example explanations:
 - 8+5 = 13, not 12.
 
 **Levels and lives.** Clearing a level scores a bonus of 25 × level. Every third level ends with a short intermission. Start with 3 lives, earn one more every 1,000 points, hold at most 6.
+
+**Hints.** On by default ("Hints" in Settings, `hints` in the config file). While playing, when a correct cell lies within 3 moves of the Nommer (Manhattan distance; its own cell counts as 0) and the Nommer has stood still for a random 2–5 s, its eyes look toward the nearest such cell: left, right, up or down, along the axis where the cell is farther, sideways on a true diagonal, and down at a correct cell it stands on. On a tie the eyes keep their current cell if it is still among the nearest, else take the first in reading order. Any move, even one blocked at the edge, and any eat make it look ahead again and restart the wait with a new random length; the wait freezes outside play. If the cell it looks at is eaten or scrambled, it looks at the next nearest, or ahead if none is in reach. The wait is drawn from a random stream of its own, seeded from the game seed, so hints never change the boards or the Snarks. The radius and the wait's range are in `nomnum-tuning`.
 
 ## Snarks
 
@@ -73,15 +77,17 @@ The board is drawn as a pixel image and packed into terminal cells with sextant 
 
 A cell holding three or more colours loses detail; sprites keep at most two colours per cell where it counts (eyes, mouth). The board colour under a sprite is the second colour, so sprites blend in with no box.
 
+**Menu wallpaper.** The title and the menu screens (mode select, how to play, high scores, settings) draw a faint wallpaper of large pixel math symbols (`+ − × ÷ = √ π %` and digits) in two very dark greys, from a fixed seed so a given window size always looks the same. Symbols keep clear of every block of text, every menu choice in any selected state, and the logo, so text always sits on plain black. The play screen and the startup check have none, and 16-colour terminals skip it because their greys are too bright.
+
 **Smooth edges.** An optional last step of the packer, on by default ("Smooth edges" in Settings, `smooth` in the config file). Where a diagonal edge crosses a cell, the cell can use a smooth mosaic glyph (U+1FB3C–U+1FB67) instead of a sextant. Each of those splits the cell along one straight line between points of its 2×3 lattice and is still two colours, so the swap happens only in a cell whose two colours are exactly the two sides of the edge; a three-colour cell keeps its sextant. The framebuffer keeps a per-pixel hint that says where to try. Sprite art marks outline pixels with `/` (an edge rising to the right) or `\` (falling); a marked cell takes the mosaic that best matches its own pixels and runs the marked way. Sprites use their marks only while at rest, so a moving sprite draws plain sextants and its edges do not flicker. The test pattern is hinted for automatic detection instead: a cell gets a mosaic only when the line, extended, agrees with the pixels around the cell, as it does along a staircase that continues across the cell; a lone notch such as an eye keeps its sextant. The title logo is never smoothed: its N and M diagonals came out uneven with mosaics. With the setting off the output is byte for byte the plain sextant renderer's. The test pattern then also shows a short row of mosaics, so a terminal that draws sextants but not mosaics shows that too.
 
 **Layout.** At 80×24 the board is 6×5 grid cells, 60 columns × 20 rows. Each grid cell is 10 × 4 terminal cells (20 × 12 sextant pixels). Grid lines are 1-pixel lines in the framebuffer, not box-drawing characters. In each grid cell the top 3 rows are pixel space for sprites and the bottom row is the number or expression as crisp text. A status line above the board shows level, score and lives, plus the rule line; a message line sits below.
 
-**Startup check.** At launch, measure the terminal and fit as many grid cells as the space allows (minimum 6×5 at 80×24). Draw a sextant test pattern in the same screen, with a row of smooth mosaics when smooth edges are on. If it doesn't render, the player can exit and read a short note on getting a font and terminal that draw sextants (kitty, vtium, WezTerm, foot, or a font such as Iosevka / Cascadia that carries Legacy Computing).
+**Startup check.** At launch, measure the terminal and check that a board fits (6×5 needs 80×24). Each game then lays its board out for that launch size: the normal 6×5 grid (`board.normal_grid` in `nomnum-tuning`), centred, or with the Large setting as many grid cells as the space allows. Draw a sextant test pattern in the same screen, with a row of smooth mosaics when smooth edges are on. If it doesn't render, the player can exit and read a short note on getting a font and terminal that draw sextants (kitty, vtium, WezTerm, foot, or a font such as Iosevka / Cascadia that carries Legacy Computing).
 
-**Resizing during play.** A low-frequency check re-reads the terminal size. Smaller than launch: pause and ask for the window to be restored. Larger: keep playing, show a notice. The board keeps its launch layout either way.
+**Resizing during play.** A low-frequency check re-reads the terminal size. Smaller than launch: pause and ask for the window to be restored. Larger: keep playing, show a notice. The board keeps its layout either way. The check compares against the launch size even when a Normal board would fit a smaller window, which keeps the rule simple.
 
-**Sprites and motion.** Sprites are small bitmaps at sextant resolution, stored as text art in the source (`..##..` rows with a palette key). Nommer: idle plus two chomp frames. Each Snark: two walk frames. Game logic stays on the grid; rendering interpolates sprites between cells over 100 ms for the Nommer and over each Snark's step time. Sprites cross label rows while moving; the pixels win for those frames. Render at 30 fps; ratatui only writes changed cells.
+**Sprites and motion.** Sprites are small bitmaps at sextant resolution, stored as text art in the source (`..##..` rows with a palette key). Nommer: idle plus two chomp frames. For hints, the art shows the eyes looking ahead and the code names each frame's eye whites; the four looks are made from that by moving the pupils one pixel inside the whites (sideways they slide to the side they look toward, down they sink behind the lower lid). The whites, the outline and its smoothing marks stay put, and the gaze shows only while the Nommer rests. While it walks, the Nommer grows little legs: two walk frames, swapped on each move, 3 pixels tall under its face, so at rest in a cell they fill the label row (sprite pixels win over the label while they are out). They stay out for a short linger after it stops (0.3 s, `timings.legs_linger_secs` in `nomnum-tuning`), then tuck away and the number shows again. A move during the linger keeps them out; eating leaves them alone; the linger freezes outside play. The Nommer counts as resting, for smoothing and the gaze, only once its legs are tucked, so the legs never need smoothing marks, and a resting Nommer draws exactly as it did before it had legs (the smoothed board golden was captured before). The title logo's Nommer has no legs: it chomps along a logo with no room under it. Each Snark: two walk frames. Game logic stays on the grid; rendering interpolates sprites between cells over 100 ms for the Nommer and over each Snark's step time. Sprites cross label rows while moving; the pixels win for those frames. Render at 30 fps; ratatui only writes changed cells.
 
 **Colour.** Default palette: 16 colours in the spirit of 1980s home-computer low-res palettes. 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, otherwise nearest of the 256 xterm colours, otherwise 16 ANSI colours. An optional green-screen theme draws everything in shades of phosphor green.
 
@@ -108,13 +114,16 @@ Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycl
 
 ## Architecture
 
-Single binary. Input and game logic share the main thread with the renderer; sound runs on cpal's callback thread and only reads from the queue.
+Single binary, in a Cargo workspace with one library crate beside it. Input and game logic share the main thread with the renderer; sound runs on cpal's callback thread and only reads from the queue.
+
+**Where the numbers live.** Every game-rule number is in the `nomnum-tuning` crate (`crates/nomnum-tuning`): scoring, lives, board generation, each mode's ranges, each Snark kind's behaviour, the difficulty curves, the phase timings and the Hurry threshold. `Tuning::default()` is the game as this document describes it. The formulas that combine those numbers with the level, such as `max_snarks(level)` and `spawn_gap(level)`, are methods on `Tuning`, beside their numbers. The game holds the `Tuning` it was started with (`GameConfig::tuning`) and reads every rule number from it, so `game/` keeps only the logic. Rendering, palette, sound and layout numbers are not game rules and stay with their code. A test plays seeded games with scripted input and compares a digest of the whole state against values recorded before the numbers moved.
 
 **Main loop.** Poll input until the next tick. Advance the game in fixed 1/60 s steps. Render at 30 fps.
 
 | Module | Owns |
 |---|---|
-| `game/` | rules, board generation, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code. |
+| `crates/nomnum-tuning` | every game-rule number and the formulas over them, in one `Tuning` struct (serde-ready, each field documented in its unit) |
+| `game/` | rules, board generation, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code; reads its numbers from `Tuning`. |
 | `gfx/` | framebuffer, cell packer, sprites, palette, board widget, sextant test, title logo |
 | `audio/` | oscillators, effect sequencer, cpal output, device list, WAV dump |
 | `ui/` | screens, status line, key mapping |
@@ -130,12 +139,13 @@ Screens: startup check (sextant test + audio device pick), title (animated sexta
 |---|---|
 | Arrows, WASD, hjkl | Move |
 | Space, Enter | Eat |
+| X | Cross out a number, or clear the cross |
 | P | Pause |
 | M | Music on or off |
 | N | Sound effects on or off |
 | Q, Esc | Quit to the menu (asks to confirm) |
 
-Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
+Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `smooth = true|false`, `hints = true|false`, `board = "normal" | "large"`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
 
 Flags: `--mode`, `--level`, `--seed` (repeatable boards), `--mute`, `--dump-sfx <dir>`.
 

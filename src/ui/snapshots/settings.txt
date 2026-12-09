@@ -8,17 +8,17 @@
 
            Smooth edges     On
 
-        ▶  Volume         ◀ ■■■■■□□□□□  50% ▶
+           Hints            On
+
+        ▶  Board size     ◀ Normal (6×5) ▶
+
+           Volume           ■■■■■□□□□□  50%
 
            Sound            USB Headset
 
            Back
 
-
-
-
-
-
+          The board size applies from the next game.
 
 
                       ↑↓ choose  ·  ←→ change  ·  Esc back

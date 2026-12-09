@@ -33,6 +33,7 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 |---|---|
 | WASD, arrows, hjkl | Move one cell |
 | Space, Enter | Eat the number you're on, or close a message |
+| X | Cross out the number you're on, or clear the cross |
 | P | Pause |
 | M | Music on or off |
 | N | Sound effects on or off |
@@ -47,6 +48,10 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | `--seed <n>` | The same boards every time |
 | `--mute` | No sound at all |
 | `--dump-sfx <dir>` | Write every sound effect and music loop as a WAV file, then exit |
+
+Hints are on by default: stand still for a few seconds and the Nommer may peek at a right answer nearby. Turn them off with "Hints" in Settings.
+
+The board is 6×5 cells on any terminal. "Board size: Large" in Settings fills a big window instead, for much longer levels; it applies from the next game.
 
 Settings are saved in `~/.config/nomnum/config.toml` and high scores in `~/.local/share/nomnum/scores.json`.
 

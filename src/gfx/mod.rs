@@ -42,6 +42,7 @@ pub use test_pattern::SEXTANT_SAMPLE;
 use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
 use crate::game::Game;
+use nomnum_tuning::Grid;
 
 /// Terminal columns and rows per grid cell.
 pub const CELL_COLS: u16 = 10;
@@ -55,7 +56,18 @@ pub const MIN_GRID_H: u16 = 5;
 /// board (60 columns) on an 80-column terminal, so 10 columns a side.
 pub const SIDE_COLS: u16 = 10;
 
-/// How big the board is, fixed at launch.
+/// The "Board size" setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoardSize {
+    /// The tuning's normal grid (6×5), whatever the terminal size.
+    #[default]
+    Normal,
+    /// As many cells as fit the window.
+    Large,
+}
+
+/// How big the board is, fixed when a game starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoardLayout {
     pub grid_w: u16,
@@ -77,6 +89,22 @@ impl BoardLayout {
         let grid_w = cols.saturating_sub(2 * SIDE_COLS) / CELL_COLS;
         let grid_h = rows.saturating_sub(ROWS_ABOVE + ROWS_BELOW) / CELL_ROWS;
         (grid_w >= MIN_GRID_W && grid_h >= MIN_GRID_H).then_some(BoardLayout { grid_w, grid_h })
+    }
+
+    /// The board a game gets on a terminal of `cols × rows`: the `normal`
+    /// grid, or for [`BoardSize::Large`] the largest that fits. `None`
+    /// when the terminal is too small for it, as below 80×24.
+    pub fn for_setting(size: BoardSize, normal: Grid, cols: u16, rows: u16) -> Option<BoardLayout> {
+        let fit = BoardLayout::fit(cols, rows)?;
+        match size {
+            BoardSize::Large => Some(fit),
+            BoardSize::Normal => {
+                (normal.w <= fit.grid_w && normal.h <= fit.grid_h).then_some(BoardLayout {
+                    grid_w: normal.w,
+                    grid_h: normal.h,
+                })
+            }
+        }
     }
 }
 
@@ -175,6 +203,49 @@ mod tests {
         assert_eq!(BoardLayout::fit(79, 24), None);
         assert_eq!(BoardLayout::fit(80, 23), None);
         assert_eq!(BoardLayout::fit(0, 0), None);
+    }
+
+    const NORMAL: Grid = Grid { w: 6, h: 5 };
+
+    #[test]
+    fn normal_is_six_by_five_on_any_terminal() {
+        let six_by_five = Some(BoardLayout {
+            grid_w: 6,
+            grid_h: 5,
+        });
+        for (cols, rows) in [(80, 24), (120, 40), (200, 60)] {
+            assert_eq!(
+                BoardLayout::for_setting(BoardSize::Normal, NORMAL, cols, rows),
+                six_by_five,
+                "{cols}x{rows}"
+            );
+        }
+    }
+
+    #[test]
+    fn large_fills_the_window() {
+        let large = BoardLayout::for_setting(BoardSize::Large, NORMAL, 200, 60);
+        assert_eq!(
+            large,
+            Some(BoardLayout {
+                grid_w: 18,
+                grid_h: 14
+            })
+        );
+        assert_eq!(large, BoardLayout::fit(200, 60));
+        assert_eq!(
+            BoardLayout::for_setting(BoardSize::Large, NORMAL, 80, 24),
+            BoardLayout::fit(80, 24)
+        );
+    }
+
+    #[test]
+    fn neither_size_fits_below_80x24() {
+        for size in [BoardSize::Normal, BoardSize::Large] {
+            for (cols, rows) in [(79, 24), (80, 23), (0, 0)] {
+                assert_eq!(BoardLayout::for_setting(size, NORMAL, cols, rows), None);
+            }
+        }
     }
 
     #[test]

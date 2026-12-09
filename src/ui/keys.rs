@@ -94,6 +94,7 @@ pub fn play_input(key: &KeyEvent, playing: bool) -> Option<PlayInput> {
     }
     match letter(key)? {
         'p' => Some(PlayInput::Game(Action::TogglePause)),
+        'x' => Some(PlayInput::Game(Action::ToggleMark)),
         'm' => Some(PlayInput::ToggleMusic),
         'n' => Some(PlayInput::ToggleSfx),
         _ => None,
@@ -244,8 +245,23 @@ mod tests {
         assert_eq!(play_input(&ch('q'), true), Some(PlayInput::Quit));
         assert_eq!(play_input(&ch('Q'), true), Some(PlayInput::Quit));
         assert_eq!(play_input(&key(KeyCode::Esc), true), Some(PlayInput::Quit));
-        assert_eq!(play_input(&ch('x'), true), None);
+        assert_eq!(play_input(&ch('z'), true), None);
         assert_eq!(play_input(&key(KeyCode::Tab), true), None);
+    }
+
+    #[test]
+    fn x_crosses_out() {
+        let mark = Some(PlayInput::Game(Action::ToggleMark));
+        assert_eq!(play_input(&ch('x'), true), mark);
+        assert_eq!(play_input(&ch('X'), true), mark);
+        assert_eq!(
+            play_input(&with(KeyCode::Char('x'), KeyModifiers::CONTROL), true),
+            None
+        );
+        use Action::ToggleMark;
+        assert_eq!(route_action(&Phase::Playing, ToggleMark), Some(ToggleMark));
+        assert_eq!(route_action(&Phase::Paused, ToggleMark), None);
+        assert_eq!(route_action(&Phase::LevelIntro, ToggleMark), None);
     }
 
     #[test]

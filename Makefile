@@ -11,11 +11,11 @@ run: ## Run the game
 	cargo run --release
 
 test: ## Run the test suite
-	cargo test
+	cargo test --workspace
 
 lint: ## Check formatting and run clippy
-	cargo fmt --check
-	cargo clippy --all-targets -- -D warnings
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets -- -D warnings
 
 check: lint test ## Run all quality gates
 

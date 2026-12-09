@@ -1,14 +1,20 @@
+use std::sync::LazyLock;
 use std::time::Duration;
 
+use nomnum_tuning::Tuning;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::board::{Board, Slot, correct_count};
+use super::hints;
 use super::rules::{self, Op, Value, is_prime};
 use super::snark::Snark;
 use super::*;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
+
+/// The game as designed.
+static T: LazyLock<Tuning> = LazyLock::new(Tuning::default);
 
 fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
     GameConfig {
@@ -17,6 +23,8 @@ fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
         seed,
         grid_w: 6,
         grid_h: 5,
+        tuning: Tuning::default(),
+        hints: true,
     }
 }
 
@@ -123,32 +131,32 @@ fn equals_fit() {
 fn rule_ranges_per_level() {
     let mut rng = StdRng::seed_from_u64(1);
     for _ in 0..200 {
-        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 1, &mut rng) else {
+        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 1, &T, &mut rng) else {
             panic!()
         };
         assert!((2..=5).contains(&n));
-        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 30, &mut rng) else {
+        let Rule::MultiplesOf(n) = Rule::for_level(Mode::Multiples, 30, &T, &mut rng) else {
             panic!()
         };
         assert!(n <= 12);
-        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 1, &mut rng) else {
+        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 1, &T, &mut rng) else {
             panic!()
         };
         assert!((12..=30).contains(&t));
-        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 30, &mut rng) else {
+        let Rule::FactorsOf(t) = Rule::for_level(Mode::Factors, 30, &T, &mut rng) else {
             panic!()
         };
         assert!(t <= 100);
     }
-    assert_eq!(rules::primes_max(1), 29);
-    assert_eq!(rules::primes_max(50), 150);
+    assert_eq!(T.primes_max(1), 29);
+    assert_eq!(T.primes_max(50), 150);
 }
 
 #[test]
 fn mixed_rotates_by_level() {
     let mut rng = StdRng::seed_from_u64(3);
     let kinds: Vec<_> = (1..=8)
-        .map(|l| match Rule::for_level(Mode::Mixed, l, &mut rng) {
+        .map(|l| match Rule::for_level(Mode::Mixed, l, &T, &mut rng) {
             Rule::MultiplesOf(_) => "m",
             Rule::FactorsOf(_) => "f",
             Rule::Primes => "p",
@@ -161,11 +169,11 @@ fn mixed_rotates_by_level() {
 #[test]
 fn equals_operators_gated_by_level() {
     for level in 1..=6 {
-        let enabled = Op::enabled(level);
+        let enabled = Op::enabled(level, &T);
         for seed in 0..40 {
             let mut rng = StdRng::seed_from_u64(seed);
-            let rule = Rule::for_level(Mode::Equals, level, &mut rng);
-            let board = Board::generate(&rule, level, 6, 5, &mut rng);
+            let rule = Rule::for_level(Mode::Equals, level, &T, &mut rng);
+            let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
             for (_, s) in board.slots() {
                 let Value::Expr { op, .. } = s.value else {
                     panic!("number on an Equals board")
@@ -174,10 +182,10 @@ fn equals_operators_gated_by_level() {
             }
         }
     }
-    assert_eq!(Op::enabled(1), &[Op::Add]);
-    assert_eq!(Op::enabled(2), &[Op::Add, Op::Sub]);
-    assert_eq!(Op::enabled(3), &[Op::Add, Op::Sub, Op::Mul]);
-    assert_eq!(Op::enabled(4), &[Op::Add, Op::Sub, Op::Mul, Op::Div]);
+    assert_eq!(Op::enabled(1, &T), &[Op::Add]);
+    assert_eq!(Op::enabled(2, &T), &[Op::Add, Op::Sub]);
+    assert_eq!(Op::enabled(3, &T), &[Op::Add, Op::Sub, Op::Mul]);
+    assert_eq!(Op::enabled(4, &T), &[Op::Add, Op::Sub, Op::Mul, Op::Div]);
 }
 
 // ---- boards ----
@@ -191,8 +199,8 @@ fn boards_hold_enough_correct_cells_and_valid_labels() {
             for level in 1..=14 {
                 for seed in 0..12 {
                     let mut rng = StdRng::seed_from_u64(seed * 1000 + level as u64);
-                    let rule = Rule::for_level(mode, level, &mut rng);
-                    let board = Board::generate(&rule, level, w, h, &mut rng);
+                    let rule = Rule::for_level(mode, level, &T, &mut rng);
+                    let board = Board::generate(&rule, level, w, h, &T, &mut rng);
                     assert_eq!(board.slots().count(), n);
                     assert!(board.remaining() >= floor, "{mode:?} L{level} {w}x{h}");
                     for (_, s) in board.slots() {
@@ -221,10 +229,10 @@ fn assert_expr_whole(v: &Value) {
 fn correct_share_is_about_forty_percent() {
     let mut rng = StdRng::seed_from_u64(9);
     for _ in 0..100 {
-        let c = correct_count(30, &mut rng);
+        let c = correct_count(30, &T, &mut rng);
         assert!((11..=13).contains(&c), "{c}");
     }
-    assert!(correct_count(5, &mut rng) >= 2);
+    assert!(correct_count(5, &T, &mut rng) >= 2);
 }
 
 #[test]
@@ -232,14 +240,14 @@ fn equals_wrong_answers_are_near_misses_or_swaps() {
     for seed in 0..50 {
         let mut rng = StdRng::seed_from_u64(seed);
         let rule = Rule::Equals(12);
-        let v = rule.gen_value(5, false, &mut rng);
+        let v = rule.gen_value(5, false, &T, &mut rng);
         assert!(!rule.fits(&v));
         assert_expr_whole(&v);
         let Value::Expr { a, op, b, result } = v else {
             panic!()
         };
         let near = (9..=15).contains(&result);
-        let swapped = Op::enabled(5)
+        let swapped = Op::enabled(5, &T)
             .iter()
             .any(|o| *o != op && o.apply(a, b) == Some(12));
         assert!(near || swapped, "{v:?}");
@@ -304,9 +312,9 @@ fn explanations_are_short() {
     for mode in Mode::ALL {
         for level in 1..=12 {
             let mut rng = StdRng::seed_from_u64(level as u64);
-            let rule = Rule::for_level(mode, level, &mut rng);
+            let rule = Rule::for_level(mode, level, &T, &mut rng);
             for _ in 0..50 {
-                let v = rule.gen_value(level, false, &mut rng);
+                let v = rule.gen_value(level, false, &T, &mut rng);
                 let text = rule.explain(&v);
                 assert!(text.chars().count() <= 100, "{text}");
             }
@@ -490,16 +498,23 @@ fn difficulty_formulas() {
         (12, 5, 2.5, 0.35),
     ];
     for (level, max, gap, step) in table {
-        assert_eq!(rules::max_snarks(level), max, "L{level}");
-        assert!(close(rules::spawn_gap(level), gap), "L{level}");
-        assert!(close(rules::step_secs(level), step), "L{level}");
+        assert_eq!(T.max_snarks(level), max, "L{level}");
+        assert!(close(T.spawn_gap(level), gap), "L{level}");
+        assert!(close(T.step_secs(level), step), "L{level}");
     }
     let mut rng = StdRng::seed_from_u64(1);
     for _ in 0..100 {
-        let g = rules::jittered_gap(4, &mut rng);
+        let g = rules::jittered_gap(&T, 4, &mut rng);
         assert!((5.6 * 0.8 - 1e-4..=5.6 * 1.2 + 1e-4).contains(&g));
     }
-    let s = Snark::enter(SnarkKind::Stalker, Pos::default(), Dir::Up, 0.5, &mut rng);
+    let s = Snark::enter(
+        SnarkKind::Stalker,
+        Pos::default(),
+        Dir::Up,
+        0.5,
+        &T,
+        &mut rng,
+    );
     assert!(close(s.step_secs, 0.7));
 }
 
@@ -509,11 +524,11 @@ fn snark_kinds_join_level_by_level() {
         let mut g = playing(Mode::Primes, level, 10);
         g.try_spawn();
         let w = g.warnings()[0];
-        assert_eq!(w.kind.first_level(), level);
+        assert_eq!(w.kind.first_level(&T), level);
         for _ in 0..30 {
             g.warnings.clear();
             g.try_spawn();
-            assert!(g.warnings()[0].kind.first_level() <= level);
+            assert!(g.warnings()[0].kind.first_level(&T) <= level);
         }
     }
 }
@@ -570,7 +585,7 @@ fn drifter_enters_crosses_and_leaves() {
     assert_eq!(s.motion.from, Pos { x: -1, y: 1 });
     assert_eq!(s.motion.to, Pos { x: 0, y: 1 });
     assert!(g.warnings().is_empty());
-    let step = rules::step_secs(1);
+    let step = T.step_secs(1);
     run(&mut g, step);
     let s = g.snarks()[0];
     assert_eq!(
@@ -598,6 +613,7 @@ fn snarks_freeze_outside_playing() {
         Pos { x: 0, y: 0 },
         Dir::Left,
         1.0,
+        &T,
         &mut StdRng::seed_from_u64(0),
     ));
     run(&mut g, 0.5);
@@ -617,6 +633,7 @@ fn snark_stepping_onto_the_nommer_costs_a_life() {
         Pos { x: 0, y: 0 },
         Dir::Left,
         0.5,
+        &T,
         &mut rng,
     ));
     g.warnings.push(Warning {
@@ -648,6 +665,7 @@ fn walking_into_a_snark_costs_a_life() {
         Pos { x: 3, y: 2 },
         Dir::Up,
         5.0,
+        &T,
         &mut rng,
     ));
     g.handle(Action::Move(Dir::Right));
@@ -666,6 +684,7 @@ fn stalker_closes_in() {
         Pos { x: 0, y: 0 },
         Dir::Up,
         0.5,
+        &T,
         &mut rng,
     ));
     run(&mut g, 20.0);
@@ -684,6 +703,7 @@ fn hopper_and_scrambler_eventually_leave() {
             Pos { x: 0, y: 0 },
             Dir::Up,
             0.4,
+            &T,
             &mut rng,
         ));
         run(&mut g, 15.0);
@@ -705,6 +725,7 @@ fn scrambler_replaces_values_it_leaves() {
         left,
         Dir::Up,
         0.5,
+        &T,
         &mut rng,
     ));
     run(&mut g, 0.55);
@@ -723,6 +744,7 @@ fn scrambler_replaces_values_it_leaves() {
         left,
         Dir::Up,
         0.5,
+        &T,
         &mut rng,
     ));
     run(&mut g, 0.55);
@@ -752,6 +774,7 @@ fn scrambling_away_the_last_correct_cell_clears_the_level() {
             start,
             Dir::Up,
             0.5,
+            &T,
             &mut rng,
         ));
         run(&mut g, 0.55);
@@ -781,4 +804,632 @@ fn spawning_happens_in_play() {
         }
     }
     assert!(warned);
+}
+
+// ---- hints ----
+
+/// A PRIMES game in play with the Nommer at (2, 2) and only `correct`
+/// cells fitting the rule; every other cell holds 4.
+fn hint_game(correct: &[Pos]) -> Game {
+    let mut g = playing(Mode::Primes, 1, 40);
+    put_nommer(&mut g, Pos { x: 2, y: 2 });
+    for (p, _) in cells(&g) {
+        let v = if correct.contains(&p) { 7 } else { 4 };
+        g.board.set(p, Slot::new(&Rule::Primes, Value::Num(v)));
+    }
+    g
+}
+
+/// Runs until just past the current wait.
+fn wait_out(g: &mut Game) {
+    let left = g.gaze.delay - g.gaze.still_secs;
+    run(g, left + 0.05);
+}
+
+#[test]
+fn hint_delay_is_two_to_five_seconds() {
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for seed in 0..400 {
+        let mut g = Game::new(cfg(Mode::Primes, 1, seed));
+        for _ in 0..5 {
+            let d = g.gaze.delay;
+            assert!((2.0..=5.0).contains(&d), "seed {seed}: {d}");
+            (lo, hi) = (lo.min(d), hi.max(d));
+            g.gaze.restart(&T);
+        }
+    }
+    // Spread over the whole range, not stuck at one value.
+    assert!(lo < 2.1 && hi > 4.9, "{lo}..{hi}");
+}
+
+#[test]
+fn gaze_comes_after_the_delay() {
+    let mut g = hint_game(&[Pos { x: 4, y: 2 }]);
+    let delay = g.gaze.delay;
+    run(&mut g, delay - 0.1);
+    assert_eq!(g.nommer_gaze(), None);
+    run(&mut g, 0.15);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn every_move_resets_the_gaze() {
+    let mut g = hint_game(&[Pos { x: 2, y: 4 }]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Down));
+    let before = g.gaze.delay;
+    g.handle(Action::Move(Dir::Left));
+    assert_eq!(g.nommer_gaze(), None);
+    assert_eq!(g.gaze.still_secs, 0.0);
+    // The new wait is drawn afresh, and counts only once the slide ends.
+    assert_ne!(g.gaze.delay, before);
+    run(&mut g, 0.08);
+    assert_eq!(g.gaze.still_secs, 0.0);
+    run(&mut g, 0.05);
+    assert!(g.gaze.still_secs > 0.0);
+
+    // A move blocked at the edge resets it too.
+    put_nommer(&mut g, Pos { x: 0, y: 4 });
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+    g.handle(Action::Move(Dir::Left));
+    assert_eq!(g.nommer().to, Pos { x: 0, y: 4 }, "blocked");
+    assert_eq!(g.nommer_gaze(), None);
+    assert_eq!(g.gaze.still_secs, 0.0);
+}
+
+#[test]
+fn eating_resets_the_gaze() {
+    let target = Pos { x: 3, y: 2 };
+    let mut g = hint_game(&[Pos { x: 2, y: 2 }, target]);
+    wait_out(&mut g);
+    assert_eq!(
+        g.nommer_gaze(),
+        Some(Dir::Down),
+        "standing on a right answer"
+    );
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::CorrectEat]);
+    assert_eq!(g.nommer_gaze(), None);
+    // The next peek goes to the cell that is left.
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn gaze_only_reaches_three_moves() {
+    // (5, 3) is 4 moves away; (5, 2) is 3.
+    let mut g = hint_game(&[Pos { x: 5, y: 3 }]);
+    wait_out(&mut g);
+    run(&mut g, 3.0);
+    assert_eq!(g.nommer_gaze(), None);
+    let mut g = hint_game(&[Pos { x: 5, y: 2 }]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn gaze_looks_along_the_farther_axis() {
+    let at = Pos { x: 2, y: 2 };
+    let look = |dx, dy| {
+        hints::look(
+            at,
+            Pos {
+                x: 2 + dx,
+                y: 2 + dy,
+            },
+        )
+    };
+    assert_eq!(look(0, 0), Dir::Down);
+    assert_eq!(look(2, 1), Dir::Right);
+    assert_eq!(look(-1, -3), Dir::Up);
+    assert_eq!(look(0, 2), Dir::Down);
+    assert_eq!(look(-2, 0), Dir::Left);
+    // A true diagonal looks sideways.
+    assert_eq!(look(1, 1), Dir::Right);
+    assert_eq!(look(-1, -1), Dir::Left);
+}
+
+#[test]
+fn a_tie_keeps_the_current_target() {
+    let (left, right) = (Pos { x: 1, y: 2 }, Pos { x: 3, y: 2 });
+    let mut g = hint_game(&[right]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+    // A cell just as near turns correct (as a Scrambler might make it):
+    // the eyes stay where they are.
+    g.board.set(left, Slot::new(&Rule::Primes, Value::Num(7)));
+    run(&mut g, 0.5);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+    // The target turns wrong: the eyes move to the one left.
+    g.board.set(right, Slot::new(&Rule::Primes, Value::Num(4)));
+    run(&mut g, 0.05);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Left));
+    // None left in reach: straight ahead again.
+    g.board.set(left, Slot::new(&Rule::Primes, Value::Num(4)));
+    run(&mut g, 0.05);
+    assert_eq!(g.nommer_gaze(), None);
+
+    // With no current target, a tie goes to the first in reading order.
+    let (up, down) = (Pos { x: 2, y: 1 }, Pos { x: 2, y: 3 });
+    let mut g = hint_game(&[down, right, up, left]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Up));
+}
+
+#[test]
+fn a_nearer_answer_wins() {
+    let mut g = hint_game(&[Pos { x: 2, y: 0 }, Pos { x: 3, y: 3 }]);
+    wait_out(&mut g);
+    // Both are 2 moves away: reading order picks (2, 0), above.
+    assert_eq!(g.nommer_gaze(), Some(Dir::Up));
+    let mut g = hint_game(&[Pos { x: 2, y: 0 }, Pos { x: 3, y: 2 }]);
+    wait_out(&mut g);
+    // (3, 2) is 1 move away, nearer than (2, 0).
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn the_gaze_timer_freezes_outside_playing() {
+    let mut g = hint_game(&[Pos { x: 2, y: 3 }]);
+    let delay = g.gaze.delay;
+    run(&mut g, delay / 2.0);
+    let waited = g.gaze.still_secs;
+    g.handle(Action::TogglePause);
+    run(&mut g, 10.0);
+    assert_eq!(g.gaze.still_secs, waited);
+    g.handle(Action::TogglePause);
+    assert_eq!(g.nommer_gaze(), None);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Down));
+}
+
+#[test]
+fn hints_off_never_gaze() {
+    let mut g = hint_game(&[Pos { x: 2, y: 2 }, Pos { x: 3, y: 2 }]);
+    g.cfg.hints = false;
+    run(&mut g, 12.0);
+    assert_eq!(g.nommer_gaze(), None);
+    assert_eq!(g.gaze.still_secs, 0.0, "the timer does not run");
+}
+
+// ---- marks ----
+
+/// A PRIMES game in play at `level`, the Nommer on a wrong 4 at (2, 2)
+/// beside a right 7 at (3, 2).
+fn mark_game(level: u32) -> Game {
+    let mut g = playing(Mode::Primes, level, 50);
+    put_nommer(&mut g, Pos { x: 2, y: 2 });
+    g.board
+        .set(Pos { x: 2, y: 2 }, Slot::new(&Rule::Primes, Value::Num(4)));
+    g.board
+        .set(Pos { x: 3, y: 2 }, Slot::new(&Rule::Primes, Value::Num(7)));
+    g
+}
+
+#[test]
+fn x_toggles_a_guess_mark() {
+    let mut g = mark_game(1);
+    let here = Pos { x: 2, y: 2 };
+    assert_eq!(g.mark(here), None);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Guess));
+    assert!(g.marked(here));
+    assert_eq!(g.take_events(), [GameEvent::Marked]);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), None);
+    assert_eq!(g.take_events(), [GameEvent::Unmarked]);
+    assert_eq!((g.lives(), g.score()), (3, 0), "marking is free");
+}
+
+#[test]
+fn a_marked_cell_cannot_be_eaten() {
+    for (cell, correct) in [(Pos { x: 2, y: 2 }, false), (Pos { x: 3, y: 2 }, true)] {
+        let mut g = mark_game(1);
+        put_nommer(&mut g, cell);
+        g.handle(Action::ToggleMark);
+        g.take_events();
+        let (left, cell_before) = (g.remaining(), g.cell(cell).cloned());
+        g.handle(Action::Eat);
+        assert!(g.take_events().is_empty(), "correct={correct}");
+        assert_eq!(g.phase(), &Phase::Playing);
+        assert_eq!((g.lives(), g.score(), g.remaining()), (3, 0, left));
+        assert_eq!(g.cell(cell).cloned(), cell_before);
+        assert!(!g.nommer_chomping());
+        assert_eq!(g.mark(cell), Some(Mark::Guess));
+    }
+}
+
+#[test]
+fn marking_an_empty_cell_does_nothing() {
+    let mut g = mark_game(1);
+    let here = Pos { x: 2, y: 2 };
+    g.board.take(here);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), None);
+    assert!(g.take_events().is_empty());
+}
+
+#[test]
+fn marks_freeze_outside_playing() {
+    let mut g = mark_game(1);
+    let here = Pos { x: 2, y: 2 };
+    g.handle(Action::TogglePause);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), None);
+    g.handle(Action::TogglePause);
+    g.handle(Action::ToggleMark);
+    g.handle(Action::TogglePause);
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Guess));
+    assert_eq!(g.take_events(), [GameEvent::Marked]);
+}
+
+#[test]
+fn a_scrambler_clears_either_mark() {
+    for mark in [Mark::Guess, Mark::Proven] {
+        let mut g = playing(Mode::Primes, 4, 19);
+        put_nommer(&mut g, Pos { x: 5, y: 4 });
+        let left = Pos { x: 0, y: 0 };
+        g.board
+            .set(left, Slot::new(&Rule::Primes, Value::Num(1000)));
+        g.board.set_mark(left, Some(mark));
+        assert_eq!(g.mark(left), Some(mark));
+        let mut rng = StdRng::seed_from_u64(2);
+        g.snarks.push(Snark::enter(
+            SnarkKind::Scrambler,
+            left,
+            Dir::Up,
+            0.5,
+            &T,
+            &mut rng,
+        ));
+        run(&mut g, 0.55);
+        assert_ne!(g.cell(left).unwrap().label, "1000", "a new value");
+        assert_eq!(g.mark(left), None, "{mark:?}");
+    }
+}
+
+#[test]
+fn a_level_clear_clears_all_marks() {
+    let mut g = playing(Mode::Factors, 2, 8);
+    let wrong: Vec<Pos> = cells(&g)
+        .into_iter()
+        .filter(|(_, s)| !s.cell.correct)
+        .map(|(p, _)| p)
+        .take(2)
+        .collect();
+    for &p in &wrong {
+        put_nommer(&mut g, p);
+        g.handle(Action::ToggleMark);
+    }
+    g.board.set_mark(wrong[1], Some(Mark::Proven));
+    eat_all_correct(&mut g);
+    assert_eq!(g.phase(), &Phase::LevelClear);
+    for p in wrong {
+        assert!(g.cell(p).is_some(), "the wrong values stay");
+        assert_eq!(g.mark(p), None);
+    }
+}
+
+#[test]
+fn a_wrong_eat_proves_the_mark_through_level_five() {
+    let here = Pos { x: 2, y: 2 };
+    let mut g = mark_game(5);
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::WrongEat]);
+    assert_eq!(g.mark(here), None, "not while the box is up");
+    g.handle(Action::Continue);
+    assert_eq!(g.mark(here), Some(Mark::Proven));
+
+    // Locked: X does nothing, and it can't be eaten.
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Proven));
+    g.handle(Action::Eat);
+    assert!(g.take_events().is_empty());
+    assert_eq!((g.phase(), g.lives()), (&Phase::Playing, 2));
+}
+
+#[test]
+fn no_proven_mark_after_level_five() {
+    let here = Pos { x: 2, y: 2 };
+    let mut g = mark_game(6);
+    g.handle(Action::Eat);
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &Phase::Playing);
+    assert_eq!(g.mark(here), None);
+    // The player's own cross still works.
+    g.take_events();
+    g.handle(Action::ToggleMark);
+    assert_eq!(g.mark(here), Some(Mark::Guess));
+    assert_eq!(g.take_events(), [GameEvent::Marked]);
+}
+
+#[test]
+fn a_caught_nommer_proves_nothing() {
+    // Only a wrong eat proves a number wrong; a Snark catch leaves the
+    // cell under the Nommer as it was.
+    let here = Pos { x: 2, y: 2 };
+    let mut g = mark_game(1);
+    g.snarks.push(Snark::enter(
+        SnarkKind::Hopper,
+        Pos { x: 3, y: 2 },
+        Dir::Up,
+        5.0,
+        &T,
+        &mut StdRng::seed_from_u64(0),
+    ));
+    g.handle(Action::Move(Dir::Right));
+    g.handle(Action::Continue);
+    assert_eq!(g.mark(here), None);
+    assert_eq!(g.mark(Pos { x: 3, y: 2 }), None);
+}
+
+#[test]
+fn a_marked_right_answer_can_still_draw_the_gaze() {
+    let right = Pos { x: 3, y: 2 };
+    let mut g = hint_game(&[right]);
+    g.board.set_mark(right, Some(Mark::Guess));
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+// ---- legs ----
+
+/// The default leg linger, `Timings::legs_linger_secs`, in seconds.
+const LINGER: f32 = 0.3;
+
+#[test]
+fn legs_come_out_while_moving_then_tuck_away() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    assert_eq!(g.nommer_legs(), None, "tucked at the start");
+    g.handle(Action::Move(Dir::Right));
+    let frame = g.nommer_legs();
+    assert!(frame.is_some(), "out as soon as it moves");
+    run(&mut g, 0.05);
+    assert_eq!(g.nommer_legs(), frame, "mid-slide");
+    // The slide ends at 0.1 s; the legs linger 0.3 s after that.
+    run(&mut g, 0.05 + LINGER - 0.05);
+    assert_eq!(g.nommer_legs(), frame, "still lingering");
+    run(&mut g, 0.1);
+    assert_eq!(g.nommer_legs(), None, "tucked away");
+}
+
+#[test]
+fn a_move_during_the_linger_keeps_the_legs_out() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    g.handle(Action::Move(Dir::Right));
+    let first = g.nommer_legs().unwrap();
+    run(&mut g, 0.1 + LINGER - 0.1);
+    g.handle(Action::Move(Dir::Left));
+    let second = g.nommer_legs().unwrap();
+    assert_ne!(first, second, "the other foot forward");
+    run(&mut g, 0.1 + LINGER - 0.05);
+    assert_eq!(g.nommer_legs(), Some(second), "the linger restarted");
+    run(&mut g, 0.1);
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn a_blocked_move_puts_no_legs_out() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    put_nommer(&mut g, Pos { x: 5, y: 2 });
+    g.handle(Action::Move(Dir::Right));
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn legs_freeze_outside_playing() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    g.handle(Action::Move(Dir::Down));
+    run(&mut g, 0.2);
+    let frame = g.nommer_legs();
+    g.handle(Action::TogglePause);
+    run(&mut g, 5.0);
+    assert_eq!(g.nommer_legs(), frame);
+    g.handle(Action::TogglePause);
+    run(&mut g, LINGER);
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn eating_leaves_the_legs_alone() {
+    // Onto the right 7 at (3, 2), legs out: eating keeps them out.
+    let mut g = mark_game(1);
+    g.handle(Action::Move(Dir::Right));
+    run(&mut g, 0.15);
+    let frame = g.nommer_legs();
+    assert!(frame.is_some());
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::Moved, GameEvent::CorrectEat]);
+    assert_eq!(g.nommer_legs(), frame);
+    // And once tucked, eating does not bring them out.
+    run(&mut g, LINGER);
+    assert_eq!(g.nommer_legs(), None);
+    put_nommer(&mut g, Pos { x: 3, y: 3 });
+    g.board
+        .set(Pos { x: 3, y: 3 }, Slot::new(&Rule::Primes, Value::Num(11)));
+    g.handle(Action::Eat);
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn a_new_level_starts_with_legs_tucked() {
+    let mut g = playing(Mode::Factors, 2, 8);
+    g.handle(Action::Move(Dir::Up));
+    eat_all_correct(&mut g);
+    run(&mut g, 1.6);
+    assert_eq!(g.phase(), &Phase::LevelIntro);
+    assert_eq!(g.nommer_legs(), None);
+}
+
+// ---- determinism ----
+
+/// FNV-1a over bytes: a digest that stays the same across Rust versions,
+/// unlike `DefaultHasher`.
+fn fnv1a(hash: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *hash ^= u64::from(*b);
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+/// How the scripted player in [`state_digest`] picks its moves.
+#[derive(Clone, Copy, Debug)]
+enum Bot {
+    /// Walks to the nearest correct cell and eats it: clears levels.
+    Seek,
+    /// Steps to the neighbouring cell farthest from every Snark: lets
+    /// the Snarks roam, chase and scramble.
+    Dodge,
+}
+
+fn grid_cells(g: &Game) -> Vec<Pos> {
+    let (w, h) = g.grid_size();
+    (0..i32::from(h))
+        .flat_map(|y| (0..i32::from(w)).map(move |x| Pos { x, y }))
+        .collect()
+}
+
+fn manhattan(a: Pos, b: Pos) -> i32 {
+    (a.x - b.x).abs() + (a.y - b.y).abs()
+}
+
+/// The scripted player's next move, if any. Ties go to the first
+/// candidate, so the script is deterministic.
+fn bot_move(g: &Game, bot: Bot) -> Option<Dir> {
+    let here = g.nommer().to;
+    match bot {
+        Bot::Seek => {
+            let target = grid_cells(g)
+                .into_iter()
+                .filter(|p| g.cell(*p).is_some_and(|c| c.correct))
+                .min_by_key(|p| manhattan(*p, here))
+                .filter(|t| *t != here)?;
+            Some(if target.x != here.x {
+                if target.x > here.x {
+                    Dir::Right
+                } else {
+                    Dir::Left
+                }
+            } else if target.y > here.y {
+                Dir::Down
+            } else {
+                Dir::Up
+            })
+        }
+        Bot::Dodge => {
+            let (w, h) = g.grid_size();
+            let snarks: Vec<Pos> = g.snarks().iter().map(|s| s.motion.to).collect();
+            let safety = |p: Pos| snarks.iter().map(|s| manhattan(*s, p)).min().unwrap_or(99);
+            [Dir::Up, Dir::Down, Dir::Left, Dir::Right]
+                .into_iter()
+                .map(|d| (d, here.step(d)))
+                .filter(|(_, p)| p.x >= 0 && p.y >= 0 && p.x < i32::from(w) && p.y < i32::from(h))
+                .filter(|(_, p)| safety(*p) > safety(here))
+                .max_by_key(|(_, p)| safety(*p))
+                .map(|(d, _)| d)
+        }
+    }
+}
+
+/// Plays `ticks` frames of a seeded game with a scripted player that
+/// moves every `pace` frames, and returns a digest of the whole state
+/// after every frame: phase, level, score, lives, rule, every label, the
+/// Nommer, the Snarks, the warnings and the events.
+fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    for i in 0..ticks {
+        if i % pace == 0
+            && let Some(dir) = bot_move(g, bot)
+        {
+            g.handle(Action::Move(dir));
+        }
+        if i % pace == pace / 2 {
+            // Eat what fits, and one wrong value early on.
+            let here = g.nommer().to;
+            if g.cell(here).is_some_and(|c| c.correct) || i == 306 {
+                g.handle(Action::Eat);
+            }
+        }
+        if i == 700 || i == 760 {
+            g.handle(Action::TogglePause);
+        }
+        g.tick(FRAME);
+        if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
+            g.handle(Action::Continue);
+        }
+        let labels: Vec<Option<String>> = grid_cells(g)
+            .into_iter()
+            .map(|p| g.cell(p).map(|c| format!("{}{}", c.label, c.correct)))
+            .collect();
+        let events = g.take_events();
+        let line = format!(
+            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}\n",
+            g.phase(),
+            g.level(),
+            g.score(),
+            g.lives(),
+            g.rule().title(),
+            g.remaining(),
+            labels,
+            g.nommer(),
+            g.nommer_chomping(),
+            g.snarks(),
+            g.warnings(),
+        );
+        fnv1a(&mut hash, line.as_bytes());
+    }
+    hash
+}
+
+/// The seeded games the digest plays: mode, start level, seed, frames
+/// per move and the scripted player.
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
+    (Mode::Mixed, 3, 2024, 12, Bot::Seek),
+    (Mode::Equals, 4, 99, 12, Bot::Seek),
+    (Mode::Multiples, 1, 7, 12, Bot::Seek),
+    (Mode::Primes, 5, 31, 50, Bot::Seek),
+    (Mode::Primes, 4, 5, 20, Bot::Dodge),
+    (Mode::Factors, 8, 11, 20, Bot::Dodge),
+];
+
+/// Digests of [`DIGEST_GAMES`], 3600 frames each, recorded on `main` at
+/// 058c0ec before the game-rule numbers moved into `nomnum-tuning`.
+const DIGESTS: [u64; 6] = [
+    0x5e75_a351_f904_7244,
+    0x287e_2875_f84f_62c8,
+    0xd056_bb3a_9f54_b0da,
+    0x3535_25e1_94f5_6c84,
+    0x0717_b3d4_63e7_aa78,
+    0x7015_f21c_1b59_62f3,
+];
+
+fn digests(hints: bool) -> Vec<u64> {
+    DIGEST_GAMES
+        .into_iter()
+        .map(|(mode, level, seed, pace, bot)| {
+            let mut g = Game::new(GameConfig {
+                hints,
+                ..cfg(mode, level, seed)
+            });
+            state_digest(&mut g, 3600, pace, bot)
+        })
+        .collect()
+}
+
+/// A fixed seed with scripted input gives the digest it gave before the
+/// numbers moved: the same boards, values, Snark moves and timings.
+/// Hints are on here: their random stream is separate from the game's.
+#[test]
+fn fixed_seed_digest_is_unchanged() {
+    let digests = digests(true);
+    println!("digests: {digests:#018x?}");
+    assert_eq!(digests, DIGESTS);
+}
+
+/// With hints off the same games give the same digests too.
+#[test]
+fn hints_off_keeps_the_digest() {
+    assert_eq!(digests(false), DIGESTS);
 }
