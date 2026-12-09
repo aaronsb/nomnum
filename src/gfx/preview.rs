@@ -213,7 +213,8 @@ fn preview() {
             &format!("logo_{t}"),
             super::LOGO_W,
             super::LOGO_H,
-            |a, b, smooth| super::logo::render(&palette, t, a, b, smooth),
+            // The logo never smooths; both previews show it plain.
+            |a, b, _| super::logo::render(&palette, t, a, b),
         );
     }
 }

@@ -134,13 +134,11 @@ pub const TEST_H: u16 = test_pattern::ROWS;
 pub struct Logo<'a> {
     pub palette: &'a Palette,
     pub time: f32,
-    /// Smooth the letters' diagonals.
-    pub smooth: bool,
 }
 
 impl Widget for Logo<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        logo::render(self.palette, self.time, area, buf, self.smooth);
+        logo::render(self.palette, self.time, area, buf);
     }
 }
 

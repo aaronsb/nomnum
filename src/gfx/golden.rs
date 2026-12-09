@@ -3,8 +3,8 @@
 //! modifier. They were captured from the plain sextant renderer before
 //! smooth edges existed, and pin that with the "Smooth edges" setting off
 //! the output is still byte for byte the same, though the art now carries
-//! smoothing hints (the resting Nommer's marks, the logo and test
-//! pattern's automatic hints).
+//! smoothing hints (the resting Nommer's marks, the test pattern's
+//! automatic hints). The logo carries none and never smooths.
 //!
 //! `NOMNUM_WRITE_GOLDENS=1 cargo test gfx::golden` rewrites them. Only do
 //! that for a change meant to alter the plain output, and review the diff.
@@ -95,9 +95,9 @@ fn board(smooth: bool) -> Buffer {
 
 const LOGO_TIMES: [f32; 2] = [0.9, 2.4];
 
-fn logo(t: f32, smooth: bool) -> Buffer {
+fn logo(t: f32) -> Buffer {
     render(super::LOGO_W, super::LOGO_H, |a, b| {
-        super::logo::render(&palette(), t, a, b, smooth)
+        super::logo::render(&palette(), t, a, b)
     })
 }
 
@@ -113,9 +113,10 @@ fn board_with_smoothing_off_matches_golden() {
 }
 
 #[test]
-fn logo_with_smoothing_off_matches_golden() {
+fn logo_matches_golden() {
+    // The logo never smooths, whatever the setting.
     for t in LOGO_TIMES {
-        check(&format!("logo_{t}"), &logo(t, false));
+        check(&format!("logo_{t}"), &logo(t));
     }
 }
 
@@ -151,9 +152,6 @@ fn smoothed_cells(name: &str, off: &Buffer, on: &Buffer) -> Vec<(u16, u16)> {
 #[test]
 fn smoothing_on_changes_glyphs_only() {
     assert!(!smoothed_cells("board", &board(false), &board(true)).is_empty());
-    for t in LOGO_TIMES {
-        assert!(!smoothed_cells("logo", &logo(t, false), &logo(t, true)).is_empty());
-    }
     // The test pattern also gains its row of sample mosaics, one of them
     // a full block; leave that row out.
     let (off, mut on) = (test_pattern(false), test_pattern(true));

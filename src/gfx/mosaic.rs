@@ -20,7 +20,7 @@ use super::packer::Packed;
 /// Per-pixel hints for the smoothing step. A terminal cell is considered
 /// for smoothing when one of its six pixels carries a hint.
 pub mod hint {
-    /// Part of static art (the logo, the test pattern): smooth a diagonal
+    /// Part of static art (the test pattern): smooth a diagonal
     /// edge here when the neighbouring pixels show it continuing.
     pub const AUTO: u8 = 1;
     /// A sprite pixel marked `/` in its art: an edge rising to the right.

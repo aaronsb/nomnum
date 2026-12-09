@@ -133,7 +133,6 @@ pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
     let logo = Logo {
         palette: ctx.palette,
         time: ctx.time,
-        smooth: ctx.smooth,
     };
     render_parts(
         area, buf, ctx.layout, &info, &overlay, ctx.notice, board, logo, ctx.style,

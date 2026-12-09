@@ -749,7 +749,6 @@ impl App {
         let logo = || Logo {
             palette: &self.palette,
             time,
-            smooth,
         };
         let need = match self.screen {
             Screen::Startup { .. } => (0, 0), // the startup screen says it itself
