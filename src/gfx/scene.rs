@@ -545,7 +545,14 @@ impl Widget for SceneWidget<'_> {
                     let (by, flash) = wobble(scene.time);
                     shift = by;
                     if flash {
-                        (fg, modifier) = (palette.color(LABEL_HATCHING), Modifier::BOLD);
+                        let flashed = (palette.color(LABEL_HATCHING), Modifier::BOLD);
+                        if flashed == (fg, modifier) {
+                            // The palette has no second ink for it (the
+                            // 16-colour green screen): swap fg and bg.
+                            modifier |= Modifier::REVERSED;
+                        } else {
+                            (fg, modifier) = flashed;
+                        }
                     }
                 }
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
@@ -994,6 +1001,46 @@ pub(crate) mod tests {
             for x in [0, 10, 20, 30] {
                 let c = buf[(x, 3)].symbol().chars().next().unwrap();
                 assert!(!c.is_ascii_digit(), "beat {i}: {c:?} at column {x}");
+            }
+        }
+    }
+
+    /// On every colour depth and theme the flash shows: the flashed label
+    /// differs from the resting one in colour or in style, even where the
+    /// palette gives the hatching colour and the label the same ink (the
+    /// 16-colour green screen), and a label that cannot shake depends on
+    /// that alone.
+    #[test]
+    fn the_flash_shows_on_every_depth_and_theme() {
+        let mut s = Scene::new(6, 5);
+        s.nommer = at(5, 4);
+        s.set_label(2, 0, Some("123456789"));
+        s.set_wobble(2, 0, true);
+        let beat = 1.0 / (WOBBLE_HZ * 4.0);
+        for depth in [
+            ColorDepth::TrueColor,
+            ColorDepth::Ansi256,
+            ColorDepth::Ansi16,
+        ] {
+            for theme in [Theme::Color, Theme::Green] {
+                let palette = Palette::new(depth, theme);
+                let (w, h) = s.size();
+                let area = Rect::new(0, 0, w, h);
+                let mut cell = |beat_no: f32| {
+                    s.time = (beat_no + 0.5) * beat;
+                    let mut buf = Buffer::empty(area);
+                    SceneWidget {
+                        scene: &s,
+                        palette: &palette,
+                        smooth: true,
+                    }
+                    .render(area, &mut buf);
+                    let c = &buf[(21, 3)];
+                    assert_eq!(c.symbol(), "1");
+                    (c.fg, c.bg, c.modifier)
+                };
+                let (resting, flashed) = (cell(1.0), cell(0.0));
+                assert_ne!(resting, flashed, "{depth:?} {theme:?}");
             }
         }
     }
