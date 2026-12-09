@@ -76,7 +76,8 @@ pub enum PlayInput {
 }
 
 /// Map a key during play. Space and Enter eat while playing; with an
-/// overlay up (any other phase) they mean `Continue`.
+/// overlay up (any other phase) they mean `Continue`; [`gate_keys`] then
+/// narrows the gate box to Enter.
 pub fn play_input(key: &KeyEvent, playing: bool) -> Option<PlayInput> {
     if let Some(dir) = direction(key) {
         return Some(PlayInput::Game(Action::Move(dir)));
@@ -101,11 +102,17 @@ pub fn play_input(key: &KeyEvent, playing: bool) -> Option<PlayInput> {
     }
 }
 
-/// While the gate box is up, Esc and Q close it, with no try, instead of
-/// asking to quit.
-pub fn gate_back(phase: &Phase, input: Option<PlayInput>) -> Option<PlayInput> {
+/// Keys in the gate box: Esc and Q close it, with no try, instead of
+/// asking to quit, and only Enter takes the answer showing (the box says
+/// so); Space does nothing there.
+pub fn gate_keys(phase: &Phase, key: &KeyEvent, input: Option<PlayInput>) -> Option<PlayInput> {
     match (phase, input) {
         (Phase::Gate, Some(PlayInput::Quit)) => Some(PlayInput::Game(Action::Back)),
+        (Phase::Gate, Some(PlayInput::Game(Action::Continue)))
+            if !(plain(key) && key.code == KeyCode::Enter) =>
+        {
+            None
+        }
         _ => input,
     }
 }
@@ -333,20 +340,26 @@ mod tests {
         assert_eq!(route_action(&Phase::GameOver, Continue), None);
     }
 
-    /// In the gate box Enter takes the answer showing and Esc or Q backs
-    /// off, with no quit question; elsewhere Esc still asks to quit. In
-    /// the bonus dash only moves count.
+    /// In the gate box Enter takes the answer showing, Space does nothing,
+    /// and Esc or Q backs off, with no quit question; elsewhere Esc still
+    /// asks to quit. In the bonus dash only moves count.
     #[test]
     fn gate_box_and_dash_keys() {
         use Action::*;
         let up = Move(Dir::Up);
         let esc = play_input(&key(KeyCode::Esc), false);
         let back = Some(PlayInput::Game(Back));
-        assert_eq!(gate_back(&Phase::Gate, esc), back);
-        assert_eq!(gate_back(&Phase::Gate, play_input(&ch('q'), false)), back);
-        assert_eq!(gate_back(&Phase::Playing, esc), Some(PlayInput::Quit));
-        let enter = play_input(&key(KeyCode::Enter), false);
-        assert_eq!(gate_back(&Phase::Gate, enter), enter);
+        let gate_key = |phase: &Phase, k: KeyEvent| gate_keys(phase, &k, play_input(&k, false));
+        assert_eq!(gate_key(&Phase::Gate, key(KeyCode::Esc)), back);
+        assert_eq!(gate_key(&Phase::Gate, ch('q')), back);
+        assert_eq!(
+            gate_key(&Phase::Playing, key(KeyCode::Esc)),
+            Some(PlayInput::Quit)
+        );
+        let cont = Some(PlayInput::Game(Continue));
+        assert_eq!(gate_key(&Phase::Gate, key(KeyCode::Enter)), cont);
+        assert_eq!(gate_key(&Phase::Gate, ch(' ')), None, "Space does nothing");
+        assert_eq!(gate_key(&Phase::Explaining("x".into()), ch(' ')), cont);
         assert_eq!(route_action(&Phase::Gate, Continue), Some(Continue));
         assert_eq!(route_action(&Phase::Gate, Back), Some(Back));
         assert_eq!(route_action(&Phase::Gate, up), None);

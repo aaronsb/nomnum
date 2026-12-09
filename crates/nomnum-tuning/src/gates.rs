@@ -77,6 +77,14 @@ pub struct Gates {
     pub tries: u32,
     /// Seconds each answer shows in the gate box before the next.
     pub cycle_secs: f32,
+    /// Seconds after the gate box opens before a key takes an answer: a
+    /// press meant for the game, a moment after the bump, must not take
+    /// the box's first answer unread. Below `cycle_secs`.
+    pub input_guard_secs: f32,
+    /// Seconds after an answer first shows during which Enter still takes
+    /// the one before it: the player pressed on what they saw, and the
+    /// screen has only just turned over. Below `cycle_secs`.
+    pub answer_grace_secs: f32,
     /// Answers the gate box cycles through for its first problem, the
     /// right one among them.
     pub choices_first: u32,
@@ -134,6 +142,8 @@ impl Default for Gates {
             shortcuts_max: 2,
             tries: 3,
             cycle_secs: 1.0,
+            input_guard_secs: 0.3,
+            answer_grace_secs: 0.25,
             choices_first: 3,
             choices_per_try: 1,
             ladder: Ladder::default(),
@@ -319,6 +329,18 @@ impl Tuning {
             "gates.cycle_secs must be above 0".into(),
         );
         need(
+            g.input_guard_secs.is_finite()
+                && g.input_guard_secs >= 0.0
+                && g.input_guard_secs < g.cycle_secs,
+            "gates.input_guard_secs must be 0 or more and below gates.cycle_secs".into(),
+        );
+        need(
+            g.answer_grace_secs.is_finite()
+                && g.answer_grace_secs >= 0.0
+                && g.answer_grace_secs < g.cycle_secs,
+            "gates.answer_grace_secs must be 0 or more and below gates.cycle_secs".into(),
+        );
+        need(
             g.choices_first >= 2,
             "gates.choices_first must be at least 2: the right answer and one more".into(),
         );
@@ -502,6 +524,23 @@ mod tests {
         fails(|t| t.gates.tries = 0, "gates.tries");
         fails(|t| t.gates.cycle_secs = f32::NAN, "gates.cycle_secs");
         fails(|t| t.gates.cycle_secs = 0.0, "gates.cycle_secs");
+        fails(
+            |t| t.gates.input_guard_secs = -0.1,
+            "gates.input_guard_secs",
+        );
+        fails(|t| t.gates.input_guard_secs = 1.0, "gates.input_guard_secs");
+        fails(
+            |t| t.gates.input_guard_secs = f32::NAN,
+            "gates.input_guard_secs",
+        );
+        fails(
+            |t| t.gates.answer_grace_secs = -0.1,
+            "gates.answer_grace_secs",
+        );
+        fails(
+            |t| t.gates.answer_grace_secs = 1.0,
+            "gates.answer_grace_secs",
+        );
         fails(|t| t.gates.choices_first = 1, "gates.choices_first");
         fails(
             |t| t.gates.choices_per_try = 4,

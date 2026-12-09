@@ -707,7 +707,7 @@ impl App {
         }
 
         let playing = *play.game.phase() == Phase::Playing;
-        match keys::gate_back(play.game.phase(), keys::play_input(&key, playing)) {
+        match keys::gate_keys(play.game.phase(), &key, keys::play_input(&key, playing)) {
             Some(PlayInput::Quit) => self.confirm = Some(Confirm::ToMenu),
             Some(PlayInput::ToggleMusic) => {
                 self.config.music = !self.config.music;

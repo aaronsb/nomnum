@@ -1,7 +1,7 @@
 //! Gates, pockets, power-ups and the bonus dash.
 
 use super::*;
-use crate::game::gates::{GateState, Item};
+use crate::game::gates::{GateBox, GateState, Item};
 use crate::game::snark::{DIRS, Surroundings};
 use crate::game::walls::{Edge, Walls};
 use nomnum_tuning::{HELPER_PRIMES, PowerUp};
@@ -120,10 +120,19 @@ fn bump(g: &mut Game, i: usize) {
 /// Frames pass in the gate box until the answer showing is right (or
 /// wrong), then Enter takes it. Returns the answer taken.
 fn pick(g: &mut Game, right: bool) -> i64 {
+    let (guard, grace, cycle) = (
+        T.gates.input_guard_secs,
+        T.gates.answer_grace_secs,
+        T.gates.cycle_secs,
+    );
     for _ in 0..60 * 20 {
         let b = g.gate_box().expect("the gate box is up");
-        let answer = g.gates[g.gate_box.as_ref().unwrap().gate].problem.answer;
-        if (b.showing == answer) == right {
+        let inner = g.gate_box.as_ref().unwrap();
+        let answer = g.gates[inner.gate].problem.answer;
+        // Past the input guard, and past the grace after the answer
+        // first showed, so the press takes what is showing.
+        let settled = inner.secs >= guard && b.progress * cycle >= grace;
+        if settled && (b.showing == answer) == right {
             g.handle(Action::Continue);
             return b.showing;
         }
@@ -333,6 +342,83 @@ fn the_gate_box_cycles_its_answers() {
         "every answer shows, the right one among them"
     );
     assert_eq!(g.phase(), &Phase::Gate, "the box waits for the player");
+}
+
+/// A gate box with a wrong answer first and the right one second in its
+/// cycle, so which one a press takes shows in the outcome.
+fn box_wrong_then_right(g: &mut Game) -> (i64, i64) {
+    bump(g, 0);
+    let right = g.gates[0].problem.answer;
+    let choices = g.gates[0].problem.choices.clone();
+    let wrong = *choices.iter().find(|c| **c != right).unwrap();
+    let rest: Vec<i64> = choices
+        .into_iter()
+        .filter(|c| *c != right && *c != wrong)
+        .collect();
+    let b = g.gate_box.as_mut().unwrap();
+    b.order = [vec![wrong, right], rest].concat();
+    (wrong, right)
+}
+
+/// A press meant for the game, a moment after the bump, must not take the
+/// box's first answer unread: until `gates.input_guard_secs` it does
+/// nothing and costs no try; after it, Enter takes the answer showing.
+#[test]
+fn a_press_just_after_the_bump_is_ignored() {
+    let mut g = gate_game(1);
+    let (wrong, _) = box_wrong_then_right(&mut g);
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &Phase::Gate, "the box is still up");
+    assert_eq!(g.gates[0].wrong, 0, "no try was spent");
+    run(&mut g, T.gates.input_guard_secs * 0.8);
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &Phase::Gate, "still inside the guard");
+    assert_eq!(g.gates[0].wrong, 0);
+    run(&mut g, T.gates.input_guard_secs * 0.4);
+    g.handle(Action::Continue);
+    let Phase::Explaining(text) = g.phase() else {
+        panic!("Enter after the guard takes the answer: {:?}", g.phase());
+    };
+    assert!(text.contains(&format!("not {wrong}.")), "{text}");
+    assert_eq!(g.gates[0].wrong, 1);
+}
+
+/// A press a moment after the answer turned over takes the one before,
+/// the one the player most likely saw; after the grace it takes the one
+/// showing. Never on the very first answer.
+#[test]
+fn a_press_just_after_a_change_takes_the_answer_before() {
+    let grace = T.gates.answer_grace_secs;
+    assert!(grace > 0.0 && grace < T.gates.cycle_secs);
+    // Wrong shows first, right second.
+    let mut g = gate_game(1);
+    let (wrong, _) = box_wrong_then_right(&mut g);
+    run(&mut g, T.gates.cycle_secs + 1.0 / 60.0);
+    assert_eq!(g.gate_box().unwrap().index, 1, "the right answer shows");
+    g.handle(Action::Continue);
+    let Phase::Explaining(text) = g.phase() else {
+        panic!("one tick after the change takes the one before");
+    };
+    assert!(text.contains(&format!("not {wrong}.")), "{text}");
+
+    let mut g = gate_game(1);
+    box_wrong_then_right(&mut g);
+    run(&mut g, T.gates.cycle_secs + grace + 0.05);
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &Phase::Playing, "after the grace: the right one");
+    assert_eq!(g.gates[0].state, GateState::Open);
+
+    // The very first answer has none before it to take.
+    let b = GateBox {
+        gate: 0,
+        order: vec![5, 6, 7],
+        secs: 0.1,
+    };
+    assert_eq!(b.taken(1.0, 0.25), 5);
+    let b = GateBox { secs: 2.1, ..b };
+    assert_eq!(b.taken(1.0, 0.25), 6, "and it wraps round");
+    let b = GateBox { secs: 3.1, ..b };
+    assert_eq!(b.taken(1.0, 0.25), 7, "the last, then the first again");
 }
 
 /// Esc backs out of the box: no try, the same problem, back to play.

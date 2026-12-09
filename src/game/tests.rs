@@ -1827,7 +1827,7 @@ const DIGESTS: [u64; 9] = [
     0x536f_c166_c95e_e780,
     0xb162_b4df_340a_0f69,
     0x5057_358b_c673_d7d8,
-    0xfd15_70ff_b82c_fd51,
+    0x616b_46b5_3e68_2684,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {

@@ -75,6 +75,21 @@ pub(crate) struct GateBox {
 }
 
 impl GateBox {
+    /// The answer a press of Enter takes after `secs`: the one showing,
+    /// except that within `grace` seconds of an answer first showing
+    /// (never the very first) it is the one before, the one the player
+    /// most likely saw when they pressed.
+    pub(crate) fn taken(&self, cycle: f32, grace: f32) -> i64 {
+        let step = (self.secs / cycle) as usize;
+        let since = self.secs - step as f32 * cycle;
+        let step = if step > 0 && since < grace {
+            step - 1
+        } else {
+            step
+        };
+        self.order[step % self.order.len().max(1)]
+    }
+
     /// The index into `order` of the answer showing after `secs`, each
     /// showing for `cycle` seconds, round and round.
     pub(crate) fn showing(&self, cycle: f32) -> usize {
@@ -292,17 +307,24 @@ impl Game {
         self.events.push(GameEvent::GateKnock);
     }
 
-    /// Enter in the gate box: the answer showing is taken. Right, and the
-    /// gate opens for the rest of the level. Wrong, and a box says why;
-    /// the gate's next problem is a step up the ladder with more answers
-    /// to cycle through, or after the last try it seals. No life is lost.
+    /// Enter in the gate box, once it has been up for `gates.input_guard_secs`
+    /// (a press before that is ignored): the answer the player was looking
+    /// at is taken ([`GateBox::taken`]). Right, and the gate opens for the
+    /// rest of the level. Wrong, and a box says why; the gate's next
+    /// problem is a step up the ladder with more answers to cycle through,
+    /// or after the last try it seals. No life is lost.
     pub(super) fn answer_gate(&mut self) {
-        let Some(b) = self.gate_box.take() else {
+        let g = &self.cfg.tuning.gates;
+        let Some(b) = &self.gate_box else {
             self.phase = Phase::Playing;
             return;
         };
+        if b.secs < g.input_guard_secs {
+            return;
+        }
+        let picked = b.taken(g.cycle_secs, g.answer_grace_secs);
+        let b = self.gate_box.take().expect("the box was up");
         let tuning = &self.cfg.tuning;
-        let picked = b.order[b.showing(tuning.gates.cycle_secs)];
         let gate = &mut self.gates[b.gate];
         if picked == gate.problem.answer {
             gate.state = GateState::Open;
