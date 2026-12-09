@@ -1406,6 +1406,116 @@ fn a_new_level_starts_with_legs_tucked() {
     assert_eq!(g.nommer_legs(), None);
 }
 
+// ---- ghosts ----
+
+/// A PRIMES game in play with the Nommer on a 7 at (2, 2), another 7 at
+/// (3, 2) and 4 everywhere else.
+fn ghost_game() -> Game {
+    hint_game(&[Pos { x: 2, y: 2 }, Pos { x: 3, y: 2 }])
+}
+
+#[test]
+fn a_correct_eat_leaves_a_ghost_of_its_label() {
+    let here = Pos { x: 2, y: 2 };
+    let mut g = ghost_game();
+    assert_eq!(g.ghost(here), None);
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::CorrectEat]);
+    assert_eq!(g.cell(here), None);
+    assert_eq!(g.ghost(here), Some("7"));
+    // The slot behind it is kept whole for a Reviver.
+    let kept = g.board.ghost_slot(here).unwrap();
+    assert!(kept.cell.correct);
+    assert_eq!(kept.value, Value::Num(7));
+    // Only the eaten cell has one.
+    assert_eq!(g.ghost(Pos { x: 3, y: 2 }), None);
+    assert_eq!(g.ghost(Pos { x: 0, y: 0 }), None);
+}
+
+#[test]
+fn a_wrong_eat_leaves_no_ghost() {
+    let here = Pos { x: 2, y: 2 };
+    let mut g = ghost_game();
+    g.board.set(here, Slot::new(&Rule::Primes, Value::Num(4)));
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::WrongEat]);
+    g.handle(Action::Continue);
+    assert_eq!(g.ghost(here), None);
+    assert!(g.cell(here).is_some());
+}
+
+#[test]
+fn a_ghost_cannot_be_eaten_and_is_not_remaining() {
+    let here = Pos { x: 2, y: 2 };
+    let mut g = ghost_game();
+    g.handle(Action::Eat);
+    g.take_events();
+    assert_eq!(g.remaining(), 1);
+    let score = g.score();
+    g.handle(Action::Eat);
+    assert!(g.take_events().is_empty());
+    assert_eq!((g.score(), g.remaining(), g.lives()), (score, 1, 3));
+    assert_eq!(g.ghost(here), Some("7"));
+    // Nor can it be crossed out.
+    g.handle(Action::ToggleMark);
+    assert!(g.take_events().is_empty());
+}
+
+#[test]
+fn hints_ignore_ghosts() {
+    let mut g = ghost_game();
+    g.handle(Action::Eat);
+    wait_out(&mut g);
+    // The ghost underfoot is nearest at distance 0, but the eyes go to
+    // the live cell next door.
+    assert_eq!(g.gaze.target, Some(Pos { x: 3, y: 2 }));
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn clearing_the_level_clears_the_ghosts() {
+    let mut g = ghost_game();
+    g.handle(Action::Eat);
+    put_nommer(&mut g, Pos { x: 3, y: 2 });
+    g.handle(Action::Eat);
+    assert_eq!(g.phase(), &Phase::LevelClear);
+    for p in grid_cells(&g) {
+        assert_eq!(g.ghost(p), None, "{p:?}");
+    }
+    g.handle(Action::Continue);
+    g.handle(Action::Continue);
+    for p in grid_cells(&g) {
+        assert_eq!(g.ghost(p), None, "{p:?}");
+    }
+}
+
+#[test]
+fn a_scrambler_leaves_a_ghost_cell_empty() {
+    let left = Pos { x: 0, y: 0 };
+    let mut g = playing(Mode::Primes, 4, 21);
+    put_nommer(&mut g, Pos { x: 5, y: 4 });
+    g.board.set(left, Slot::new(&Rule::Primes, Value::Num(7)));
+    g.board.eat_correct(left);
+    assert_eq!(g.ghost(left), Some("7"));
+    let mut rng = StdRng::seed_from_u64(2);
+    g.snarks.push(Snark::enter(
+        SnarkKind::Scrambler,
+        left,
+        Dir::Up,
+        0.5,
+        &T,
+        &mut rng,
+    ));
+    run(&mut g, 0.55);
+    assert_ne!(
+        g.snarks()[0].motion.to,
+        left,
+        "the Scrambler must have stepped off"
+    );
+    assert_eq!(g.cell(left), None);
+    assert_eq!(g.ghost(left), Some("7"));
+}
+
 // ---- determinism ----
 
 /// FNV-1a over bytes: a digest that stays the same across Rust versions,

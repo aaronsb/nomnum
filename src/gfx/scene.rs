@@ -64,6 +64,9 @@ pub struct Scene {
     pub labels: Vec<Option<String>>,
     /// Row-major like `labels`: the cross on each cell, if any.
     pub marks: Vec<Option<Mark>>,
+    /// Row-major like `labels`: the faint ghost of a right answer eaten
+    /// from each cell, if any. Only on cells with no label.
+    pub ghosts: Vec<Option<String>>,
     pub nommer: Motion,
     /// Mouth animation after an eat.
     pub chomping: bool,
@@ -89,6 +92,7 @@ impl Scene {
             grid_h,
             labels: vec![None; grid_w as usize * grid_h as usize],
             marks: vec![None; grid_w as usize * grid_h as usize],
+            ghosts: vec![None; grid_w as usize * grid_h as usize],
             nommer: Motion {
                 from: home,
                 to: home,
@@ -112,6 +116,8 @@ impl Scene {
                 if let Some(cell) = game.cell(Pos { x, y }) {
                     scene.set_label(x, y, Some(&cell.label));
                     scene.set_mark(x, y, game.mark(Pos { x, y }));
+                } else {
+                    scene.set_ghost(x, y, game.ghost(Pos { x, y }));
                 }
             }
         }
@@ -139,6 +145,17 @@ impl Scene {
     pub fn set_label(&mut self, x: i32, y: i32, label: Option<&str>) {
         if let Some(i) = self.slot(x, y) {
             self.labels[i] = label.map(str::to_owned);
+        }
+    }
+
+    pub fn ghost(&self, x: i32, y: i32) -> Option<&str> {
+        self.slot(x, y).and_then(|i| self.ghosts[i].as_deref())
+    }
+
+    /// Set or clear one cell's ghost; ignored off the grid.
+    pub fn set_ghost(&mut self, x: i32, y: i32, ghost: Option<&str>) {
+        if let Some(i) = self.slot(x, y) {
+            self.ghosts[i] = ghost.map(str::to_owned);
         }
     }
 
@@ -311,14 +328,17 @@ impl Widget for SceneWidget<'_> {
         let bg = palette.color(BOARD);
         for gy in 0..scene.grid_h {
             for gx in 0..scene.grid_w {
-                let Some(label) = scene.label(gx as i32, gy as i32) else {
-                    continue;
+                let (label, fg, modifier) = match scene.label(gx as i32, gy as i32) {
+                    Some(label) => match scene.mark(gx as i32, gy as i32) {
+                        Some(_) => (label, palette.color(LABEL_MARKED), Modifier::empty()),
+                        None => (label, palette.color(LABEL), Modifier::BOLD),
+                    },
+                    None => match scene.ghost(gx as i32, gy as i32) {
+                        Some(ghost) => (ghost, palette.color(GHOST), Modifier::empty()),
+                        None => continue,
+                    },
                 };
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
-                let (fg, modifier) = match scene.mark(gx as i32, gy as i32) {
-                    Some(_) => (palette.color(LABEL_MARKED), Modifier::empty()),
-                    None => (palette.color(LABEL), Modifier::BOLD),
-                };
                 for (col, ch) in label_columns(label) {
                     let (cx, cy) = (gx * CELL_COLS + col, row);
                     if cx >= area.width || cy >= area.height {
@@ -525,6 +545,37 @@ pub(crate) mod tests {
         let buf = render(&sample_scene());
         // Cell (3,1) was never given a label: its bottom row is board.
         assert_eq!(row_text(&buf, 7, 31, 40), "         ");
+    }
+
+    /// A ghost draws its label centred like a live one, plain, in the
+    /// ghost colour on the board; a live label in the same scene stays
+    /// white, and a sprite passing over it wins.
+    #[test]
+    fn ghosts_draw_their_label_in_the_ghost_colour() {
+        let mut s = Scene::new(3, 1);
+        s.nommer = at(-5, -5);
+        s.set_label(2, 0, Some("13"));
+        s.set_ghost(0, 0, Some("21"));
+        s.set_ghost(1, 0, Some("9"));
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let buf = render(&s);
+        // "21" in cell 0 at columns 4-5, "9" in cell 1 at 15, "13" in
+        // cell 2 at 24-25, as for live labels.
+        assert_eq!(row_text(&buf, 3, 1, 10), "   21    ");
+        for x in [4, 5, 15] {
+            let c = &buf[(x, 3)];
+            assert_eq!(c.fg, palette.color(GHOST), "col {x}");
+            assert_eq!(c.bg, palette.color(BOARD), "col {x}");
+            assert_eq!(c.modifier, Modifier::empty());
+        }
+        assert_eq!(buf[(24, 3)].fg, palette.color(LABEL));
+
+        // A resting Nommer's sprite hides ghost characters like labels.
+        s.nommer = at(0, 0);
+        s.time = 0.5;
+        s.legs = Some(0);
+        let covered = render(&s);
+        assert_ne!(row_text(&covered, 3, 1, 10), "   21    ");
     }
 
     #[test]
