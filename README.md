@@ -6,7 +6,22 @@ A math arcade game for the Linux terminal: steer the Nommer around a grid, eat e
 
 The GIF is nomnum playing itself with `--autoplay`, recorded by `tools/record_gif.py`.
 
-nomnum turns quick mental arithmetic into a game. Each level shows one rule (multiples of 7, factors of 36, primes, or expressions equal to 24 such as 16+8, (2+4)×4 or ½ of 48), and every wrong answer stops play and explains why it was wrong. The wrong answers are built to tempt: 27 among the multiples of 7, 19+5 when the rule is 34. The board is drawn in sextant pixel glyphs, and the sound comes from a small built-in chiptune synth whose music speeds up when only a few answers are left.
+Quick mental math, but it's an arcade game! Hunt down every multiple of 7, every factor of 36, every prime, or every sum that makes 24, while the Snarks close in. Watch out for the tricky ones: 27 looks a lot like a multiple of 7, and 19+5 almost makes 25. Eat a wrong one and the game stops to show you why, so every slip teaches you something.
+
+Every level brings something new: twisting maze walls, gates that open only when you solve their puzzle, power-ups hidden in secret pockets, and Snarks that learn to leap, chase and scramble the numbers. There's a ghostly Reviver that brings eaten numbers back, a bonus dash when you clear the board, and chiptune music that speeds up as the last answers run out. It's all drawn in chunky pixel art, right in your terminal.
+
+## Install on Arch
+
+The AUR carries `nomnum`, built from the latest release. The release tag is signed, and makepkg checks the signature, so import the key once:
+
+```
+gpg --recv-keys 33F9B54FD2A4B6A4110749B3BA464FC9847A832A
+git clone https://aur.archlinux.org/nomnum.git
+cd nomnum
+makepkg -si
+```
+
+An AUR helper such as `paru -S nomnum` or `yay -S nomnum` does the same. The `PKGBUILD` in this repository is the one the AUR carries.
 
 ## Run it locally
 
