@@ -489,11 +489,9 @@ fn the_right_answer_opens_the_gate() {
     g.handle(Action::Move(d));
     assert_eq!(g.nommer().to, p.step(d), "through the gate");
     assert_eq!(g.lives(), lives);
+    // Pockets are dealt first, so gate 0 guards power-up 0.
     assert!(
-        g.power_ups()
-            .iter()
-            .all(|it| !g.board.walls.cut_off(it.cell))
-            || g.gates.iter().any(|t| t.state == GateState::Closed),
+        !g.board.walls.cut_off(g.items[0].cell),
         "an opened pocket is cut off no more"
     );
 }

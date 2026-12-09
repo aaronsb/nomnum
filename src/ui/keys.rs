@@ -347,7 +347,6 @@ mod tests {
     fn gate_box_and_dash_keys() {
         use Action::*;
         let up = Move(Dir::Up);
-        let esc = play_input(&key(KeyCode::Esc), false);
         let back = Some(PlayInput::Game(Back));
         let gate_key = |phase: &Phase, k: KeyEvent| gate_keys(phase, &k, play_input(&k, false));
         assert_eq!(gate_key(&Phase::Gate, key(KeyCode::Esc)), back);
