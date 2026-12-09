@@ -6,6 +6,7 @@ use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 
+use super::walls::Walls;
 use super::{Cell, Mark, Pos, Rule};
 
 /// A cell that still holds a value, with the value behind its label and
@@ -35,6 +36,13 @@ pub(crate) struct Board {
     pub w: i32,
     pub h: i32,
     slots: Vec<Option<Slot>>,
+    /// The right answer eaten from each cell, kept as a faint ghost until
+    /// the level clears. A ghost cell is empty (`slots` holds `None`);
+    /// the whole slot is kept so a Reviver can restore it later.
+    ghosts: Vec<Option<Slot>>,
+    /// Walls between cells. A fresh board has none; the game deals them
+    /// from a stream of their own, so the cells come out the same.
+    pub walls: Walls,
 }
 
 /// How many cells of `n` fit the rule: the tuning's share, never fewer
@@ -75,7 +83,13 @@ impl Board {
             .into_iter()
             .map(|correct| Some(Slot::new(rule, dealer.cell(correct, rng))))
             .collect();
-        Board { w, h, slots }
+        Board {
+            w,
+            h,
+            slots,
+            ghosts: vec![None; n],
+            walls: Walls::none(w, h),
+        }
     }
 
     /// A new value for a cell a Scrambler leaves, preferring ones not on
@@ -111,10 +125,34 @@ impl Board {
         self.index(p).and_then(|i| self.slots[i].take())
     }
 
+    /// Eat the right answer at `p`: the cell empties and leaves a ghost.
+    pub(crate) fn eat_correct(&mut self, p: Pos) {
+        if let Some(i) = self.index(p)
+            && let Some(slot) = self.slots[i].take()
+        {
+            self.ghosts[i] = Some(slot);
+        }
+    }
+
     pub(crate) fn set(&mut self, p: Pos, slot: Slot) {
         if let Some(i) = self.index(p) {
             self.slots[i] = Some(slot);
+            self.ghosts[i] = None;
         }
+    }
+
+    /// The ghost at `p`: the label of a right answer eaten from this cell.
+    pub(crate) fn ghost_at(&self, p: Pos) -> Option<&str> {
+        self.ghost_slot(p).map(|s| s.cell.label.as_str())
+    }
+
+    /// The whole slot behind the ghost at `p`, enough to restore it.
+    pub(crate) fn ghost_slot(&self, p: Pos) -> Option<&Slot> {
+        self.index(p).and_then(|i| self.ghosts[i].as_ref())
+    }
+
+    pub(crate) fn clear_ghosts(&mut self) {
+        self.ghosts.fill(None);
     }
 
     /// Cross out the value at `p`, or clear its cross; ignored on an

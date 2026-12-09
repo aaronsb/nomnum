@@ -294,7 +294,8 @@ fn preview() {
 }
 
 /// A 4×2 board with everything the schemes must keep readable: the
-/// Nommer, each Snark, a flashing warning, both crosses and labels.
+/// Nommer, each Snark, a flashing warning, both crosses, labels and two
+/// walls that meet.
 fn scheme_sample() -> Scene {
     let mut s = Scene::new(4, 2);
     let labels = ["21", "8", "36÷3", "15", "4", "7×2", "9×4", "7+5"];
@@ -313,6 +314,10 @@ fn scheme_sample() -> Scene {
     }
     s.set_mark(3, 0, Some(Mark::Guess));
     s.set_mark(2, 1, Some(Mark::Proven));
+    s.walls = vec![
+        (Pos { x: 2, y: 0 }, Dir::Down),
+        (Pos { x: 2, y: 1 }, Dir::Right),
+    ];
     s.warnings.push(Warning {
         cell: Pos { x: 3, y: 1 },
         edge: Dir::Right,

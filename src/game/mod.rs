@@ -12,6 +12,7 @@ mod rules;
 mod snark;
 #[cfg(test)]
 mod tests;
+mod walls;
 
 use std::time::Duration;
 
@@ -23,9 +24,12 @@ use rand::{RngExt, SeedableRng};
 use board::Board;
 use hints::Gaze;
 use snark::Snark;
+use walls::Walls;
 
 /// Mixed into the game seed for the board stream (`Game::boards`).
 const BOARD_STREAM: u64 = 0x626f_6172_6473_5f72;
+/// Mixed into the game seed for the wall stream (`Game::walls`).
+const WALL_STREAM: u64 = 0x7761_6c6c_735f_7267;
 
 /// Which kind of rule the levels draw from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -210,6 +214,9 @@ pub struct Game {
     /// of its own, seeded from the game seed, so board generation never
     /// shifts the Snarks.
     boards: StdRng,
+    /// Maze walls: a stream of their own too, so adding walls left every
+    /// cell dealt as before.
+    walls: StdRng,
     phase: Phase,
     /// Seconds spent in a timed phase (LevelIntro, LevelClear, Intermission).
     phase_secs: f32,
@@ -249,7 +256,8 @@ impl Game {
         let mut boards = StdRng::seed_from_u64(cfg.seed ^ BOARD_STREAM);
         let level = cfg.start_level;
         let rule = rules::rule_for_level(cfg.mode, level, &cfg.tuning, &mut boards);
-        let board = Board::generate(
+        let mut walls = StdRng::seed_from_u64(cfg.seed ^ WALL_STREAM);
+        let mut board = Board::generate(
             &rule,
             level,
             i32::from(cfg.grid_w),
@@ -257,6 +265,7 @@ impl Game {
             &cfg.tuning,
             &mut boards,
         );
+        board.walls = deal_walls(&board, level, &cfg.tuning, &mut walls);
         let lives = cfg.tuning.lives.start;
         let next_life_at = cfg.tuning.lives.points_per_extra;
         let gaze = Gaze::new(cfg.seed, &cfg.tuning);
@@ -264,6 +273,7 @@ impl Game {
             cfg,
             rng,
             boards,
+            walls,
             phase: Phase::LevelIntro,
             phase_secs: 0.0,
             level,
@@ -383,6 +393,11 @@ impl Game {
     pub fn cell(&self, pos: Pos) -> Option<&Cell> {
         self.board.get(pos).map(|s| &s.cell)
     }
+    /// The label of the right answer eaten from `pos`, drawn as a faint
+    /// ghost until the level clears.
+    pub fn ghost(&self, pos: Pos) -> Option<&str> {
+        self.board.ghost_at(pos)
+    }
     /// The cross on the number at `pos`, if it has one.
     pub fn mark(&self, pos: Pos) -> Option<Mark> {
         self.board.get(pos).and_then(|s| s.mark)
@@ -416,6 +431,16 @@ impl Game {
             return None;
         }
         self.gaze.dir(self.nommer_pos(), &self.board)
+    }
+    /// Whether a wall stands on the `dir` side of `pos`, between it and
+    /// its neighbour. The board's outer edge is not a wall.
+    pub fn wall(&self, pos: Pos, dir: Dir) -> bool {
+        self.board.walls.blocked(pos, dir)
+    }
+    /// Every wall, as a cell and the side it stands on (`Dir::Right` or
+    /// `Dir::Down`), in reading order.
+    pub fn walls(&self) -> Vec<(Pos, Dir)> {
+        self.board.walls.list()
     }
     pub fn snarks(&self) -> Vec<SnarkView> {
         self.snarks.iter().map(Snark::view).collect()
@@ -468,6 +493,7 @@ impl Game {
         }
         let (w, h) = (self.board.w, self.board.h);
         self.board = Board::generate(&rule, self.level, w, h, tuning, &mut self.boards);
+        self.board.walls = deal_walls(&self.board, self.level, tuning, &mut self.walls);
         self.rule = rule;
         self.reset_level_state();
     }
@@ -485,13 +511,14 @@ impl Game {
     }
 
     fn move_nommer(&mut self, dir: Dir) {
-        // Even a move blocked at the edge makes the Nommer look ahead.
+        // Even a move blocked by the edge or a wall makes the Nommer look
+        // ahead.
         self.gaze.restart(&self.cfg.tuning);
         let from = self.nommer_pos();
-        let to = from.step(dir);
-        if !self.board.in_bounds(to) {
+        if !self.board.walls.open(from, dir) {
             return;
         }
+        let to = from.step(dir);
         self.nommer = Motion {
             from,
             to,
@@ -514,7 +541,7 @@ impl Game {
         self.chomp_secs = self.cfg.tuning.timings.chomp_secs;
         self.gaze.restart(&self.cfg.tuning);
         if slot.cell.correct {
-            self.board.take(pos);
+            self.board.eat_correct(pos);
             self.events.push(GameEvent::CorrectEat);
             self.add_score(self.cfg.tuning.eat_points(self.level));
             if self.board.remaining() == 0 {
@@ -547,6 +574,7 @@ impl Game {
 
     fn level_clear(&mut self) {
         self.board.clear_marks();
+        self.board.clear_ghosts();
         self.phase = Phase::LevelClear;
         self.phase_secs = 0.0;
         self.events.push(GameEvent::LevelClear);
@@ -650,8 +678,7 @@ impl Game {
             .map(|(_, s)| s.pos)
             .collect();
         let around = snark::Surroundings {
-            w: self.board.w,
-            h: self.board.h,
+            walls: &self.board.walls,
             nommer: self.nommer_pos(),
             others: &others,
             tuning: &self.cfg.tuning,
@@ -750,6 +777,14 @@ impl Legs {
             self.out = self.rest_secs < linger;
         }
     }
+}
+
+/// The walls for a fresh `board` at `level`, as many as the tuning's
+/// density asks for.
+fn deal_walls(board: &Board, level: u32, tuning: &Tuning, rng: &mut StdRng) -> Walls {
+    let none = Walls::none(board.w, board.h);
+    let count = tuning.wall_count(level, none.inner_edges().len());
+    Walls::generate(board.w, board.h, count, rng)
 }
 
 fn still(p: Pos) -> Motion {

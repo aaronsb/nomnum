@@ -9,10 +9,12 @@
 //! row 0 of every cell but the first); the board's own colour marks its
 //! outer edge. The top three terminal rows of a cell are sprite space, the
 //! bottom row holds the label as text. A crossed-out cell draws a small X
-//! in its sprite space, under any sprite, and its label dimmed.
+//! in its sprite space, under any sprite, and its label dimmed. A maze
+//! wall thickens a grid line between two cells into a bright bar (see
+//! [`WALL_PX`]).
 //!
-//! The board, its grid lines and its ghost take the colours of the
-//! scene's board scheme ([`super::scheme`]), one per level; everything
+//! The board, its grid lines, its ghost and its walls take the colours of
+//! the scene's board scheme ([`super::scheme`]), one per level; everything
 //! else keeps its colour.
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
@@ -39,6 +41,14 @@ pub const GRID_LINE: u8 = idx::MEDIUM_BLUE;
 /// A shade a little darker than the board, for faded things on it. As
 /// text, draw it on [`BOARD`] with the scheme's palette, as the labels are.
 pub const GHOST: u8 = idx::GHOST;
+/// Maze walls: thick bright segments on the grid lines.
+pub const WALL: u8 = idx::WALL;
+/// A wall's thickness in pixels, from its grid line into the next cell: a
+/// wall between two cells side by side fills a whole terminal column, the
+/// first of the right-hand cell, which labels keep clear; a wall between
+/// two cells one above the other fills the top two thirds of the lower
+/// cell's first terminal row, its sprite space, well above any label.
+pub const WALL_PX: i32 = 2;
 pub const LABEL: u8 = idx::WHITE;
 /// A crossed-out cell's label.
 pub const LABEL_MARKED: u8 = idx::GREY2;
@@ -64,6 +74,12 @@ pub struct Scene {
     pub labels: Vec<Option<String>>,
     /// Row-major like `labels`: the cross on each cell, if any.
     pub marks: Vec<Option<Mark>>,
+    /// Row-major like `labels`: the faint ghost of a right answer eaten
+    /// from each cell, if any. Only on cells with no label.
+    pub ghosts: Vec<Option<String>>,
+    /// Maze walls, each as a cell and the side it stands on,
+    /// `Dir::Right` or `Dir::Down`.
+    pub walls: Vec<(Pos, Dir)>,
     pub nommer: Motion,
     /// Mouth animation after an eat.
     pub chomping: bool,
@@ -89,6 +105,8 @@ impl Scene {
             grid_h,
             labels: vec![None; grid_w as usize * grid_h as usize],
             marks: vec![None; grid_w as usize * grid_h as usize],
+            ghosts: vec![None; grid_w as usize * grid_h as usize],
+            walls: Vec::new(),
             nommer: Motion {
                 from: home,
                 to: home,
@@ -112,9 +130,12 @@ impl Scene {
                 if let Some(cell) = game.cell(Pos { x, y }) {
                     scene.set_label(x, y, Some(&cell.label));
                     scene.set_mark(x, y, game.mark(Pos { x, y }));
+                } else {
+                    scene.set_ghost(x, y, game.ghost(Pos { x, y }));
                 }
             }
         }
+        scene.walls = game.walls();
         scene.nommer = game.nommer();
         scene.chomping = game.nommer_chomping();
         scene.gaze = game.nommer_gaze();
@@ -139,6 +160,17 @@ impl Scene {
     pub fn set_label(&mut self, x: i32, y: i32, label: Option<&str>) {
         if let Some(i) = self.slot(x, y) {
             self.labels[i] = label.map(str::to_owned);
+        }
+    }
+
+    pub fn ghost(&self, x: i32, y: i32) -> Option<&str> {
+        self.slot(x, y).and_then(|i| self.ghosts[i].as_deref())
+    }
+
+    /// Set or clear one cell's ghost; ignored off the grid.
+    pub fn set_ghost(&mut self, x: i32, y: i32, ghost: Option<&str>) {
+        if let Some(i) = self.slot(x, y) {
+            self.ghosts[i] = ghost.map(str::to_owned);
         }
     }
 
@@ -180,7 +212,8 @@ impl Scene {
         fb
     }
 
-    /// Board colour, grid lines and crosses: everything sprites draw over.
+    /// Board colour, grid lines, walls and crosses: everything sprites
+    /// draw over.
     fn draw_board(&self) -> Framebuffer {
         let (cols, rows) = self.size();
         let mut fb = Framebuffer::for_cells(cols, rows, BOARD);
@@ -190,6 +223,9 @@ impl Scene {
         }
         for k in 1..self.grid_h as i32 {
             fb.fill_rect(0, k * CELL_PX_H, w, 1, GRID_LINE);
+        }
+        for &(cell, side) in &self.walls {
+            draw_wall(&mut fb, cell, side);
         }
         for gy in 0..self.grid_h as i32 {
             for gx in 0..self.grid_w as i32 {
@@ -274,6 +310,18 @@ fn draw_warning(fb: &mut Framebuffer, w: &Warning) {
     }
 }
 
+/// A wall on the grid line on the `side` of `cell`, [`WALL_PX`] thick
+/// into the next cell. It runs on over the crossings at both ends, so
+/// walls that meet join at the corner.
+fn draw_wall(fb: &mut Framebuffer, cell: Pos, side: Dir) {
+    let (x, y) = (cell.x * CELL_PX_W, cell.y * CELL_PX_H);
+    match side {
+        Dir::Right => fb.fill_rect(x + CELL_PX_W, y, WALL_PX, CELL_PX_H + WALL_PX, WALL),
+        Dir::Down => fb.fill_rect(x, y + CELL_PX_H, CELL_PX_W + WALL_PX, WALL_PX, WALL),
+        Dir::Left | Dir::Up => draw_wall(fb, cell.step(side), side.opposite()),
+    }
+}
+
 /// The X on a crossed-out cell: two diagonals of [`MARK_SIZE`] pixels.
 fn draw_mark(fb: &mut Framebuffer, gx: i32, gy: i32, mark: Mark) {
     let c = match mark {
@@ -311,14 +359,17 @@ impl Widget for SceneWidget<'_> {
         let bg = palette.color(BOARD);
         for gy in 0..scene.grid_h {
             for gx in 0..scene.grid_w {
-                let Some(label) = scene.label(gx as i32, gy as i32) else {
-                    continue;
+                let (label, fg, modifier) = match scene.label(gx as i32, gy as i32) {
+                    Some(label) => match scene.mark(gx as i32, gy as i32) {
+                        Some(_) => (label, palette.color(LABEL_MARKED), Modifier::empty()),
+                        None => (label, palette.color(LABEL), Modifier::BOLD),
+                    },
+                    None => match scene.ghost(gx as i32, gy as i32) {
+                        Some(ghost) => (ghost, palette.color(GHOST), Modifier::empty()),
+                        None => continue,
+                    },
                 };
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
-                let (fg, modifier) = match scene.mark(gx as i32, gy as i32) {
-                    Some(_) => (palette.color(LABEL_MARKED), Modifier::empty()),
-                    None => (palette.color(LABEL), Modifier::BOLD),
-                };
                 for (col, ch) in label_columns(label) {
                     let (cx, cy) = (gx * CELL_COLS + col, row);
                     if cx >= area.width || cy >= area.height {
@@ -491,6 +542,29 @@ pub(crate) mod tests {
         assert_eq!(scheme::for_level(1), 0, "level 1 is the deep blue");
     }
 
+    /// The scene carries the game's walls: none on level 1, the board's
+    /// own on a level with walls.
+    #[test]
+    fn from_game_takes_the_walls() {
+        use crate::game::{GameConfig, Mode};
+        let scene = |level| {
+            let game = Game::new(GameConfig {
+                mode: Mode::Multiples,
+                start_level: level,
+                seed: 7,
+                grid_w: 6,
+                grid_h: 5,
+                tuning: nomnum_tuning::Tuning::default(),
+                hints: false,
+            });
+            (Scene::from_game(&game, 0.0).walls, game.walls())
+        };
+        assert_eq!(scene(1), (vec![], vec![]));
+        let (drawn, walls) = scene(4);
+        assert_eq!(walls.len(), 6);
+        assert_eq!(drawn, walls);
+    }
+
     /// A scheme changes the board's colours and nothing else: every glyph
     /// stays, and so does every colour that is not the board's.
     #[test]
@@ -499,6 +573,10 @@ pub(crate) mod tests {
         let mut scene = sample_scene();
         scene.set_mark(0, 0, Some(Mark::Guess));
         scene.set_mark(1, 0, Some(Mark::Proven));
+        scene.walls = vec![
+            (Pos { x: 3, y: 3 }, Dir::Right),
+            (Pos { x: 1, y: 2 }, Dir::Down),
+        ];
         let before = render(&scene);
         let mut changed = 0;
         for k in 1..scheme::SCHEMES.len() as u8 {
@@ -506,7 +584,7 @@ pub(crate) mod tests {
             let after = render(&scene);
             let themed = palette.with_scheme(k);
             let recolour = |c: Color| {
-                [BOARD, GRID_LINE, GHOST]
+                [BOARD, GRID_LINE, GHOST, WALL]
                     .into_iter()
                     .find(|&r| palette.color(r) == c)
                     .map_or(c, |r| themed.color(r))
@@ -520,11 +598,99 @@ pub(crate) mod tests {
         assert!(changed > 0);
     }
 
+    /// A wall between two cells side by side fills the grid-line column
+    /// of the row it stands in with solid wall colour, joining the
+    /// crossings at both ends; one between two cells one above the other
+    /// lies on the top of the lower cell. Labels beside a wall keep every
+    /// character, and nothing else on the board changes.
+    #[test]
+    fn walls_draw_as_thick_bright_grid_lines() {
+        let mut s = Scene::new(3, 2);
+        s.nommer = at(-5, -5);
+        s.set_label(0, 0, Some("123456789"));
+        s.set_label(1, 0, Some("987654321"));
+        let plain = s.draw();
+        s.walls = vec![
+            (Pos { x: 0, y: 0 }, Dir::Right),
+            (Pos { x: 2, y: 0 }, Dir::Down),
+        ];
+        let fb = s.draw();
+        // The wall right of (0, 0): pixel columns 20 and 21, rows 0..=13.
+        for y in 0..CELL_PX_H + WALL_PX {
+            for x in [CELL_PX_W, CELL_PX_W + 1] {
+                assert_eq!(fb.get(x, y), Some(WALL), "({x}, {y})");
+            }
+        }
+        // The wall below (2, 0): rows 12 and 13, from column 40 to the
+        // board's right edge.
+        for x in 2 * CELL_PX_W..3 * CELL_PX_W {
+            for y in [CELL_PX_H, CELL_PX_H + 1] {
+                assert_eq!(fb.get(x, y), Some(WALL), "({x}, {y})");
+            }
+        }
+        // Every other pixel is as it was.
+        let walled = |x: i32, y: i32| {
+            (x == CELL_PX_W || x == CELL_PX_W + 1) && y < CELL_PX_H + WALL_PX
+                || x >= 2 * CELL_PX_W && (y == CELL_PX_H || y == CELL_PX_H + 1)
+        };
+        for y in 0..fb.height() as i32 {
+            for x in 0..fb.width() as i32 {
+                if !walled(x, y) {
+                    assert_eq!(fb.get(x, y), plain.get(x, y), "({x}, {y})");
+                }
+            }
+        }
+
+        let buf = render(&s);
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        // Terminal column 10, rows 0..=3, is solid wall.
+        for y in 0..CELL_ROWS {
+            let c = &buf[(CELL_COLS, y)];
+            let solid = (c.symbol() == "█" && c.fg == palette.color(WALL))
+                || (c.symbol() == " " && c.bg == palette.color(WALL));
+            assert!(solid, "row {y}: {c:?}");
+        }
+        // Both labels keep every character either side of it.
+        assert_eq!(row_text(&buf, 3, 1, 10), "123456789");
+        assert_eq!(row_text(&buf, 3, 11, 20), "987654321");
+    }
+
     #[test]
     fn eaten_cells_have_no_label() {
         let buf = render(&sample_scene());
         // Cell (3,1) was never given a label: its bottom row is board.
         assert_eq!(row_text(&buf, 7, 31, 40), "         ");
+    }
+
+    /// A ghost draws its label centred like a live one, plain, in the
+    /// ghost colour on the board; a live label in the same scene stays
+    /// white, and a sprite passing over it wins.
+    #[test]
+    fn ghosts_draw_their_label_in_the_ghost_colour() {
+        let mut s = Scene::new(3, 1);
+        s.nommer = at(-5, -5);
+        s.set_label(2, 0, Some("13"));
+        s.set_ghost(0, 0, Some("21"));
+        s.set_ghost(1, 0, Some("9"));
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let buf = render(&s);
+        // "21" in cell 0 at columns 4-5, "9" in cell 1 at 15, "13" in
+        // cell 2 at 24-25, as for live labels.
+        assert_eq!(row_text(&buf, 3, 1, 10), "   21    ");
+        for x in [4, 5, 15] {
+            let c = &buf[(x, 3)];
+            assert_eq!(c.fg, palette.color(GHOST), "col {x}");
+            assert_eq!(c.bg, palette.color(BOARD), "col {x}");
+            assert_eq!(c.modifier, Modifier::empty());
+        }
+        assert_eq!(buf[(24, 3)].fg, palette.color(LABEL));
+
+        // A resting Nommer's sprite hides ghost characters like labels.
+        s.nommer = at(0, 0);
+        s.time = 0.5;
+        s.legs = Some(0);
+        let covered = render(&s);
+        assert_ne!(row_text(&covered, 3, 1, 10), "   21    ");
     }
 
     #[test]

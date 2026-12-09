@@ -1,10 +1,11 @@
 //! Board colour schemes: each level recolours the playfield, the way old
 //! Atari games did, so a new level feels new.
 //!
-//! A scheme sets the colours of the board's three roles: the board itself
-//! ([`idx::DARK_BLUE`]), its grid lines ([`idx::MEDIUM_BLUE`]) and its
-//! ghost ([`idx::GHOST`]), a shade a little darker than the board. The
-//! framebuffer always holds those three indices; a [`Palette`] given a
+//! A scheme sets the colours of the board's four roles: the board itself
+//! ([`idx::DARK_BLUE`]), its grid lines ([`idx::MEDIUM_BLUE`]), its
+//! ghost ([`idx::GHOST`]), a shade a little darker than the board, and
+//! its maze walls ([`idx::WALL`]), the grid lines lightened. The
+//! framebuffer always holds those four indices; a [`Palette`] given a
 //! scheme ([`Palette::with_scheme`]) says what colour they are. So every
 //! scheme draws exactly the same pixels and glyphs, and scheme 0, today's
 //! deep blue, is byte for byte the board as it always was. Sprites,
@@ -22,7 +23,7 @@
 //! [`Palette::with_scheme`]: super::palette::Palette::with_scheme
 //! [`Palette::board_scheme`]: super::palette::Palette::board_scheme
 
-use super::palette::{GREEN_RGB, RGB, idx, nearest_xterm, phosphor, xterm_ghost};
+use super::palette::{GREEN_RGB, RGB, idx, nearest_xterm, phosphor, xterm_ghost, xterm_wall};
 
 /// One board colour scheme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,17 +40,24 @@ pub struct Scheme {
 }
 
 impl Scheme {
-    /// Board, grid line and ghost, in 24-bit colour, in [`role`] order.
-    pub const fn rgb(&self) -> [[u8; 3]; 3] {
-        [self.board, self.grid, ghost(self.board)]
+    /// Board, grid line, ghost and wall, in 24-bit colour, in [`role`]
+    /// order.
+    pub const fn rgb(&self) -> [[u8; 3]; 4] {
+        [self.board, self.grid, ghost(self.board), wall(self.grid)]
     }
 
-    /// Board, grid line and ghost, as xterm colours, in [`role`] order.
-    /// The ghost is the nearest xterm colour to the 24-bit ghost that is
-    /// darker than the xterm board.
-    pub const fn xterm(&self) -> [u8; 3] {
+    /// Board, grid line, ghost and wall, as xterm colours, in [`role`]
+    /// order. The ghost is the nearest xterm colour to the 24-bit ghost
+    /// that is darker than the xterm board; the wall is the xterm grid
+    /// line lightened.
+    pub const fn xterm(&self) -> [u8; 4] {
         let [board, grid] = self.xterm;
-        [board, grid, xterm_ghost(ghost(self.board), board)]
+        [
+            board,
+            grid,
+            xterm_ghost(ghost(self.board), board),
+            xterm_wall(grid),
+        ]
     }
 }
 
@@ -62,13 +70,31 @@ pub const fn ghost(board: [u8; 3]) -> [u8; 3] {
     ]
 }
 
-/// Which of a scheme's three colours a palette index takes: 0 the board,
-/// 1 its grid lines, 2 its ghost; `None` for every other index.
+/// The wall over grid lines of colour `grid`: the grid line taken half
+/// way to white, so a wall reads as a thick, bright grid line.
+pub const fn wall(grid: [u8; 3]) -> [u8; 3] {
+    [
+        grid[0] + (255 - grid[0]) / 2,
+        grid[1] + (255 - grid[1]) / 2,
+        grid[2] + (255 - grid[2]) / 2,
+    ]
+}
+
+/// The green screen's wall over grid lines of green `g`: the same, kept
+/// to the phosphor's hue.
+pub const fn green_wall(g: u8) -> [u8; 3] {
+    phosphor(g + (255 - g) / 2)
+}
+
+/// Which of a scheme's four colours a palette index takes: 0 the board,
+/// 1 its grid lines, 2 its ghost, 3 its walls; `None` for every other
+/// index.
 pub const fn role(i: u8) -> Option<usize> {
     match i {
         idx::DARK_BLUE => Some(0),
         idx::MEDIUM_BLUE => Some(1),
         idx::GHOST => Some(2),
+        idx::WALL => Some(3),
         _ => None,
     }
 }
@@ -168,9 +194,14 @@ pub fn for_level(level: u32) -> u8 {
     ((level.max(1) - 1) % SCHEMES.len() as u32) as u8
 }
 
-/// A green-screen board level: board, grid line and ghost.
-const fn green_level(board: u8, grid: u8) -> [[u8; 3]; 3] {
-    [phosphor(board), phosphor(grid), ghost(phosphor(board))]
+/// A green-screen board level: board, grid line, ghost and wall.
+const fn green_level(board: u8, grid: u8) -> [[u8; 3]; 4] {
+    [
+        phosphor(board),
+        phosphor(grid),
+        ghost(phosphor(board)),
+        green_wall(grid),
+    ]
 }
 
 /// On the green screen schemes change the board's brightness, not its
@@ -178,11 +209,12 @@ const fn green_level(board: u8, grid: u8) -> [[u8; 3]; 3] {
 /// always was; the others are darker, which only widens the gap to the
 /// sprites, all brighter greens. [`SCHEMES`]'s length is a multiple of
 /// three, so consecutive levels differ here too.
-pub const GREEN_LEVELS: [[[u8; 3]; 3]; 3] = [
+pub const GREEN_LEVELS: [[[u8; 3]; 4]; 3] = [
     [
         GREEN_RGB[idx::DARK_BLUE as usize],
         GREEN_RGB[idx::MEDIUM_BLUE as usize],
         GREEN_RGB[idx::GHOST as usize],
+        GREEN_RGB[idx::WALL as usize],
     ],
     green_level(60, 108),
     green_level(44, 96),
@@ -194,7 +226,7 @@ mod tests {
     use crate::game::SnarkKind;
     use crate::gfx::palette::{ColorDepth, Palette, Theme, luma, xterm_rgb};
     use crate::gfx::scene::{
-        BOARD, GHOST, GRID_LINE, LABEL, LABEL_MARKED, MARK_GUESS, MARK_PROVEN,
+        BOARD, GHOST, GRID_LINE, LABEL, LABEL_MARKED, MARK_GUESS, MARK_PROVEN, WALL,
     };
     use crate::gfx::sprites::{NOMMER_COLOR, snark_color};
     use ratatui::style::Color;
@@ -219,6 +251,14 @@ mod tests {
     const MIN_GRID_DELTA_E: f64 = 20.0;
     const MIN_STEP_DELTA_E: f64 = 20.0;
     const MIN_GREEN_STEP_DELTA_E: f64 = 5.0;
+    /// The least difference between a board and its walls, and between
+    /// the walls and the grid lines they stand on, so a wall reads as a
+    /// wall and not as one more grid line.
+    const MIN_WALL_DELTA_E: f64 = 40.0;
+    const MIN_WALL_GRID_DELTA_E: f64 = 20.0;
+    /// On the green screen: brightness alone.
+    const MIN_GREEN_WALL_DELTA_E: f64 = 30.0;
+    const MIN_GREEN_WALL_GRID_DELTA_E: f64 = 15.0;
 
     fn linear(c: u8) -> f64 {
         let c = c as f64 / 255.0;
@@ -419,10 +459,72 @@ mod tests {
             let d = delta_e(s.board, s.grid);
             assert!(d >= MIN_GRID_DELTA_E, "scheme {k} grid: ΔE {d:.1}");
         }
-        for (k, [board, grid, _]) in GREEN_LEVELS.iter().enumerate() {
+        for (k, [board, grid, _, _]) in GREEN_LEVELS.iter().enumerate() {
             let d = delta_e(*board, *grid);
             assert!(d >= MIN_GRID_DELTA_E, "green level {k} grid: ΔE {d:.1}");
         }
+    }
+
+    /// What would make `wall` hard to tell from the `board` or from the
+    /// `grid` lines under it; empty when it stands out.
+    fn faint_walls(wall: [u8; 3], board: [u8; 3], grid: [u8; 3], mins: (f64, f64)) -> Vec<String> {
+        let mut bad = Vec::new();
+        for (name, c, min) in [("board", board, mins.0), ("grid", grid, mins.1)] {
+            let d = delta_e(wall, c);
+            if d < min {
+                bad.push(format!("wall to {name}: ΔE {d:.1} < {min}"));
+            }
+        }
+        if luma(wall) <= luma(grid) {
+            bad.push("wall not brighter than the grid lines".into());
+        }
+        bad
+    }
+
+    /// In every scheme, at every depth and theme that shows it, the walls
+    /// stand off the board and off the grid lines, brighter than both.
+    #[test]
+    fn walls_stand_out_in_every_scheme() {
+        let mut bad = Vec::new();
+        for (depth, theme, _, _) in showing() {
+            let mins = match theme {
+                Theme::Color => (MIN_WALL_DELTA_E, MIN_WALL_GRID_DELTA_E),
+                Theme::Green => (MIN_GREEN_WALL_DELTA_E, MIN_GREEN_WALL_GRID_DELTA_E),
+            };
+            for k in 0..SCHEMES.len() as u8 {
+                let p = Palette::new(depth, theme).with_scheme(k);
+                let c = |i| shown(p.color(i));
+                for why in faint_walls(c(WALL), c(BOARD), c(GRID_LINE), mins) {
+                    bad.push(format!("{depth:?} {theme:?} scheme {k}: {why}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "faint walls:\n{}", bad.join("\n"));
+        // 16 colours: white walls on the blue board's light blue lines.
+        let p = Palette::new(ColorDepth::Ansi16, Theme::Color);
+        assert_eq!(
+            (p.color(BOARD), p.color(GRID_LINE), p.color(WALL)),
+            (Color::Blue, Color::LightBlue, Color::White)
+        );
+        let p = Palette::new(ColorDepth::Ansi16, Theme::Green);
+        assert_eq!(p.color(WALL), Color::LightGreen);
+        assert_ne!(p.color(WALL), p.color(GRID_LINE));
+    }
+
+    /// The wall test can fail: walls the colour of the grid lines, or
+    /// dark ones, are faint.
+    #[test]
+    fn walls_like_the_grid_lines_are_faint() {
+        let mins = (MIN_WALL_DELTA_E, MIN_WALL_GRID_DELTA_E);
+        let [board, grid, _, lit] = SCHEMES[0].rgb();
+        assert_eq!(faint_walls(lit, board, grid, mins), Vec::<String>::new());
+        let bad = faint_walls(grid, board, grid, mins);
+        assert!(bad.iter().any(|b| b.starts_with("wall to grid")), "{bad:?}");
+        let bad = faint_walls(ghost(board), board, grid, mins);
+        assert!(
+            bad.iter().any(|b| b.starts_with("wall to board")),
+            "{bad:?}"
+        );
     }
 
     /// 16 colours have no dark colours to choose from, and the green screen
@@ -452,15 +554,26 @@ mod tests {
         assert_eq!(s.board, [0x1C, 0x1E, 0x6A]);
         assert_eq!(s.grid, [0x34, 0x5E, 0xD8]);
         assert_eq!(RGB[idx::GHOST as usize], ghost(s.board));
+        assert_eq!(RGB[idx::WALL as usize], wall(s.grid));
         let p = Palette::new(ColorDepth::Ansi256, Theme::Color);
         assert_eq!(
             s.xterm().map(Color::Indexed),
-            [p.color(BOARD), p.color(GRID_LINE), p.color(GHOST)]
+            [
+                p.color(BOARD),
+                p.color(GRID_LINE),
+                p.color(GHOST),
+                p.color(WALL)
+            ]
         );
         let p = Palette::new(ColorDepth::TrueColor, Theme::Green);
         assert_eq!(
             GREEN_LEVELS[0].map(|c| Color::Rgb(c[0], c[1], c[2])),
-            [p.color(BOARD), p.color(GRID_LINE), p.color(GHOST)]
+            [
+                p.color(BOARD),
+                p.color(GRID_LINE),
+                p.color(GHOST),
+                p.color(WALL)
+            ]
         );
         assert_eq!(GREEN_LEVELS[0][0], phosphor(78));
     }

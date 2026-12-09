@@ -57,6 +57,9 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
         Line::from(t(
             "coming. If a Snark touches you, you lose a life. Keep away!",
         )),
+        Line::from(t(
+            "Walls block you and the Snarks (from level 2). Go round them.",
+        )),
         Line::from(t("Every 1,000 points earns you an extra life.")),
         Line::from(t(
             "Stand still and the Nommer may peek at a right answer nearby.",

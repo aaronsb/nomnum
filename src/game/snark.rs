@@ -5,6 +5,7 @@ use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 
+use super::walls::Walls;
 use super::{Dir, Motion, Pos, SnarkKind, SnarkView};
 
 pub(crate) const DIRS: [Dir; 4] = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
@@ -16,6 +17,16 @@ impl Dir {
             Dir::Down => (0, 1),
             Dir::Left => (-1, 0),
             Dir::Right => (1, 0),
+        }
+    }
+
+    /// A quarter turn clockwise: right of the way it faces.
+    pub(crate) fn right(self) -> Dir {
+        match self {
+            Dir::Up => Dir::Right,
+            Dir::Right => Dir::Down,
+            Dir::Down => Dir::Left,
+            Dir::Left => Dir::Up,
         }
     }
 
@@ -61,17 +72,11 @@ impl SnarkKind {
 
 /// The board a Snark moves on and what else is on it.
 pub(crate) struct Surroundings<'a> {
-    pub w: i32,
-    pub h: i32,
+    /// The board's size and its walls.
+    pub walls: &'a Walls,
     pub nommer: Pos,
     pub others: &'a [Pos],
     pub tuning: &'a Tuning,
-}
-
-impl Surroundings<'_> {
-    fn in_bounds(&self, p: Pos) -> bool {
-        p.x >= 0 && p.y >= 0 && p.x < self.w && p.y < self.h
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -87,8 +92,11 @@ pub(crate) struct Snark {
     pub frame: u8,
     /// Drifter's direction of travel.
     heading: Dir,
-    /// Steps left before heading for the nearest edge (not Drifters).
+    /// Steps left before heading for the nearest edge. A Drifter's count
+    /// starts at its first turn at a wall.
     moves_left: u32,
+    /// A Drifter that has met a wall and is counting its steps down.
+    turned: bool,
     /// Stepped off the board; removed when that step ends.
     pub leaving: bool,
 }
@@ -128,6 +136,7 @@ impl Snark {
             frame: 0,
             heading: edge.opposite(),
             moves_left,
+            turned: false,
             leaving: false,
         }
     }
@@ -152,35 +161,76 @@ impl Snark {
             progress: 0.0,
         };
         self.frame ^= 1;
-        self.leaving = !s.in_bounds(to);
+        self.leaving = !s.walls.in_bounds(to);
         from
     }
 
     fn next(&mut self, s: &Surroundings, rng: &mut StdRng) -> Pos {
         if self.kind == SnarkKind::Drifter {
-            return self.pos.step(self.heading);
+            return self.drift(s);
         }
         if self.moves_left == 0 {
-            return self.pos.step(self.nearest_edge(s));
+            return self.pos.step(self.exit_dir(s));
         }
         self.moves_left -= 1;
         if self.kind == SnarkKind::Stalker
             && rng.random_bool(s.tuning.snarks.stalker_chase_chance)
-            && let Some(p) = self.toward(s.nommer, rng)
+            && let Some(p) = self.toward(s, rng)
         {
             return p;
         }
         self.wander(s, rng)
     }
 
+    /// A Drifter goes straight on, off the board at its edge. At a wall
+    /// it turns right if that way is open, else left, else back the way
+    /// it came. From its first turn it counts its steps down, then heads
+    /// for the nearest edge.
+    fn drift(&mut self, s: &Surroundings) -> Pos {
+        if self.turned {
+            if self.moves_left == 0 {
+                return self.pos.step(self.exit_dir(s));
+            }
+            self.moves_left -= 1;
+        }
+        if !s.walls.blocked(self.pos, self.heading) {
+            return self.pos.step(self.heading);
+        }
+        if !self.turned {
+            self.turned = true;
+            self.moves_left = s.tuning.snarks.drifter_wall_steps;
+        }
+        // Back is the way it came, so never walled.
+        let (right, left) = (self.heading.right(), self.heading.right().opposite());
+        self.heading = [right, left]
+            .into_iter()
+            .find(|&d| s.walls.open(self.pos, d))
+            .unwrap_or(self.heading.opposite());
+        self.pos.step(self.heading)
+    }
+
+    /// The first step of a shortest way off the board, going round walls.
+    /// With a choice, toward the nearest side of the board, as Snarks left
+    /// before walls.
+    fn exit_dir(&self, s: &Surroundings) -> Dir {
+        let nearest = self.nearest_edge(s);
+        let steps = s.walls.exit_steps(self.pos);
+        if steps.contains(&nearest) {
+            nearest
+        } else {
+            steps.first().copied().unwrap_or(nearest)
+        }
+    }
+
     /// The side of the board closest to this Snark.
     fn nearest_edge(&self, s: &Surroundings) -> Dir {
         let p = self.pos;
+        let (w, h) = s.walls.size();
         [
             (p.y, Dir::Up),
-            (s.h - 1 - p.y, Dir::Down),
+            (h - 1 - p.y, Dir::Down),
             (p.x, Dir::Left),
-            (s.w - 1 - p.x, Dir::Right),
+            (w - 1 - p.x, Dir::Right),
         ]
         .into_iter()
         .min_by_key(|(d, _)| *d)
@@ -188,30 +238,35 @@ impl Snark {
         .unwrap_or(Dir::Up)
     }
 
-    /// One step closer to `target` along the longer axis (either on a tie).
-    fn toward(&self, target: Pos, rng: &mut StdRng) -> Option<Pos> {
-        let dx = target.x - self.pos.x;
-        let dy = target.y - self.pos.y;
+    /// One step closer to the Nommer along a shortest path round the walls.
+    /// Of the steps that start one, the one along the longer axis toward
+    /// it (either on a tie), as a Stalker chased before walls.
+    fn toward(&self, s: &Surroundings, rng: &mut StdRng) -> Option<Pos> {
+        let steps = s.walls.first_steps(self.pos, s.nommer);
+        let dx = s.nommer.x - self.pos.x;
+        let dy = s.nommer.y - self.pos.y;
         let horiz = if dx > 0 { Dir::Right } else { Dir::Left };
         let vert = if dy > 0 { Dir::Down } else { Dir::Up };
-        let dir = match (dx.abs(), dy.abs()) {
-            (0, 0) => return None,
-            (_, 0) => horiz,
-            (0, _) => vert,
-            (ax, ay) if ax > ay => horiz,
-            (ax, ay) if ay > ax => vert,
-            _ => *[horiz, vert].choose(rng)?,
+        let h_ok = dx != 0 && steps.contains(&horiz);
+        let v_ok = dy != 0 && steps.contains(&vert);
+        let dir = match (h_ok, v_ok) {
+            (true, true) if dx.abs() > dy.abs() => horiz,
+            (true, true) if dy.abs() > dx.abs() => vert,
+            (true, true) => *[horiz, vert].choose(rng)?,
+            (true, false) => horiz,
+            (false, true) => vert,
+            (false, false) => *steps.first()?,
         };
         Some(self.pos.step(dir))
     }
 
-    /// A random neighbouring cell on the board, preferring ones with no
-    /// other Snark and not the cell it just came from.
+    /// A random neighbouring cell with no wall in the way, preferring ones
+    /// with no other Snark and not the cell it just came from.
     fn wander(&self, s: &Surroundings, rng: &mut StdRng) -> Pos {
         let all: Vec<Pos> = DIRS
             .iter()
+            .filter(|d| s.walls.open(self.pos, **d))
             .map(|d| self.pos.step(*d))
-            .filter(|p| s.in_bounds(*p))
             .collect();
         let free: Vec<Pos> = all
             .iter()
