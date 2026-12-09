@@ -269,11 +269,7 @@ mod tests {
             for frame in 0..2 {
                 let mut s = Scene::new(2, 2);
                 s.nommer = at(-5, -5);
-                s.snarks.push(SnarkView {
-                    kind,
-                    motion: at(1, 1),
-                    frame,
-                });
+                s.snarks.push(SnarkView::plain(kind, at(1, 1), frame));
                 scenes.push(s);
             }
         }

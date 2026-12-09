@@ -197,22 +197,22 @@ fn preview() {
     strip.time = 0.5;
     for (i, kind) in SNARK_KINDS.into_iter().enumerate() {
         for frame in 0..2 {
-            strip.snarks.push(SnarkView {
+            strip.snarks.push(SnarkView::plain(
                 kind,
-                motion: still(1 + i as i32, frame as i32),
+                still(1 + i as i32, frame as i32),
                 frame,
-            });
+            ));
         }
     }
-    strip.snarks.push(SnarkView {
-        kind: SnarkKind::Drifter,
-        motion: Motion {
+    strip.snarks.push(SnarkView::plain(
+        SnarkKind::Drifter,
+        Motion {
             from: Pos { x: 4, y: 1 },
             to: Pos { x: 5, y: 1 },
             progress: 0.4,
         },
-        frame: 0,
-    });
+        0,
+    ));
     show_scene("sprites", &strip, &palette);
 
     // Each sprite alone at rest in one grid cell: the Nommer's frames,
@@ -267,11 +267,8 @@ fn preview() {
         let mut s = Scene::new(2, 1);
         s.nommer = still(-5, -5);
         for frame in 0..2 {
-            s.snarks.push(SnarkView {
-                kind,
-                motion: still(frame as i32, 0),
-                frame,
-            });
+            s.snarks
+                .push(SnarkView::plain(kind, still(frame as i32, 0), frame));
         }
         show_scene(&format!("{kind:?}").to_lowercase(), &s, &palette);
     }
@@ -306,11 +303,7 @@ fn scheme_sample() -> Scene {
     s.nommer = still(0, 0);
     let kinds = [(1, 0), (2, 0), (0, 1), (1, 1)];
     for (kind, (x, y)) in SNARK_KINDS.into_iter().zip(kinds) {
-        s.snarks.push(SnarkView {
-            kind,
-            motion: still(x, y),
-            frame: 0,
-        });
+        s.snarks.push(SnarkView::plain(kind, still(x, y), 0));
     }
     s.set_mark(3, 0, Some(Mark::Guess));
     s.set_mark(2, 1, Some(Mark::Proven));

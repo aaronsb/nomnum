@@ -21,8 +21,11 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+mod abilities;
 mod mixed;
 mod recipes;
+
+pub use abilities::{Abilities, Ability, AbilityStage, Reviver};
 
 pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 
@@ -61,6 +64,8 @@ pub struct Tuning {
     pub primes: Primes,
     pub equals: Equals,
     pub snarks: Snarks,
+    pub abilities: Abilities,
+    pub reviver: Reviver,
     pub difficulty: Difficulty,
     pub timings: Timings,
     pub music: Music,
@@ -713,6 +718,7 @@ impl Tuning {
             "walls.density_first must not exceed walls.density_max",
         );
         self.check_mixed(&mut bad);
+        self.check_abilities(&mut bad);
         bad.extend(self.recipes.problems());
 
         // The formulas only run when the fields they divide or subtract by
@@ -1084,6 +1090,95 @@ mod tests {
             |t| t.factors.fallback_target = 120,
             "factors.fallback_target must not exceed mixed.badge_max",
         );
+    }
+
+    /// Extras start at level 6 and grow, one stage per level, and a table
+    /// or chance the game can't use is named.
+    #[test]
+    fn ability_stages_are_checked() {
+        use Ability::*;
+        let t = Tuning::default();
+        let at = |level| Tuning::ability_stage(&t.abilities.normal, level).unwrap();
+        // Nothing before level 6: games below it play as before.
+        for level in 1..=5 {
+            assert_eq!(at(level).chance, 0.0, "level {level}");
+        }
+        assert_eq!(at(6).abilities, [Wanderer]);
+        assert_eq!(at(7).abilities, [Wanderer, Scrambling]);
+        assert_eq!(at(8).abilities, [Wanderer, Scrambling, Chaser]);
+        assert_eq!((at(9).abilities.len(), at(9).most), (4, 1));
+        assert_eq!((at(11).most, at(40).chance), (2, 0.75));
+        assert_eq!(t.reviver.from_level, 7);
+        assert_eq!(Tuning::ability_stage(&[], 3), None);
+
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(
+            |t| t.abilities.normal.clear(),
+            "abilities.normal must start at level 1",
+        );
+        fails(
+            |t| t.abilities.normal[0].from_level = 2,
+            "abilities.normal must start at level 1",
+        );
+        fails(
+            |t| t.abilities.normal[2].from_level = 6,
+            "abilities.normal must start at rising levels",
+        );
+        fails(
+            |t| t.abilities.normal[1].chance = 1.5,
+            "from level 6: chance must lie in 0..=1",
+        );
+        fails(
+            |t| t.abilities.normal[1].abilities.clear(),
+            "from level 6: a chance above 0 needs abilities",
+        );
+        fails(
+            |t| t.abilities.normal[1].abilities.push(Wanderer),
+            "from level 6: an ability is listed twice",
+        );
+        fails(
+            |t| t.abilities.normal[4].most = 0,
+            "from level 9: most must lie in 1..=4",
+        );
+        fails(
+            |t| t.abilities.normal[4].most = 5,
+            "from level 9: most must lie in 1..=4",
+        );
+        fails(|t| t.abilities.jump_chance = -0.1, "abilities.jump_chance");
+        fails(
+            |t| t.abilities.chase_chance = f64::NAN,
+            "abilities.chase_chance",
+        );
+        fails(
+            |t| t.abilities.wander_chance = 2.0,
+            "abilities.wander_chance",
+        );
+        fails(|t| t.reviver.from_level = 0, "reviver.from_level");
+        fails(|t| t.reviver.cells_per_sec = 0.0, "reviver.cells_per_sec");
+        fails(
+            |t| t.reviver.gap_secs = Span::new(9.0, 3.0),
+            "reviver.gap_secs: min above max",
+        );
+        fails(
+            |t| t.reviver.gap_secs = Span::new(0.0, 3.0),
+            "reviver.gap_secs must be above 0",
+        );
+        fails(
+            |t| t.reviver.gap_secs = Span::new(3.0, f32::INFINITY),
+            "reviver.gap_secs must be finite",
+        );
+        fails(
+            |t| t.reviver.gap_secs = Span::new(f32::INFINITY, f32::INFINITY),
+            "reviver.gap_secs must be finite",
+        );
+        // The table round-trips through a file.
+        let back: Tuning = toml::from_str(&toml::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back.abilities, t.abilities);
     }
 
     /// A broken recipe is caught and named.

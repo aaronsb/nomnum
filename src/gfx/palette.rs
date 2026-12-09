@@ -121,6 +121,32 @@ pub const fn rgb_dist(a: [u8; 3], b: [u8; 3]) -> u32 {
     (2 * dr * dr + 4 * dg * dg + 3 * db * db) as u32
 }
 
+/// The fixed inversion table the Reviver draws with: each entry's
+/// opposite, the one of the sixteen base colours nearest its RGB
+/// complement, taken from the base palette so it is the same in every
+/// scheme. The deep blue board inverts to light grey, its grid lines to
+/// orange, white to black.
+pub const INVERT: [u8; ENTRIES] = {
+    let mut t = [0u8; ENTRIES];
+    let mut i = 0;
+    while i < ENTRIES {
+        let c = RGB[i];
+        let comp = [255 - c[0], 255 - c[1], 255 - c[2]];
+        let (mut best, mut best_d) = (0, u32::MAX);
+        let mut j = 0;
+        while j < 16 {
+            let d = rgb_dist(comp, RGB[j]);
+            if d < best_d {
+                (best, best_d) = (j, d);
+            }
+            j += 1;
+        }
+        t[i] = best as u8;
+        i += 1;
+    }
+    t
+};
+
 /// Distance between palette entries, for the packer's snapping.
 pub const DIST: [[u32; ENTRIES]; ENTRIES] = {
     let mut t = [[0u32; ENTRIES]; ENTRIES];

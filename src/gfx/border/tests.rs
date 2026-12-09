@@ -185,7 +185,7 @@ const VETTED: &[char] = &[
 const REJECTED: &[char] = &['☘', '♣', '♠', '♦', '⚜', '❇', '☀', '⭐', '🌸'];
 
 /// Why `c` may not be a border glyph, if it may not.
-fn unsafe_glyph(c: char) -> Option<String> {
+pub(crate) fn unsafe_glyph(c: char) -> Option<String> {
     use unicode_width::UnicodeWidthChar;
     let cp = c as u32;
     match c.width() {
