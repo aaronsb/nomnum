@@ -1433,3 +1433,18 @@ fn fixed_seed_digest_is_unchanged() {
 fn hints_off_keeps_the_digest() {
     assert_eq!(digests(false), DIGESTS);
 }
+
+/// A cell that stops being a right answer under the Nommer's gaze, as when
+/// a Scrambler rewrites the last one and the level clears in the same step,
+/// is never looked at: the eyes go straight ahead at once, before any tick
+/// re-checks the target.
+#[test]
+fn gaze_drops_a_target_that_is_no_longer_right() {
+    let target = Pos { x: 4, y: 2 };
+    let mut g = hint_game(&[target]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+    // 8 is not prime: the cell is now a wrong answer.
+    g.board.set(target, Slot::new(&Rule::Primes, Value::Num(8)));
+    assert_eq!(g.nommer_gaze(), None);
+}
