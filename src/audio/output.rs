@@ -256,9 +256,9 @@ mod tests {
             "Default ALSA Output (currently PipeWire Media Server)",
             "HDA ATI HDMI, HDMI 0",
             "HDA ATI HDMI",
-            "OBSBOT Meet 2",
-            "Maonocaster E2, USB Audio",
-            "Maonocaster E2",
+            "USB Webcam",
+            "USB Headset, USB Audio",
+            "USB Headset",
         ];
         let kept = friendly_devices(raw.iter().map(|s| s.to_string()).collect());
         assert_eq!(
@@ -268,8 +268,8 @@ mod tests {
                 "PipeWire Sound Server",
                 "PulseAudio Sound Server",
                 "HDA ATI HDMI, HDMI 0",
-                "OBSBOT Meet 2",
-                "Maonocaster E2, USB Audio",
+                "USB Webcam",
+                "USB Headset, USB Audio",
             ]
         );
     }

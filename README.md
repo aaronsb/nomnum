@@ -2,16 +2,32 @@
 
 A math arcade game for the Linux terminal: steer the Nommer around a grid, eat every number or sum that fits the rule, and dodge the Snarks.
 
-nomnum exists to make quick mental arithmetic a game. Each level shows one rule (multiples of 7, factors of 36, primes, or sums and products equal to 12), and every wrong answer stops play and explains why it was wrong. The board is drawn in sextant pixel glyphs, and the sound comes from a small built-in chiptune synth with music that speeds up when only a few answers are left.
+nomnum turns quick mental arithmetic into a game. Each level shows one rule (multiples of 7, factors of 36, primes, or sums and products equal to 12), and every wrong answer stops play and explains why it was wrong. The board is drawn in sextant pixel glyphs, and the sound comes from a small built-in chiptune synth whose music speeds up when only a few answers are left.
 
-## Play
+## Run it locally
+
+You need:
+
+- **Rust 1.88 or newer.** Install it with [rustup](https://rustup.rs) if `cargo --version` doesn't work or shows something older.
+- **ALSA headers** for sound, plus `pkg-config`:
+  - Arch: `sudo pacman -S alsa-lib pkgconf`
+  - Debian / Ubuntu: `sudo apt install libasound2-dev pkg-config`
+  - Fedora: `sudo dnf install alsa-lib-devel pkgconf-pkg-config`
+- **A terminal of at least 80×24 whose font draws Unicode sextants** (Symbols for Legacy Computing), such as kitty, WezTerm, foot or vtium. The game's first screen shows a test pattern so you can tell right away.
+
+Then:
 
 ```
-cargo install --path .
-nomnum
+git clone https://github.com/aaronsb/nomnum.git
+cd nomnum
+cargo run --release
 ```
 
-It needs a terminal of at least 80×24 whose font draws Unicode sextants (Symbols for Legacy Computing), such as kitty, vtium, WezTerm or foot. The first screen shows a test pattern so you can tell at once.
+The first build takes a minute or two. To install it as a `nomnum` command instead, run `cargo install --path .` from the same folder.
+
+On a PipeWire or PulseAudio desktop the sound works through their ALSA layer with no setup. The first screen lets you pick an output device, or "No sound".
+
+## Keys
 
 | Key | Action |
 |---|---|
@@ -22,10 +38,22 @@ It needs a terminal of at least 80×24 whose font draws Unicode sextants (Symbol
 | N | Sound effects on or off |
 | Q, Esc | Back to the menu |
 
-Flags: `--mode <multiples|factors|primes|equals|mixed>`, `--level <n>`, `--seed <n>` (the same boards every time), `--mute`, `--dump-sfx <dir>` (write every sound and music loop as WAV).
+## Options
 
-Settings live in `~/.config/nomnum/config.toml` and high scores in `~/.local/share/nomnum/scores.json`.
+| Flag | Effect |
+|---|---|
+| `--mode <multiples\|factors\|primes\|equals\|mixed>` | Skip the menu and start this mode |
+| `--level <n>` | Start at level n |
+| `--seed <n>` | The same boards every time |
+| `--mute` | No sound at all |
+| `--dump-sfx <dir>` | Write every sound effect and music loop as a WAV file, then exit |
+
+Settings are saved in `~/.config/nomnum/config.toml` and high scores in `~/.local/share/nomnum/scores.json`.
 
 ## Develop
 
-`make check` runs formatting, clippy and the tests; `make sfx` writes the sounds to `target/sfx`. [docs/design.md](docs/design.md) is the design. `tools/ansi2png.py` renders a `tmux capture-pane -e -p` capture to a PNG, drawing sextants as exact pixels, for checking screens without a sextant font.
+`make check` runs formatting, clippy and the tests. `make sfx` writes the sounds to `target/sfx`. [docs/design.md](docs/design.md) is the design. `tools/ansi2png.py` renders a `tmux capture-pane -e -p` capture to a PNG with sextants drawn as pixels, for checking screens on a machine without a sextant font.
+
+## License
+
+[MIT](LICENSE)
