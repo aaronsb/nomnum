@@ -1222,9 +1222,13 @@ mod tests {
         let mut t = Tuning::default();
         t.factors.target_low_first = 100;
         t.factors.target_low_max = 100;
+        t.factors.target_high_first = 100;
         let errs = t.validate().expect_err("no Factors target for a badge");
+        let want = |l: u32| format!("mixed.badge_max leaves Factors no number at level {l}");
+        assert_eq!(errs.first(), Some(&want(3)), "{errs:?}");
         assert!(
-            errs.contains(&"mixed.badge_max leaves Factors no number at level 3".to_string()),
+            errs.iter()
+                .all(|e| *e == want(3) || e.starts_with("mixed.badge_max leaves Factors")),
             "{errs:?}"
         );
         fails(
