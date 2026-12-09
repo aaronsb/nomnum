@@ -172,6 +172,18 @@ pub struct Music {
     reflect: Reflect,
     /// Whether an effect is sounding; the reflect cue waits for quiet.
     pub effects_busy: bool,
+    /// Silence the tunes (the title's too) and the reflect cue. The
+    /// director keeps time either way.
+    pub tunes_muted: bool,
+    /// Silence the ambient stretches.
+    pub ambience_muted: bool,
+    /// The level the director's sound is let through at: 0 for a muted
+    /// section, 1 for an unmuted one. It ramps over `HOLD_RAMP` where a
+    /// section changes, so a tune's last note is not cut with a click,
+    /// and snaps when a mute is switched, as a mute always has.
+    gate: f32,
+    /// The mutes as the last sample saw them.
+    gate_mutes: (bool, bool),
 }
 
 impl Music {
@@ -199,6 +211,10 @@ impl Music {
             fade_gain: 0.0,
             reflect: Reflect::new(sample_rate as f32),
             effects_busy: false,
+            tunes_muted: false,
+            ambience_muted: false,
+            gate: 1.0,
+            gate_mutes: (false, false),
         }
     }
 
@@ -445,8 +461,38 @@ impl Music {
         sum * g
     }
 
+    /// `x`, the director's sound this sample, through the mute gate:
+    /// open in a section whose mute is off.
+    fn gated(&mut self, x: f32) -> f32 {
+        let mutes = (self.tunes_muted, self.ambience_muted);
+        let open = if self.ambient {
+            !self.ambience_muted
+        } else {
+            !self.tunes_muted
+        };
+        let target = if open { 1.0 } else { 0.0 };
+        if mutes != self.gate_mutes {
+            self.gate_mutes = mutes;
+            self.gate = target;
+        } else if self.gate < target {
+            self.gate = (self.gate + self.ramp_step()).min(1.0);
+        } else if self.gate > target {
+            self.gate = (self.gate - self.ramp_step()).max(0.0);
+        }
+        // Skipped when open, so the music renders bit for bit as before.
+        if self.gate == 1.0 {
+            x
+        } else if self.gate == 0.0 {
+            0.0
+        } else {
+            x * self.gate
+        }
+    }
+
     pub fn next_sample(&mut self) -> f32 {
         let cue = self.reflect.next(self.effects_busy);
+        // The cue is music: the music mute silences it.
+        let cue = if self.tunes_muted { 0.0 } else { cue };
         if self.source.is_none() {
             return cue;
         }
@@ -459,7 +505,8 @@ impl Music {
                 self.gain = 0.0;
             }
             if self.fade_gain > 0.0 {
-                return self.fade_sample() + cue;
+                let fade = self.fade_sample();
+                return self.gated(fade) + cue;
             }
             return cue;
         }
@@ -490,6 +537,7 @@ impl Music {
         if self.fade_gain > 0.0 {
             sum += self.fade_sample();
         }
+        let mut sum = self.gated(sum);
         // Left out when off, so the tunes render bit for bit as before.
         if !self.reflect.off() {
             sum += cue;

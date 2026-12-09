@@ -14,6 +14,7 @@ mod music_tests;
 mod output;
 mod reflect;
 mod sfx;
+mod steps;
 mod synth;
 mod tunes;
 mod wav;
@@ -61,6 +62,48 @@ impl Sfx {
     }
 }
 
+/// A step on the board: each Snark kind's own, a Jumper's crouch and
+/// leap, the Reviver's shimmer and the Helper's friend's chirp. Quieter
+/// than the effects, on voices of their own (see `steps`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StepSound {
+    Drifter,
+    Hopper,
+    Stalker,
+    Scrambler,
+    Crouch,
+    Leap,
+    Shimmer,
+    Chirp,
+}
+
+impl StepSound {
+    pub const ALL: [StepSound; 8] = [
+        StepSound::Drifter,
+        StepSound::Hopper,
+        StepSound::Stalker,
+        StepSound::Scrambler,
+        StepSound::Crouch,
+        StepSound::Leap,
+        StepSound::Shimmer,
+        StepSound::Chirp,
+    ];
+
+    /// File-name stem for `--dump-sfx`, e.g. "step_hopper".
+    pub fn name(self) -> &'static str {
+        match self {
+            StepSound::Drifter => "step_drifter",
+            StepSound::Hopper => "step_hopper",
+            StepSound::Stalker => "step_stalker",
+            StepSound::Scrambler => "step_scrambler",
+            StepSound::Crouch => "step_jumper_crouch",
+            StepSound::Leap => "step_jumper_leap",
+            StepSound::Shimmer => "step_reviver",
+            StepSound::Chirp => "step_helper_friend",
+        }
+    }
+}
+
 /// A background music track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Track {
@@ -94,18 +137,25 @@ const SAMPLE_AMBIENT_SECS: f32 = 30.0;
 const SAMPLE_REFLECT_SECS: f32 = 20.0;
 const SAMPLE_REFLECT_DISMISS: f32 = 17.0;
 
-/// Write every effect and the music as 16-bit mono WAVs into `dir`
-/// (created if needed): the title tune, each level tune calm and hurried,
-/// 30 s of ambience, 3 minutes of one level's director, and 20 s of a
-/// wrong eat: the buzz, the reflect cue, and the level resuming.
+/// Write `samples` into `dir` as `<name>.wav`, 16-bit mono at the
+/// offline rate.
+pub fn write_wav(dir: &Path, name: &str, samples: &[f32]) -> std::io::Result<()> {
+    let bytes = wav::wav_bytes(samples, synth::RENDER_RATE);
+    std::fs::write(dir.join(format!("{name}.wav")), bytes)
+}
+
+/// Write every effect, step sound and the music as 16-bit mono WAVs
+/// into `dir` (created if needed): the title tune, each level tune calm
+/// and hurried, 30 s of ambience, 3 minutes of one level's director, and
+/// 20 s of a wrong eat: the buzz, the reflect cue, and the level resuming.
 pub fn dump_sfx(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let write = |name: String, samples: &[f32]| {
-        let bytes = wav::wav_bytes(samples, synth::RENDER_RATE);
-        std::fs::write(dir.join(format!("{name}.wav")), bytes)
-    };
+    let write = |name: String, samples: &[f32]| write_wav(dir, &name, samples);
     for sfx in Sfx::ALL {
         write(sfx.name().to_string(), &synth::render(sfx))?;
+    }
+    for step in StepSound::ALL {
+        write(step.name().to_string(), &synth::render_step(step))?;
     }
     let title = music::MusicCmd::Play(Track::Title);
     write("music_title".into(), &music::render(title, false, 2))?;
@@ -146,6 +196,45 @@ fn render_wrong_eat() -> Vec<f32> {
         .collect()
 }
 
+/// The whole mix rendered offline, fed a game frame at a time: what a
+/// stretch of play sounds like, for `--dump-sfx`.
+pub struct Mixdown {
+    synth: synth::Synth,
+    out: Vec<f32>,
+}
+
+impl Mixdown {
+    /// A mix playing `track`, with every sound on.
+    pub fn new(track: Track) -> Mixdown {
+        let mut synth = synth::Synth::new(synth::RENDER_RATE);
+        synth.music_command(music::MusicCmd::Play(track));
+        Mixdown {
+            synth,
+            out: Vec::new(),
+        }
+    }
+
+    pub fn play(&mut self, sfx: Sfx) {
+        self.synth.trigger(sfx);
+    }
+
+    pub fn play_step(&mut self, step: StepSound) {
+        self.synth.trigger_step(step);
+    }
+
+    /// Render the next `secs`.
+    pub fn run(&mut self, secs: f32) {
+        let n = (secs * synth::RENDER_RATE as f32).round() as usize;
+        for _ in 0..n {
+            self.out.push(self.synth.next_sample());
+        }
+    }
+
+    pub fn samples(&self) -> &[f32] {
+        &self.out
+    }
+}
+
 /// The running audio output. Never fails to construct: with no device it
 /// is silent and `available()` is false.
 pub struct Audio {
@@ -153,20 +242,23 @@ pub struct Audio {
     volume: f32,
     muted: bool,
     music_muted: bool,
+    ambience_muted: bool,
     sfx_muted: bool,
 }
 
 impl Audio {
     /// Open `device` by name, or the default device when `None` or not
-    /// found. Prints nothing to stdout or stderr (stderr is pointed at
+    /// found, with the music, the ambience and the effects all on.
+    /// Prints nothing to stdout or stderr (stderr is pointed at
     /// /dev/null while probing).
     pub fn start(device: Option<&str>, volume: f32, muted: bool) -> Audio {
         let volume = volume.clamp(0.0, 1.0);
         Audio {
-            out: output::open(device, volume, muted, false, false),
+            out: output::open(device, volume, muted),
             volume,
             muted,
             music_muted: false,
+            ambience_muted: false,
             sfx_muted: false,
         }
     }
@@ -179,6 +271,7 @@ impl Audio {
             volume: 1.0,
             muted: false,
             music_muted: false,
+            ambience_muted: false,
             sfx_muted: false,
         }
     }
@@ -222,6 +315,8 @@ impl Audio {
         self.send(output::Event::Music(music::MusicCmd::Reflect(on)));
     }
 
+    /// Mute the tunes, the title's included, and the reflect cue. The
+    /// director keeps time while muted.
     pub fn set_music_muted(&mut self, muted: bool) {
         self.music_muted = muted;
         if let Some(o) = &self.out {
@@ -231,6 +326,17 @@ impl Audio {
     pub fn music_muted(&self) -> bool {
         self.music_muted
     }
+    /// Mute the ambience the director plays between a level's tunes.
+    pub fn set_ambience_muted(&mut self, muted: bool) {
+        self.ambience_muted = muted;
+        if let Some(o) = &self.out {
+            o.flags.ambience_muted.store(muted, Ordering::Relaxed);
+        }
+    }
+    pub fn ambience_muted(&self) -> bool {
+        self.ambience_muted
+    }
+    /// Mute the effects and the step sounds.
     pub fn set_sfx_muted(&mut self, muted: bool) {
         self.sfx_muted = muted;
         if let Some(o) = &self.out {
@@ -243,9 +349,13 @@ impl Audio {
 
     /// Queue an effect. Never blocks; drops the event if the queue is full.
     pub fn play(&mut self, sfx: Sfx) {
-        if let Some(o) = &mut self.out {
-            let _ = o.tx.push(output::Event::Sfx(sfx));
-        }
+        self.send(output::Event::Sfx(sfx));
+    }
+
+    /// Queue a step sound, like `play`. The synth drops it if the same
+    /// sound has just started or both step voices are busy.
+    pub fn play_step(&mut self, step: StepSound) {
+        self.send(output::Event::Step(step));
     }
 
     pub fn set_muted(&mut self, muted: bool) {
@@ -370,8 +480,10 @@ mod tests {
     fn dump_writes_files() {
         let dir = std::env::temp_dir().join(format!("nomnum-sfx-{}", std::process::id()));
         dump_sfx(&dir).unwrap();
-        for sfx in Sfx::ALL {
-            let p = dir.join(format!("{}.wav", sfx.name()));
+        let effects = Sfx::ALL.map(Sfx::name);
+        let steps = StepSound::ALL.map(StepSound::name);
+        for name in effects.iter().chain(&steps) {
+            let p = dir.join(format!("{name}.wav"));
             let b = std::fs::read(&p).unwrap();
             assert!(b.len() > 44 && &b[0..4] == b"RIFF", "{p:?}");
         }
@@ -415,13 +527,16 @@ mod tests {
         assert!(!a.available());
         assert!(a.device_name().is_none());
         a.play(Sfx::Move);
+        a.play_step(StepSound::Hopper);
         a.play_music(Track::Title);
         a.set_intensity(Intensity::Hurry);
         a.set_music_paused(true);
         a.set_reflect(true);
         a.stop_music();
         a.set_music_muted(true);
-        assert!(a.music_muted() && !a.sfx_muted() && !a.muted());
+        assert!(a.music_muted() && !a.ambience_muted() && !a.sfx_muted() && !a.muted());
+        a.set_ambience_muted(true);
+        assert!(a.music_muted() && a.ambience_muted() && !a.sfx_muted());
     }
 
     /// Checksums of the effect renders as the operator approved them.

@@ -6,7 +6,8 @@ use nomnum_tuning::PowerUp;
 
 use super::gates::{Effects, Helper};
 use super::{
-    Game, GameEvent, GateBoxView, GateView, HelperView, Motion, Phase, Pos, PowerUpView, still,
+    Footstep, Game, GameEvent, GateBoxView, GateView, HelperView, Motion, Phase, Pos, PowerUpView,
+    still,
 };
 
 impl Game {
@@ -198,6 +199,7 @@ impl Game {
             h.pos = to;
             h.frame ^= 1;
             h.leaving = !walls.in_bounds(to);
+            self.footsteps.push(Footstep::Friend);
         }
         false
     }

@@ -7,14 +7,15 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use super::Sfx;
 use super::music::MusicCmd;
 use super::synth::Synth;
+use super::{Sfx, StepSound};
 
 /// What travels over the queue to the callback.
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     Sfx(Sfx),
+    Step(StepSound),
     Music(MusicCmd),
 }
 
@@ -23,7 +24,21 @@ pub struct Flags {
     pub volume: AtomicU32,
     pub muted: AtomicBool,
     pub music_muted: AtomicBool,
+    pub ambience_muted: AtomicBool,
     pub sfx_muted: AtomicBool,
+}
+
+impl Flags {
+    /// Volume and master mute as given, every other sound on.
+    pub fn new(volume: f32, muted: bool) -> Flags {
+        Flags {
+            volume: AtomicU32::new(volume.to_bits()),
+            muted: AtomicBool::new(muted),
+            music_muted: AtomicBool::new(false),
+            ambience_muted: AtomicBool::new(false),
+            sfx_muted: AtomicBool::new(false),
+        }
+    }
 }
 
 const QUEUE: usize = 64;
@@ -135,13 +150,7 @@ pub struct Output {
     pub name: String,
 }
 
-pub fn open(
-    device: Option<&str>,
-    volume: f32,
-    muted: bool,
-    music_muted: bool,
-    sfx_muted: bool,
-) -> Option<Output> {
+pub fn open(device: Option<&str>, volume: f32, muted: bool) -> Option<Output> {
     let _q = QuietStderr::new();
     let host = cpal::default_host();
     let dev = device
@@ -151,12 +160,7 @@ pub fn open(
     let (config, format) = pick_config(&dev)?;
 
     let (tx, rx) = RingBuffer::<Event>::new(QUEUE);
-    let flags = Arc::new(Flags {
-        volume: AtomicU32::new(volume.to_bits()),
-        muted: AtomicBool::new(muted),
-        music_muted: AtomicBool::new(music_muted),
-        sfx_muted: AtomicBool::new(sfx_muted),
-    });
+    let flags = Arc::new(Flags::new(volume, muted));
     let stream = match format {
         SampleFormat::F32 => build::<f32>(&dev, config, rx, &flags)?,
         SampleFormat::I16 => build::<i16>(&dev, config, rx, &flags)?,
@@ -231,12 +235,18 @@ pub fn fill<T>(
     synth.volume = f32::from_bits(flags.volume.load(Ordering::Relaxed));
     synth.muted = flags.muted.load(Ordering::Relaxed);
     synth.music_muted = flags.music_muted.load(Ordering::Relaxed);
+    synth.ambience_muted = flags.ambience_muted.load(Ordering::Relaxed);
     synth.sfx_muted = flags.sfx_muted.load(Ordering::Relaxed);
     while let Ok(ev) = rx.pop() {
         match ev {
             Event::Sfx(sfx) => {
                 if !synth.muted {
                     synth.trigger(sfx);
+                }
+            }
+            Event::Step(step) => {
+                if !synth.muted {
+                    synth.trigger_step(step);
                 }
             }
             Event::Music(cmd) => synth.music_command(cmd),
@@ -300,27 +310,34 @@ mod tests {
     }
 
     /// Drive the callback body through title, a level's tunes and
-    /// ambience, Hurry, pause, the reflect cue and effects, and count
-    /// allocations.
+    /// ambience, Hurry, pause, the reflect cue, effects and a stream of
+    /// step sounds, with the music and the ambience muted for a while,
+    /// and count allocations.
     #[test]
     fn callback_allocates_nothing() {
         const SR: u32 = 8_000;
         const FRAMES: usize = 256;
         let mut synth = Synth::new(SR);
         let (mut tx, mut rx) = RingBuffer::<Event>::new(QUEUE);
-        let flags = Flags {
-            volume: AtomicU32::new(0.8f32.to_bits()),
-            muted: AtomicBool::new(false),
-            music_muted: AtomicBool::new(false),
-            sfx_muted: AtomicBool::new(false),
-        };
+        let flags = Flags::new(0.8, false);
         let mut buf = vec![0.0f32; FRAMES * 2];
         let buffers = SR as usize * 300 / FRAMES;
         let at = |secs: usize| secs * SR as usize / FRAMES;
         let mut allocs = 0;
         let mut seen = Vec::new();
         let mut reflected = false;
+        let mut stepped = 0;
         for i in 0..buffers {
+            flags
+                .music_muted
+                .store((at(140)..at(170)).contains(&i), Ordering::Relaxed);
+            flags
+                .ambience_muted
+                .store((at(160)..at(190)).contains(&i), Ordering::Relaxed);
+            for k in 0..3 {
+                let step = crate::audio::StepSound::ALL[(i + k) % 8];
+                tx.push(Event::Step(step)).unwrap();
+            }
             let cmd = match i {
                 0 => Some(MusicCmd::Play(Track::Title)),
                 n if n == at(5) => Some(MusicCmd::Play(Track::Play(7))),
@@ -343,6 +360,7 @@ mod tests {
             let before = alloc_count::count();
             fill(&mut synth, &mut rx, &flags, &mut buf, 2);
             allocs += alloc_count::count() - before;
+            stepped = stepped.max(synth.steps_sounding());
             reflected |= synth.music_reflecting();
             let now = synth.music_now();
             if !seen.contains(&now) {
@@ -350,6 +368,7 @@ mod tests {
             }
         }
         assert_eq!(allocs, 0, "the callback allocated");
+        assert!(stepped > 0, "no step sound played");
         assert!(reflected, "the reflect cue never played");
         assert!(seen.contains(&Now::Title) && seen.contains(&Now::Ambient));
         let tunes = seen.iter().filter(|n| matches!(n, Now::Tune(_))).count();
