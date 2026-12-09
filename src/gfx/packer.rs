@@ -11,6 +11,7 @@
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, style::Modifier};
 
 use super::framebuffer::Framebuffer;
+use super::mosaic;
 use super::palette::{DIST, ENTRIES, Palette};
 
 /// Glyph for each 6-bit pattern; bit k set = pixel k in the foreground.
@@ -103,12 +104,17 @@ fn clamp(c: u8) -> usize {
 
 /// Pack `fb` into `buf`, its top-left pixel at the top-left of `area`.
 /// Writes only cells inside `area`, the image and the buffer.
+///
+/// With `smooth`, cells whose pixels carry smoothing hints may get a
+/// smooth mosaic in place of their sextant ([`mosaic::smooth`]); without,
+/// hints are ignored and every cell is a sextant.
 pub fn pack(
     fb: &Framebuffer,
     palette: &Palette,
     area: Rect,
     buf: &mut Buffer,
     bg_hint: Option<u8>,
+    smooth: bool,
 ) {
     let colors: [Color; ENTRIES] = std::array::from_fn(|i| palette.color(i as u8));
     let area = area.intersection(buf.area);
@@ -116,7 +122,10 @@ pub fn pack(
     let rows = (area.height as usize).min(fb.height().div_ceil(3));
     for cy in 0..rows {
         for cx in 0..cols {
-            let p = pack_cell(fb.cell(cx, cy, 0), bg_hint);
+            let mut p = pack_cell(fb.cell(cx, cy, 0), bg_hint);
+            if smooth {
+                p = mosaic::smooth(fb, cx, cy, p);
+            }
             let pos = (area.x + cx as u16, area.y + cy as u16);
             if let Some(cell) = buf.cell_mut(pos) {
                 cell.set_char(p.glyph);
@@ -243,6 +252,7 @@ mod tests {
             Rect::new(1, 1, 4, 2),
             &mut buf,
             Some(DARK_BLUE),
+            false,
         );
         let c = &buf[(1, 1)];
         assert_eq!(c.symbol(), "▌");
@@ -258,14 +268,17 @@ mod tests {
         use crate::gfx::palette::{ColorDepth, Theme};
         let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
         let mut fb = Framebuffer::for_cells(200, 60, DARK_BLUE);
+        // Every pixel hinted, so the smoothing step looks at every cell.
         for i in 0..fb.width() as i32 {
-            fb.fill_rect(i, (i * 7) % 180, 1, 5, (i % 16) as u8);
+            let hint = crate::gfx::mosaic::hint::AUTO;
+            fb.fill_rect_hinted(i, (i * 7) % 180, 1, 5, (i % 16) as u8, hint);
+            fb.fill_rect_hinted(i, (i * 7) % 180 + 5, 1, 9, DARK_BLUE, hint);
         }
         let area = Rect::new(0, 0, 200, 60);
         let mut buf = Buffer::empty(area);
         let start = std::time::Instant::now();
         for _ in 0..10 {
-            pack(&fb, &palette, area, &mut buf, Some(DARK_BLUE));
+            pack(&fb, &palette, area, &mut buf, Some(DARK_BLUE), true);
         }
         let per_frame = start.elapsed() / 10;
         // Generous even for debug builds; a 30 fps frame is 33 ms.

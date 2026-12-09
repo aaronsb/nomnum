@@ -64,6 +64,8 @@ pub struct Config {
     pub music: bool,
     /// Sound effects on (N key).
     pub sfx: bool,
+    /// Draw diagonal edges with smooth mosaic glyphs where the art allows.
+    pub smooth: bool,
 }
 
 impl Default for Config {
@@ -76,6 +78,7 @@ impl Default for Config {
             sound: true,
             music: true,
             sfx: true,
+            smooth: true,
         }
     }
 }
@@ -115,6 +118,9 @@ impl Config {
         }
         if let Some(toml::Value::Boolean(b)) = table.get("sfx") {
             cfg.sfx = *b;
+        }
+        if let Some(toml::Value::Boolean(b)) = table.get("smooth") {
+            cfg.smooth = *b;
         }
         cfg
     }
@@ -355,6 +361,7 @@ mod tests {
             sound: true,
             music: false,
             sfx: true,
+            smooth: false,
         };
         store.save_config(&cfg).unwrap();
         assert_eq!(store.load_config(), cfg);
@@ -388,18 +395,22 @@ mod tests {
     #[test]
     fn bad_fields_fall_back_one_by_one() {
         let cfg = Config::parse(
-            "color = \"lots\"\ntheme = \"green\"\nvolume = 7\naudio_device = 3\nsound = \"yes\"\n",
+            "color = \"lots\"\ntheme = \"green\"\nvolume = 7\naudio_device = 3\nsound = \"yes\"\nsmooth = \"no\"\n",
         );
         assert_eq!(cfg.color, ColorSetting::Auto);
         assert_eq!(cfg.theme, Theme::Green);
         assert_eq!(cfg.volume, 1.0);
         assert_eq!(cfg.audio_device, None);
         assert!(cfg.sound);
+        assert!(cfg.smooth);
         assert_eq!(
             Config::parse("volume = nan").volume,
             Config::default().volume
         );
         assert_eq!(Config::parse("color = \"16\"").color, ColorSetting::Ansi16);
+        assert!(!Config::parse("smooth = false").smooth);
+        // A config saved before the setting existed turns it on.
+        assert!(Config::parse("theme = \"green\"\nsfx = false\n").smooth);
     }
 
     #[test]

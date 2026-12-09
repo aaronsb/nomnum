@@ -1,6 +1,10 @@
 //! An indexed-colour framebuffer at sextant resolution: 2 pixels wide and
 //! 3 pixels tall per terminal cell. Every drawing call clips, so callers
 //! may draw partly or wholly off the image.
+//!
+//! Beside each pixel's colour the image keeps a hint for the packer's
+//! smoothing step (see [`super::mosaic::hint`]). Plain drawing clears it;
+//! only the `_hinted` calls and a sprite's marks set it.
 
 use super::sprites::{Sprite, TRANSPARENT};
 
@@ -9,6 +13,7 @@ pub struct Framebuffer {
     w: usize,
     h: usize,
     px: Vec<u8>,
+    hints: Vec<u8>,
 }
 
 impl Framebuffer {
@@ -18,6 +23,7 @@ impl Framebuffer {
             w,
             h,
             px: vec![fill; w * h],
+            hints: vec![0; w * h],
         }
     }
 
@@ -43,18 +49,35 @@ impl Framebuffer {
         self.index(x, y).map(|i| self.px[i])
     }
 
+    /// The smoothing hint at (x, y); 0 off the image.
+    pub fn hint(&self, x: i32, y: i32) -> u8 {
+        self.index(x, y).map_or(0, |i| self.hints[i])
+    }
+
     pub fn set(&mut self, x: i32, y: i32, c: u8) {
+        self.set_hinted(x, y, c, 0);
+    }
+
+    /// Set a pixel and its smoothing hint.
+    pub fn set_hinted(&mut self, x: i32, y: i32, c: u8, hint: u8) {
         if let Some(i) = self.index(x, y) {
             self.px[i] = c;
+            self.hints[i] = hint;
         }
     }
 
     pub fn fill(&mut self, c: u8) {
         self.px.fill(c);
+        self.hints.fill(0);
     }
 
     /// Fill the rectangle at (x, y) of size w × h.
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u8) {
+        self.fill_rect_hinted(x, y, w, h, c, 0);
+    }
+
+    /// Fill a rectangle and set its smoothing hint.
+    pub fn fill_rect_hinted(&mut self, x: i32, y: i32, w: i32, h: i32, c: u8, hint: u8) {
         let x0 = x.max(0);
         let y0 = y.max(0);
         let x1 = (x + w).min(self.w as i32);
@@ -64,21 +87,32 @@ impl Framebuffer {
         }
         for row in y0..y1 {
             let start = row as usize * self.w;
-            self.px[start + x0 as usize..start + x1 as usize].fill(c);
+            let span = start + x0 as usize..start + x1 as usize;
+            self.px[span.clone()].fill(c);
+            self.hints[span].fill(hint);
         }
     }
 
     /// Draw `sprite` with its top-left at (x, y); transparent pixels keep
-    /// what is underneath.
-    pub fn blit(&mut self, sprite: &Sprite, x: i32, y: i32) {
+    /// what is underneath. With `marks`, the sprite's smoothing marks
+    /// become hints; without, its pixels carry none.
+    pub fn blit(&mut self, sprite: &Sprite, x: i32, y: i32, marks: bool) {
         for sy in 0..sprite.h {
             for sx in 0..sprite.w {
-                let c = sprite.px[sy * sprite.w + sx];
+                let i = sy * sprite.w + sx;
+                let c = sprite.px[i];
                 if c != TRANSPARENT {
-                    self.set(x + sx as i32, y + sy as i32, c);
+                    let hint = if marks { sprite.marks[i] } else { 0 };
+                    self.set_hinted(x + sx as i32, y + sy as i32, c, hint);
                 }
             }
         }
+    }
+
+    /// The smoothing hints of terminal cell (cx, cy)'s pixels, or-ed.
+    pub fn cell_hints(&self, cx: usize, cy: usize) -> u8 {
+        let (x, y) = (cx as i32 * 2, cy as i32 * 3);
+        (0..6).fold(0, |acc, k| acc | self.hint(x + k % 2, y + k / 2))
     }
 
     /// The six pixels of terminal cell (cx, cy), row-major: top-left,
@@ -146,5 +180,37 @@ mod tests {
         assert_eq!(fb.cell(1, 0, 0), [1, 2, 3, 4, 5, 6]);
         assert_eq!(fb.cell(0, 0, 0), [0; 6]);
         assert_eq!(fb.cell(2, 0, 7), [7; 6]);
+    }
+
+    #[test]
+    fn plain_drawing_clears_hints() {
+        let mut fb = Framebuffer::for_cells(2, 1, 0);
+        fb.fill_rect_hinted(0, 0, 4, 3, 1, 5);
+        assert_eq!(fb.hint(3, 2), 5);
+        assert_eq!(fb.cell_hints(1, 0), 5);
+        fb.fill_rect(0, 0, 2, 3, 2);
+        assert_eq!(fb.cell_hints(0, 0), 0);
+        assert_eq!(fb.cell_hints(1, 0), 5);
+        fb.set(2, 0, 3);
+        fb.fill_rect(2, 1, 2, 2, 3);
+        assert_eq!(fb.cell_hints(1, 0), 5, "pixel (3, 0) keeps its hint");
+        fb.set(3, 0, 3);
+        assert_eq!(fb.cell_hints(1, 0), 0);
+        assert_eq!(fb.hint(-1, 0), 0);
+    }
+
+    #[test]
+    fn blit_carries_marks_only_when_asked() {
+        use crate::gfx::mosaic::hint::{FALLING, RISING};
+        let s = Sprite::parse(&["#/", r"\."], 7);
+        let mut fb = Framebuffer::new(2, 2, 0);
+        fb.blit(&s, 0, 0, true);
+        assert_eq!(fb.pixels(), &[7, 7, 7, 0]);
+        assert_eq!(
+            [fb.hint(0, 0), fb.hint(1, 0), fb.hint(0, 1), fb.hint(1, 1)],
+            [0, RISING, FALLING, 0]
+        );
+        fb.blit(&s, 0, 0, false);
+        assert_eq!(fb.cell_hints(0, 0), 0);
     }
 }

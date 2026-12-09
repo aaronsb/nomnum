@@ -735,7 +735,7 @@ impl App {
                     }
                 }
                 Row::Sound => self.start_audio(),
-                Row::Back => {}
+                Row::Smooth | Row::Back => {}
             }
             self.save_config();
         }
@@ -745,6 +745,7 @@ impl App {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         let st = &self.style;
         let time = self.start.elapsed().as_secs_f32();
+        let smooth = self.config.smooth;
         let logo = || Logo {
             palette: &self.palette,
             time,
@@ -771,6 +772,7 @@ impl App {
                 };
                 let test = SextantTest {
                     palette: &self.palette,
+                    smooth,
                 };
                 startup::render(area, buf, &view, test, st);
             }
@@ -783,6 +785,7 @@ impl App {
                     layout: self.layout.expect("the startup check fixes the layout"),
                     palette: &self.palette,
                     time,
+                    smooth,
                     sound_note: self.sound_note(),
                     notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
                     name_entry: play.name.as_deref(),

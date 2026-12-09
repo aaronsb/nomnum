@@ -6,7 +6,9 @@
 //!
 //! Pipeline: a scene is drawn into a [`Framebuffer`] of palette indices,
 //! then [`packer::pack`] turns each 2×3 block of pixels into one sextant
-//! glyph with a foreground and background colour. [`Scene`] holds the
+//! glyph with a foreground and background colour. Where the art asks for
+//! it and the "Smooth edges" setting is on, a cell crossed by a diagonal
+//! edge gets a smooth mosaic glyph instead ([`mosaic`]). [`Scene`] holds the
 //! board as plain data so it can be rendered (and tested) without a
 //! `Game`.
 
@@ -14,7 +16,10 @@
 #![allow(dead_code)]
 
 pub mod framebuffer;
+#[cfg(test)]
+mod golden;
 pub mod logo;
+pub mod mosaic;
 pub mod packer;
 pub mod palette;
 #[cfg(test)]
@@ -82,6 +87,8 @@ pub struct BoardWidget<'a> {
     pub palette: &'a Palette,
     /// Seconds since launch, for flashing warnings and idle animation.
     pub time: f32,
+    /// Smooth diagonal edges of resting sprites (the "Smooth edges" setting).
+    pub smooth: bool,
 }
 
 impl Widget for BoardWidget<'_> {
@@ -96,6 +103,7 @@ impl Widget for BoardWidget<'_> {
         SceneWidget {
             scene: &scene,
             palette: self.palette,
+            smooth: self.smooth,
         }
         .render(area, buf);
     }
@@ -106,11 +114,13 @@ impl Widget for BoardWidget<'_> {
 /// when the font lacks sextants. `TEST_W × TEST_H` terminal cells.
 pub struct SextantTest<'a> {
     pub palette: &'a Palette,
+    /// Smooth its diagonals and show a row of smooth mosaics.
+    pub smooth: bool,
 }
 
 impl Widget for SextantTest<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        test_pattern::render(self.palette, area, buf);
+        test_pattern::render(self.palette, area, buf, self.smooth);
     }
 }
 

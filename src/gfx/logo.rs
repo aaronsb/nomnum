@@ -60,7 +60,8 @@ fn unit(rows: &[&str; UNITS], ux: i32, uy: i32) -> bool {
 /// Draw one letter with its top-left at (x, y). Corners are smoothed at
 /// pixel level: an outer corner with nothing beyond it is trimmed, an
 /// inner corner filled, so diagonals come out as sextant slopes rather
-/// than square steps.
+/// than square steps. The logo never uses smooth mosaics: its N and M
+/// diagonals come out uneven with them.
 fn draw_letter(fb: &mut Framebuffer, rows: &[&str; UNITS], x: i32, y: i32, c: u8) {
     for py in 0..LETTER_PX {
         for px in 0..LETTER_PX {
@@ -111,7 +112,8 @@ pub fn draw(time: f32) -> Framebuffer {
         NommerFrame::Idle,
     ];
     let frame = STEPS[(time * 8.0).floor().rem_euclid(4.0) as usize];
-    fb.blit(sprites::nommer(frame), nx, NOMMER_Y);
+    // Always walking, so never smoothed.
+    fb.blit(sprites::nommer(frame), nx, NOMMER_Y, false);
     fb
 }
 
@@ -123,7 +125,7 @@ pub fn render(palette: &Palette, time: f32, area: Rect, buf: &mut Buffer) {
         width: area.width.min(COLS),
         height: area.height.min(ROWS),
     };
-    packer::pack(&draw(time), palette, target, buf, Some(idx::CLEAR));
+    packer::pack(&draw(time), palette, target, buf, Some(idx::CLEAR), false);
 }
 
 #[cfg(test)]

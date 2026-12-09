@@ -109,6 +109,8 @@ pub struct PlayCtx<'a> {
     pub palette: &'a Palette,
     /// Seconds since launch.
     pub time: f32,
+    /// The "Smooth edges" setting.
+    pub smooth: bool,
     pub sound_note: Option<&'static str>,
     /// A short note for the message line, e.g. after a resize.
     pub notice: Option<&'a str>,
@@ -126,6 +128,7 @@ pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
         layout: ctx.layout,
         palette: ctx.palette,
         time: ctx.time,
+        smooth: ctx.smooth,
     };
     let logo = Logo {
         palette: ctx.palette,
@@ -416,6 +419,7 @@ mod tests {
             layout: LAYOUT,
             palette: &palette,
             time: 0.0,
+            smooth: true,
             sound_note: None,
             notice: None,
             name_entry: None,

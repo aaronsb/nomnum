@@ -4,6 +4,14 @@
 //! Key: `.` transparent, `#` the sprite's body colour, `w` white,
 //! `k` black, `r` red.
 //!
+//! Smoothing marks: `/` and `\` are body pixels too, and mark a diagonal
+//! edge of the outline that may be drawn with a smooth mosaic glyph while
+//! the sprite rests (see [`super::mosaic`]). `/` is an edge rising to the
+//! right, as at the top-left of a round outline; `\` falls to the right.
+//! A mark acts on the terminal cell its pixel lands in, so put it in a
+//! cell that holds only body and board. The rows are raw strings so a `\`
+//! takes one column.
+//!
 //! The art keeps at most two colours per terminal cell when the sprite
 //! rests in a grid cell (see `rest_cells_hold_two_colours` below): the
 //! sprite's rows 2–4 and 5–7 fill whole terminal rows, and rows 0–1 share
@@ -12,6 +20,7 @@
 
 use std::sync::LazyLock;
 
+use super::mosaic::hint;
 use super::palette::idx;
 use crate::game::SnarkKind;
 
@@ -26,28 +35,39 @@ pub struct Sprite {
     pub w: usize,
     pub h: usize,
     pub px: Vec<u8>,
+    /// Each pixel's smoothing mark: 0, [`hint::RISING`] or
+    /// [`hint::FALLING`].
+    pub marks: Vec<u8>,
 }
 
 impl Sprite {
-    /// Build a sprite from text art rows; `#` becomes `body`.
+    /// Build a sprite from text art rows; `#`, `/` and `\` become `body`.
     pub fn parse(rows: &[&str], body: u8) -> Sprite {
         let w = rows.first().map_or(0, |r| r.chars().count());
         let mut px = Vec::with_capacity(w * rows.len());
+        let mut marks = Vec::with_capacity(w * rows.len());
         for row in rows {
             assert_eq!(row.chars().count(), w, "ragged sprite row {row:?}");
-            px.extend(row.chars().map(|ch| match ch {
-                '.' => TRANSPARENT,
-                '#' => body,
-                'w' => idx::WHITE,
-                'k' => idx::BLACK,
-                'r' => idx::RED,
-                other => panic!("unknown sprite key {other:?}"),
-            }));
+            for ch in row.chars() {
+                let (c, mark) = match ch {
+                    '.' => (TRANSPARENT, 0),
+                    '#' => (body, 0),
+                    '/' => (body, hint::RISING),
+                    '\\' => (body, hint::FALLING),
+                    'w' => (idx::WHITE, 0),
+                    'k' => (idx::BLACK, 0),
+                    'r' => (idx::RED, 0),
+                    other => panic!("unknown sprite key {other:?}"),
+                };
+                px.push(c);
+                marks.push(mark);
+            }
         }
         Sprite {
             w,
             h: rows.len(),
             px,
+            marks,
         }
     }
 }
@@ -67,44 +87,44 @@ pub const NOMMER_COLOR: u8 = idx::GREEN;
 #[rustfmt::skip]
 const NOMMER_ART: [[&str; SPRITE_H]; 4] = [
     [ // idle: a closed smile, pupils looking down and in
-        "..########..",
-        "..########..",
-        ".#ww####ww#.",
-        "##wk####kw##",
-        "##wk####kw##",
-        "##k######k##",
-        ".##kkkkkk##.",
-        "..########..",
+        r"..########..",
+        r"..########..",
+        r"./ww####ww\.",
+        r"##wk####kw##",
+        r"##wk####kw##",
+        r"##k######k##",
+        r".\#kkkkkk#/.",
+        r"..########..",
     ],
     [ // blink
-        "..########..",
-        "..########..",
-        ".##########.",
-        "##kk####kk##",
-        "############",
-        "##k######k##",
-        ".##kkkkkk##.",
-        "..########..",
+        r"..########..",
+        r"..########..",
+        r"./########\.",
+        r"##kk####kk##",
+        r"############",
+        r"##k######k##",
+        r".\#kkkkkk#/.",
+        r"..########..",
     ],
     [ // chomp 1: mouth half open
-        "..########..",
-        "..########..",
-        ".#ww####ww#.",
-        "##wk####kw##",
-        "##wk####kw##",
-        "##kkkkkkkk##",
-        ".#kkkkkkkk#.",
-        "..########..",
+        r"..########..",
+        r"..########..",
+        r"./ww####ww\.",
+        r"##wk####kw##",
+        r"##wk####kw##",
+        r"##kkkkkkkk##",
+        r".\kkkkkkkk/.",
+        r"..########..",
     ],
     [ // chomp 2: mouth wide open, eyes pushed up to the crown
-        "..ww####ww..",
-        "..ww####ww..",
-        ".##########.",
-        "##kkkkkkkk##",
-        "##kkkkkkkk##",
-        "##kkrrrrkk##",
-        "##kkrrrrkk##",
-        ".##########.",
+        r"..ww####ww..",
+        r"..ww####ww..",
+        r"./########\.",
+        r"##kkkkkkkk##",
+        r"##kkkkkkkk##",
+        r"##kkrrrrkk##",
+        r"##kkrrrrkk##",
+        r".\########/.",
     ],
 ];
 
@@ -112,90 +132,90 @@ const NOMMER_ART: [[&str; SPRITE_H]; 4] = [
 const SNARK_ART: [[[&str; SPRITE_H]; 2]; 4] = [
     [ // Drifter: a spiky one-eyed floater
         [
-            "....####....",
-            "....####....",
-            ".###wwww###.",
-            "####wkkw####",
-            ".###wkkw###.",
-            "############",
-            "..########..",
-            ".#..####..#.",
+            r"....####....",
+            r"....####....",
+            r".###wwww###.",
+            r"####wkkw####",
+            r".###wkkw###.",
+            r"############",
+            r"..########..",
+            r".#..####..#.",
         ],
         [
-            "..##....##..",
-            "..##....##..",
-            "####wwww####",
-            ".###wkkw###.",
-            "####wkkw####",
-            ".##########.",
-            "..########..",
-            "#....##....#",
+            r"..##....##..",
+            r"..##....##..",
+            r"####wwww####",
+            r".###wkkw###.",
+            r"####wkkw####",
+            r".##########.",
+            r"..########..",
+            r"#....##....#",
         ],
     ],
     [ // Hopper: long ears, wall eyes, big feet
         [
-            "..##....##..",
-            "..##....##..",
-            ".#ww####ww#.",
-            ".#kw####wk#.",
-            "##ww####ww##",
-            "############",
-            ".##.####.##.",
-            "###......###",
+            r"..##....##..",
+            r"..##....##..",
+            r".#ww####ww#.",
+            r"./kw####wk\.",
+            r"##ww####ww##",
+            r"############",
+            r".##.####.##.",
+            r"###......###",
         ],
         [
-            "##........##",
-            "##........##",
-            ".#ww####ww#.",
-            ".#kw####wk#.",
-            "##ww####ww##",
-            ".##########.",
-            "..#......#..",
-            ".##......##.",
+            r"##........##",
+            r"##........##",
+            r".#ww####ww#.",
+            r"./kw####wk\.",
+            r"##ww####ww##",
+            r".##########.",
+            r"..#......#..",
+            r".##......##.",
         ],
     ],
     [ // Stalker: a spider with close-set red eyes, legs splayed then tucked
         [
-            "##........##",
-            "##........##",
-            "..#.####.#..",
-            "...##rr##...",
-            "############",
-            "...######...",
-            "..#.####.#..",
-            "##........##",
+            r"##........##",
+            r"##........##",
+            r"..#.####.#..",
+            r"...##rr##...",
+            r"############",
+            r"...######...",
+            r"..#.####.#..",
+            r"##........##",
         ],
         [
-            "............",
-            "............",
-            "#.#.####.#.#",
-            ".#.##rr##.#.",
-            "############",
-            ".#.######.#.",
-            "#.#.####.#.#",
-            "............",
+            r"............",
+            r"............",
+            r"#.#.####.#.#",
+            r".#.##rr##.#.",
+            r"############",
+            r".#.######.#.",
+            r"#.#.####.#.#",
+            r"............",
         ],
     ],
     [ // Scrambler: a crab with eyes on stalks, pincers open then shut
         [
-            "..ww....ww..",
-            "..ww....ww..",
-            "#..#....#..#",
-            "##.######.##",
-            ".##########.",
-            "..########..",
-            ".#.#.##.#.#.",
-            "#.#......#.#",
+            r"..ww....ww..",
+            r"..ww....ww..",
+            r"#..#....#..#",
+            r"##.######.##",
+            r".##########.",
+            r"..########..",
+            r".#.#.##.#.#.",
+            r"#.#......#.#",
         ],
         [
-            "..ww....ww..",
-            "..ww....ww..",
-            "...#....#...",
-            "#.########.#",
-            "############",
-            ".##########.",
-            "#.#.####.#.#",
-            "..#......#..",
+            r"..ww....ww..",
+            r"..ww....ww..",
+            r"...#....#...",
+            r"#.########.#",
+            r"############",
+            r".##########.",
+            r"#.#.####.#.#",
+            r"..#......#..",
         ],
     ],
 ];
@@ -294,7 +314,7 @@ mod tests {
             fb.fill_rect(0, 0, 20, 1, MEDIUM_BLUE);
             fb.fill_rect(0, 0, 1, 12, MEDIUM_BLUE);
             let (x, y) = crate::gfx::scene::SPRITE_REST;
-            fb.blit(s, x, y);
+            fb.blit(s, x, y, true);
             for cy in 0..4 {
                 for cx in 0..10 {
                     let mut c = fb.cell(cx, cy, 0).to_vec();
