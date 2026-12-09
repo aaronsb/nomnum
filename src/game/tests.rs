@@ -3,18 +3,21 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use nomnum_builders::{Expr, Op, Value, is_prime};
-use nomnum_tuning::Tuning;
+use nomnum_tuning::{RuleKind, Tuning};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::board::{Board, Slot, correct_count};
 use super::hints;
-use super::rules::{self, rule_for_level};
+use super::rules::{self, Rules, rule_for_level, rules_for_level};
 use super::snark::Snark;
 use super::*;
 
 /// Maze walls: generation, blocking, Snark movement and hint reach.
 mod maze;
+
+/// Mixed boards: kinds per level, badges on cells.
+mod mixed;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
@@ -134,40 +137,26 @@ fn rule_ranges_per_level() {
     let mut rng = StdRng::seed_from_u64(1);
     let factors = |t: u32| (1..=t).filter(|d| t.is_multiple_of(*d)).count();
     for _ in 0..200 {
-        let Rule::MultiplesOf(n) = rule_for_level(Mode::Multiples, 1, &T, &mut rng) else {
+        let Rule::MultiplesOf(n) = rule_for_level(RuleKind::Multiples, 1, &T, &mut rng) else {
             panic!()
         };
         assert!((2..=5).contains(&n));
-        let Rule::MultiplesOf(n) = rule_for_level(Mode::Multiples, 30, &T, &mut rng) else {
+        let Rule::MultiplesOf(n) = rule_for_level(RuleKind::Multiples, 30, &T, &mut rng) else {
             panic!()
         };
         assert!(n <= 12);
         // Factors targets have enough factors for a varied board.
-        let Rule::FactorsOf(t) = rule_for_level(Mode::Factors, 1, &T, &mut rng) else {
+        let Rule::FactorsOf(t) = rule_for_level(RuleKind::Factors, 1, &T, &mut rng) else {
             panic!()
         };
         assert!((24..=48).contains(&t) && factors(t) >= 8, "{t}");
-        let Rule::FactorsOf(t) = rule_for_level(Mode::Factors, 30, &T, &mut rng) else {
+        let Rule::FactorsOf(t) = rule_for_level(RuleKind::Factors, 30, &T, &mut rng) else {
             panic!()
         };
         assert!(t <= 100 && factors(t) >= 8, "{t}");
     }
     assert_eq!(T.primes_max(1), 29);
     assert_eq!(T.primes_max(50), 150);
-}
-
-#[test]
-fn mixed_rotates_by_level() {
-    let mut rng = StdRng::seed_from_u64(3);
-    let kinds: Vec<_> = (1..=8)
-        .map(|l| match rule_for_level(Mode::Mixed, l, &T, &mut rng) {
-            Rule::MultiplesOf(_) => "m",
-            Rule::FactorsOf(_) => "f",
-            Rule::Primes => "p",
-            Rule::Equals(_) => "e",
-        })
-        .collect();
-    assert_eq!(kinds, ["m", "f", "p", "e", "m", "f", "p", "e"]);
 }
 
 /// Tables whose multiples show by a digit pattern (2, 5, 10, 11) are
@@ -181,7 +170,8 @@ fn pattern_tables_are_rare_after_the_warm_up() {
     for seed in 0..150 {
         let mut rng = StdRng::seed_from_u64(seed);
         for level in 1..=30 {
-            let Rule::MultiplesOf(n) = rule_for_level(Mode::Multiples, level, &T, &mut rng) else {
+            let Rule::MultiplesOf(n) = rule_for_level(RuleKind::Multiples, level, &T, &mut rng)
+            else {
                 panic!()
             };
             seen.insert(n);
@@ -190,10 +180,11 @@ fn pattern_tables_are_rare_after_the_warm_up() {
                 pattern += usize::from(m.pattern_tables.contains(&n));
             }
         }
-        // Mixed draws its Multiples levels (1, 5, 9, …) the same way.
+        // Mixed draws its ×n badges the same way.
         for level in (5..=29).step_by(4) {
-            let Rule::MultiplesOf(n) = rule_for_level(Mode::Mixed, level, &T, &mut rng) else {
-                panic!("level {level}")
+            let rules = rules_for_level(Mode::Mixed, level, &T, &mut rng);
+            let Some(Rule::MultiplesOf(n)) = rules.list().first().copied() else {
+                panic!("level {level}: {rules:?}")
             };
             total += 1;
             pattern += usize::from(m.pattern_tables.contains(&n));
@@ -207,7 +198,7 @@ fn pattern_tables_are_rare_after_the_warm_up() {
         .filter(|s| {
             let mut rng = StdRng::seed_from_u64(*s);
             matches!(
-                rule_for_level(Mode::Multiples, 1, &T, &mut rng),
+                rule_for_level(RuleKind::Multiples, 1, &T, &mut rng),
                 Rule::MultiplesOf(2 | 5)
             )
         })
@@ -223,8 +214,8 @@ fn equals_tiers_unlock_by_level() {
     for level in 1..=8 {
         for seed in 0..40 {
             let mut rng = StdRng::seed_from_u64(seed);
-            let rule = rule_for_level(Mode::Equals, level, &T, &mut rng);
-            let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
+            let rule = rule_for_level(RuleKind::Equals, level, &T, &mut rng);
+            let board = Board::generate(&Rules::One(rule), level, 6, 5, &T, &mut rng);
             for (_, s) in board.slots() {
                 let Value::Expr(e) = &s.value else {
                     panic!("number on an Equals board")
@@ -256,12 +247,15 @@ fn boards_hold_enough_correct_cells_and_valid_labels() {
             for level in 1..=14 {
                 for seed in 0..12 {
                     let mut rng = StdRng::seed_from_u64(seed * 1000 + level as u64);
-                    let rule = rule_for_level(mode, level, &T, &mut rng);
-                    let board = Board::generate(&rule, level, w, h, &T, &mut rng);
+                    let rules = rules_for_level(mode, level, &T, &mut rng);
+                    let board = Board::generate(&rules, level, w, h, &T, &mut rng);
                     assert_eq!(board.slots().count(), n);
                     assert!(board.remaining() >= floor, "{mode:?} L{level} {w}x{h}");
                     for (_, s) in board.slots() {
-                        assert_eq!(s.cell.correct, rule.fits(&s.value));
+                        assert!(rules.list().contains(&s.rule), "{s:?}");
+                        assert_eq!(s.cell.correct, s.rule.fits(&s.value));
+                        let badge = rules.badged().then_some(s.rule);
+                        assert_eq!(s.cell.badge, badge, "{mode:?}");
                         assert_eq!(s.cell.label, s.value.label());
                         assert!(s.cell.label.chars().count() <= 9, "{}", s.cell.label);
                         if let Value::Expr(e) = &s.value {
@@ -291,9 +285,9 @@ fn equals_wrong_answers_tempt() {
     for level in 1..=12 {
         for seed in 0..30 {
             let mut rng = StdRng::seed_from_u64(seed);
-            let rule = rule_for_level(Mode::Equals, level, &T, &mut rng);
+            let rule = rule_for_level(RuleKind::Equals, level, &T, &mut rng);
             let Rule::Equals(t) = rule else { panic!() };
-            let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
+            let board = Board::generate(&Rules::One(rule), level, 6, 5, &T, &mut rng);
             for (_, s) in board.slots().filter(|(_, s)| !s.cell.correct) {
                 let Value::Expr(e) = &s.value else { panic!() };
                 let v = e.eval().unwrap();
@@ -329,9 +323,9 @@ fn factors_boards_show_different_factors() {
     for level in 1..=14 {
         for seed in 0..40 {
             let mut rng = StdRng::seed_from_u64(seed * 100 + u64::from(level));
-            let rule = rule_for_level(Mode::Factors, level, &T, &mut rng);
+            let rule = rule_for_level(RuleKind::Factors, level, &T, &mut rng);
             let Rule::FactorsOf(t) = rule else { panic!() };
-            let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
+            let board = Board::generate(&Rules::One(rule), level, 6, 5, &T, &mut rng);
             let times = right_answers(&board);
             assert!(times.len() >= 6, "{t}: {times:?}");
             // On a 6×5 board no factor repeats: 1 joins the deck when the
@@ -350,8 +344,8 @@ fn multiples_boards_show_different_multiples() {
     for level in 1..=14 {
         for seed in 0..40 {
             let mut rng = StdRng::seed_from_u64(seed * 100 + u64::from(level));
-            let rule = rule_for_level(Mode::Multiples, level, &T, &mut rng);
-            let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
+            let rule = rule_for_level(RuleKind::Multiples, level, &T, &mut rng);
+            let board = Board::generate(&Rules::One(rule), level, 6, 5, &T, &mut rng);
             let times = right_answers(&board);
             assert!(times.len() >= 6, "{rule:?}: {times:?}");
             assert!(times.values().all(|n| *n <= 1), "{rule:?}: {times:?}");
@@ -377,8 +371,12 @@ fn same_seed_same_game() {
             }
             trace.push(format!("{:?}{:?}", g.snarks(), g.warnings()));
         }
-        let labels: Vec<String> = g.board.slots().map(|(_, s)| s.cell.label.clone()).collect();
-        (*g.rule(), labels, trace)
+        let cells: Vec<(String, Option<Rule>)> = g
+            .board
+            .slots()
+            .map(|(_, s)| (s.cell.label.clone(), s.cell.badge))
+            .collect();
+        (g.rules().to_vec(), cells, trace)
     };
     assert_eq!(play(42), play(42));
     assert_ne!(play(42).1, play(43).1);
@@ -391,15 +389,17 @@ fn same_seed_same_game() {
 fn sample_boards() {
     let print = |mode: Mode, level: u32, seed: u64| {
         let mut rng = StdRng::seed_from_u64(seed);
-        let rule = rule_for_level(mode, level, &T, &mut rng);
-        let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
-        println!("level {level}: {}", rule.title());
+        let rules = rules_for_level(mode, level, &T, &mut rng);
+        let board = Board::generate(&rules, level, 6, 5, &T, &mut rng);
+        let titles: Vec<String> = rules.list().iter().map(Rule::title).collect();
+        println!("level {level}: {}", titles.join(" · "));
         for y in 0..board.h {
             let row: Vec<String> = (0..board.w)
                 .map(|x| {
                     let s = board.get(Pos { x, y }).unwrap();
                     let mark = if s.cell.correct { '*' } else { ' ' };
-                    format!("{:>9}{mark}", s.cell.label)
+                    let badge = s.cell.badge.map(|r| r.badge()).unwrap_or_default();
+                    format!("{badge:>4}{:>9}{mark}", s.cell.label)
                 })
                 .collect();
             println!("  {}", row.join(" "));
@@ -413,14 +413,20 @@ fn sample_boards() {
     for (i, level) in [1, 3, 6, 10].into_iter().enumerate() {
         print(Mode::Factors, level, 200 + i as u64);
     }
+    println!("Mixed, each cell after its badge");
+    for (i, level) in [1, 3, 5, 10].into_iter().enumerate() {
+        print(Mode::Mixed, level, 400 + i as u64);
+    }
     println!("Multiples tables, levels 1-10, one run per line");
     for seed in 0..8 {
         let mut rng = StdRng::seed_from_u64(300 + seed);
         let titles: Vec<String> = (1..=10)
-            .map(|l| match rule_for_level(Mode::Multiples, l, &T, &mut rng) {
-                Rule::MultiplesOf(n) => format!("{n:>2}"),
-                r => r.title(),
-            })
+            .map(
+                |l| match rule_for_level(RuleKind::Multiples, l, &T, &mut rng) {
+                    Rule::MultiplesOf(n) => format!("{n:>2}"),
+                    r => r.title(),
+                },
+            )
             .collect();
         println!("  {}", titles.join(" "));
     }
@@ -456,11 +462,11 @@ fn explanations_are_short() {
     for mode in Mode::ALL {
         for level in 1..=12 {
             let mut rng = StdRng::seed_from_u64(level as u64);
-            let rule = rule_for_level(mode, level, &T, &mut rng);
+            let rules = rules_for_level(mode, level, &T, &mut rng);
             for _ in 0..3 {
-                let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
+                let board = Board::generate(&rules, level, 6, 5, &T, &mut rng);
                 for (_, s) in board.slots().filter(|(_, s)| !s.cell.correct) {
-                    let text = rule.explain(&s.value);
+                    let text = rules::wrong_text(&s.rule, &s.value, s.cell.badge.is_some());
                     assert!(text.chars().count() <= 100, "{text}");
                 }
             }
@@ -545,6 +551,7 @@ fn wrong_eat_explains_and_costs_a_life() {
     };
     assert_eq!(text, Rule::Primes.explain(&s.value));
     assert_eq!(g.cell(p), Some(&s.cell), "the wrong value stays");
+    assert_eq!(s.cell.badge, None, "one rule, no badges");
     g.handle(Action::Continue);
     assert_eq!(g.phase(), &Phase::Playing);
 }
@@ -615,7 +622,8 @@ fn intermission_after_every_third_level() {
     run(&mut g, 6.1);
     assert_eq!(g.phase(), &Phase::LevelIntro);
     assert_eq!(g.level(), 4);
-    assert!(matches!(g.rule(), Rule::Equals(_)));
+    let kinds: Vec<RuleKind> = g.rules().iter().map(Rule::kind).collect();
+    assert_eq!(kinds, T.mixed_kinds(4), "level 4 deals its own kinds");
 
     // Continue skips it, and levels 4 and 5 go straight on.
     for level in 4..=6 {
@@ -1601,8 +1609,10 @@ fn bot_move(g: &Game, bot: Bot) -> Option<Dir> {
 
 /// Plays `ticks` frames of a seeded game with a scripted player that
 /// moves every `pace` frames, and returns a digest of the whole state
-/// after every frame: phase, level, score, lives, rule, every label, the
-/// Nommer, the Snarks, the warnings and the events.
+/// after every frame: phase, level, score, lives, every rule, every label
+/// with the badge it wears on a Mixed board, the Nommer, the Snarks, the
+/// warnings and the events. A board with one rule writes each line as it
+/// did before badges.
 fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     for i in 0..ticks {
@@ -1627,8 +1637,14 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
         }
         let labels: Vec<Option<String>> = grid_cells(g)
             .into_iter()
-            .map(|p| g.cell(p).map(|c| format!("{}{}", c.label, c.correct)))
+            .map(|p| {
+                g.cell(p).map(|c| {
+                    let badge = c.badge.map(|r| r.badge()).unwrap_or_default();
+                    format!("{}{}{badge}", c.label, c.correct)
+                })
+            })
             .collect();
+        let rules: Vec<String> = g.rules().iter().map(Rule::title).collect();
         let events = g.take_events();
         let line = format!(
             "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}\n",
@@ -1636,7 +1652,7 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
             g.level(),
             g.score(),
             g.lives(),
-            g.rule().title(),
+            rules.join(" · "),
             g.remaining(),
             labels,
             g.nommer(),
@@ -1660,7 +1676,12 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
     (Mode::Factors, 8, 11, 20, Bot::Dodge),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. Recorded when maze
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. The Mixed game was
+/// recorded again when Mixed boards took a badge on every cell, three or
+/// four kinds of rule a board instead of one rule a level; its digest now
+/// also sees each cell's badge and every rule on the board. The five games
+/// of one mode kept theirs, and so did every board-blind digest, the Mixed
+/// one included. The others were recorded when maze
 /// walls arrived from level 2: every game that starts past level 1 moved,
 /// since walls turn the bots and every Snark. The Multiples level 1 game
 /// kept its digest: level 1 has no walls, and on levels 2 and 3, which it
@@ -1670,7 +1691,7 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// they were recorded when the problem builders took over board
 /// generation.
 const DIGESTS: [u64; 6] = [
-    0xfb19_a93d_f4b7_e2dd,
+    0x24cc_8bd4_b46b_5917,
     0x2482_289c_be0b_1519,
     0x3be2_a05f_0e16_f2c7,
     0x6c7c_9129_3f2b_b64e,

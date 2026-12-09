@@ -2,13 +2,14 @@
                                    How to play
 
     You are the Nommer. The rule at the top says which numbers to eat.
-      MULTIPLES OF 7 → eat 14, 21 and 70, but not 15.
+      ×7 MULTIPLES OF 7 → eat 14, 21 and 70, but not 15.
 
     Walk onto a number and press Space to eat it.
       Right: you score points.
       Wrong: you lose a life, and a box shows you why.
     X: cross out a number you think is wrong.
     Eat every number that fits the rule to clear the level.
+    Mixed: each number wears a badge like ×7 or ÷36, and must fit its own.
 
     Snarks sneak in from the edges. A flashing mark shows where one is
     coming. If a Snark touches you, you lose a life. Keep away!
@@ -18,7 +19,6 @@
 
     Arrows, WASD or hjkl move   Space/Enter eat
     P pause   M sound on/off   Q back to the menu
-
 
 
                                   Enter got it!

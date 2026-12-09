@@ -21,7 +21,10 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+mod mixed;
 mod recipes;
+
+pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 
 pub use recipes::{
     EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS, PRIMES_BUILDERS, Recipes, Stage,
@@ -64,6 +67,7 @@ pub struct Tuning {
     pub hints: Hints,
     pub marks: Marks,
     pub walls: Walls,
+    pub mixed: Mixed,
     pub recipes: Recipes,
 }
 
@@ -708,6 +712,7 @@ impl Tuning {
             w.density_first <= w.density_max,
             "walls.density_first must not exceed walls.density_max",
         );
+        self.check_mixed(&mut bad);
         bad.extend(self.recipes.problems());
 
         // The formulas only run when the fields they divide or subtract by
@@ -744,6 +749,7 @@ impl Tuning {
                     &format!("primes_max below 2 at level {level}"),
                 );
                 self.check_tables(level, &mut bad);
+                self.check_badges(level, &mut bad);
                 let targets = self.factors_targets(level);
                 need(
                     &mut bad,
@@ -1000,6 +1006,83 @@ mod tests {
         fails(
             |t| t.factors.target_low_first = 500,
             "factors range is empty",
+        );
+    }
+
+    /// Mixed deals two kinds at first and four from level 5, and a Mixed
+    /// stage the game can't deal is named.
+    #[test]
+    fn mixed_stages_are_checked() {
+        use RuleKind::*;
+        let t = Tuning::default();
+        let counts: Vec<usize> = (1..=8).map(|l| t.mixed_kinds(l).len()).collect();
+        assert_eq!(counts, [2, 2, 3, 3, 4, 4, 4, 4]);
+        assert_eq!(t.mixed_kinds(99), RuleKind::ALL);
+
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(
+            |t| t.mixed.stages.clear(),
+            "mixed.stages must start at level 1",
+        );
+        fails(
+            |t| t.mixed.stages[0].from_level = 2,
+            "mixed.stages must start at level 1",
+        );
+        fails(
+            |t| t.mixed.stages[2].from_level = 3,
+            "mixed.stages must start at rising levels",
+        );
+        fails(
+            |t| t.mixed.stages[0].kinds = vec![Primes],
+            "deals 1 kinds, not 2 to 4",
+        );
+        fails(
+            |t| t.mixed.stages[2].kinds.push(Primes),
+            "deals 5 kinds, not 2 to 4",
+        );
+        fails(
+            |t| t.mixed.stages[1].kinds = vec![Factors, Factors],
+            "a kind is listed twice",
+        );
+        fails(
+            |t| t.mixed.badge_max = 100,
+            "mixed.badge_max must be at most 99",
+        );
+        // Too small for the Equals targets a level reaches, or for every
+        // table of a level.
+        fails(
+            |t| t.mixed.badge_max = 40,
+            "mixed.badge_max leaves Equals no number at level",
+        );
+        fails(
+            |t| {
+                t.mixed.stages[0].kinds = vec![Multiples, Primes];
+                t.mixed.badge_max = 1;
+                t.factors.fallback_target = 1;
+            },
+            "mixed.badge_max leaves Multiples no number at level 1",
+        );
+        // Every Factors target is a three-digit one: 100 alone.
+        let mut t = Tuning::default();
+        t.factors.target_low_first = 100;
+        t.factors.target_low_max = 100;
+        t.factors.target_high_first = 100;
+        let errs = t.validate().expect_err("no Factors target for a badge");
+        let want = |l: u32| format!("mixed.badge_max leaves Factors no number at level {l}");
+        assert_eq!(errs.first(), Some(&want(3)), "{errs:?}");
+        assert!(
+            errs.iter()
+                .all(|e| *e == want(3) || e.starts_with("mixed.badge_max leaves Factors")),
+            "{errs:?}"
+        );
+        fails(
+            |t| t.factors.fallback_target = 120,
+            "factors.fallback_target must not exceed mixed.badge_max",
         );
     }
 

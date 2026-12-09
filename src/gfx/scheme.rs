@@ -223,7 +223,9 @@ pub const GREEN_LEVELS: [[[u8; 3]; 4]; 3] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::Rule;
     use crate::game::SnarkKind;
+    use crate::gfx::badge;
     use crate::gfx::palette::{ColorDepth, Palette, Theme, luma, xterm_rgb};
     use crate::gfx::scene::{
         BOARD, GHOST, GRID_LINE, LABEL, LABEL_MARKED, MARK_GUESS, MARK_PROVEN, WALL,
@@ -240,6 +242,9 @@ mod tests {
     /// normal text), and of a crossed-out cell's dimmed label (AA).
     const MIN_LABEL_CONTRAST: f64 = 7.0;
     const MIN_MARKED_LABEL_CONTRAST: f64 = 4.5;
+    /// The least contrast of a Mixed board's text badges, small bold text
+    /// in a colour for each kind of rule (AA).
+    const MIN_BADGE_CONTRAST: f64 = 4.5;
     /// The green screen draws everything in one hue, so differences there
     /// are brightness alone and smaller. Its board as it always was, level
     /// 0, keeps 26 to the grey X and 4.1 to the dimmed labels; these hold
@@ -312,8 +317,8 @@ mod tests {
     }
 
     /// Everything drawn on the board, by palette index: every sprite
-    /// colour, which also colours the Snarks' entry warnings, and both
-    /// crosses.
+    /// colour, which also colours the Snarks' entry warnings, the prime
+    /// badge's P and both crosses.
     fn inks() -> Vec<(String, u8)> {
         let mut v = vec![("Nommer".to_string(), NOMMER_COLOR)];
         for kind in [
@@ -327,6 +332,7 @@ mod tests {
         v.push(("eye whites".into(), idx::WHITE));
         v.push(("pupils and mouths".into(), idx::BLACK));
         v.push(("red eyes and tongue".into(), idx::RED));
+        v.push(("prime P".into(), badge::color(&Rule::Primes)));
         v.push(("guess X".into(), MARK_GUESS));
         v.push(("proven X".into(), MARK_PROVEN));
         v
@@ -336,19 +342,31 @@ mod tests {
         delta_e: f64,
         label: f64,
         marked_label: f64,
+        badge: f64,
     }
 
     const COLOUR: Limits = Limits {
         delta_e: MIN_DELTA_E,
         label: MIN_LABEL_CONTRAST,
         marked_label: MIN_MARKED_LABEL_CONTRAST,
+        badge: MIN_BADGE_CONTRAST,
     };
 
     const GREEN: Limits = Limits {
         delta_e: MIN_GREEN_DELTA_E,
         label: MIN_LABEL_CONTRAST,
         marked_label: MIN_GREEN_MARKED_LABEL_CONTRAST,
+        badge: MIN_GREEN_MARKED_LABEL_CONTRAST,
     };
+
+    /// Each text badge's colour: the prime P is pixels, held to the
+    /// sprites' rule in [`inks`].
+    fn badge_inks() -> Vec<(String, u8)> {
+        [Rule::MultiplesOf(7), Rule::FactorsOf(36), Rule::Equals(12)]
+            .iter()
+            .map(|r| (format!("{} badge", r.badge()), badge::color(r)))
+            .collect()
+    }
 
     /// What would be hard to see on `board`, each ink's colour given by
     /// `ink`: one line per failure, empty when everything is clear.
@@ -360,10 +378,16 @@ mod tests {
                 bad.push(format!("{name}: ΔE {d:.1} < {}", limits.delta_e));
             }
         }
-        for (name, i, min) in [
-            ("labels", LABEL, limits.label),
-            ("dimmed labels", LABEL_MARKED, limits.marked_label),
-        ] {
+        let texts = [
+            ("labels".to_string(), LABEL, limits.label),
+            (
+                "dimmed labels".to_string(),
+                LABEL_MARKED,
+                limits.marked_label,
+            ),
+        ];
+        let badges = badge_inks().into_iter().map(|(n, i)| (n, i, limits.badge));
+        for (name, i, min) in texts.into_iter().chain(badges) {
             let c = contrast(board, ink(i));
             if c < min {
                 bad.push(format!("{name}: contrast {c:.2} < {min}"));

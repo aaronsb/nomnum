@@ -27,7 +27,7 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
         ]),
         Line::from(vec![
             t("  "),
-            Span::styled("MULTIPLES OF 7", st.title),
+            Span::styled("×7 MULTIPLES OF 7", st.title),
             t(" → eat 14, 21 and 70, but not 15."),
         ]),
         Line::raw(""),
@@ -49,6 +49,9 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
             t(": cross out a number you think is wrong."),
         ]),
         Line::from(t("Eat every number that fits the rule to clear the level.")),
+        Line::from(t(
+            "Mixed: each number wears a badge like ×7 or ÷36, and must fit its own.",
+        )),
         Line::raw(""),
         Line::from(vec![
             Span::styled("Snarks", st.bad),

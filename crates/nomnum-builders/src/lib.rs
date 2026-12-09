@@ -22,12 +22,15 @@ mod numbers;
 #[cfg(test)]
 mod tests;
 
-use nomnum_tuning::{Recipes, Stage, Tuning};
+use nomnum_tuning::{Recipes, RuleKind, Stage, Tuning};
 use rand::{Rng, RngExt};
 
 pub use dealer::Dealer;
 pub use equals::equals_target;
 pub use expr::{Expr, MAX_LABEL, Op};
+
+/// The PRIMES badge as text: P, as the board draws it in pixels.
+pub const PRIME_BADGE: char = 'P';
 
 /// A level's rule: what a cell must be to be eaten.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +49,27 @@ impl Rule {
             Rule::FactorsOf(t) => format!("FACTORS OF {t}"),
             Rule::Primes => "PRIMES".to_string(),
             Rule::Equals(t) => format!("EQUALS {t}"),
+        }
+    }
+
+    /// The rule's badge, as text: "×7", "÷36", "=12", and "P" for
+    /// PRIMES, whose badge on a board is a P drawn in pixels.
+    pub fn badge(&self) -> String {
+        match self {
+            Rule::MultiplesOf(n) => format!("×{n}"),
+            Rule::FactorsOf(t) => format!("÷{t}"),
+            Rule::Primes => PRIME_BADGE.to_string(),
+            Rule::Equals(t) => format!("={t}"),
+        }
+    }
+
+    /// The kind of rule it is.
+    pub fn kind(&self) -> RuleKind {
+        match self {
+            Rule::MultiplesOf(_) => RuleKind::Multiples,
+            Rule::FactorsOf(_) => RuleKind::Factors,
+            Rule::Primes => RuleKind::Primes,
+            Rule::Equals(_) => RuleKind::Equals,
         }
     }
 

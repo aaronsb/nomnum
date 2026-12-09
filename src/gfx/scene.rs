@@ -11,21 +11,28 @@
 //! bottom row holds the label as text. A crossed-out cell draws a small X
 //! in its sprite space, under any sprite, and its label dimmed. A maze
 //! wall thickens a grid line between two cells into a bright bar (see
-//! [`WALL_PX`]).
+//! [`WALL_PX`]). On a Mixed board each cell wears its rule's badge at the
+//! top of its right margin, clear of all of these (see [`super::badge`]).
 //!
 //! The board, its grid lines, its ghost and its walls take the colours of
 //! the scene's board scheme ([`super::scheme`]), one per level; everything
 //! else keeps its colour.
 
-use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier},
+    widgets::Widget,
+};
 
+use super::badge;
 use super::framebuffer::Framebuffer;
 use super::packer;
 use super::palette::{Palette, idx};
 use super::scheme;
 use super::sprites::{self, NommerFrame};
 use super::{CELL_COLS, CELL_ROWS};
-use crate::game::{Dir, Game, Mark, Motion, Pos, SnarkView, Warning};
+use crate::game::{Dir, Game, Mark, Motion, Pos, Rule, SnarkView, Warning};
 
 /// Pixels per grid cell.
 pub const CELL_PX_W: i32 = CELL_COLS as i32 * 2;
@@ -77,6 +84,9 @@ pub struct Scene {
     /// Row-major like `labels`: the faint ghost of a right answer eaten
     /// from each cell, if any. Only on cells with no label.
     pub ghosts: Vec<Option<String>>,
+    /// Row-major like `labels`: on a Mixed board, the rule each cell must
+    /// fit, drawn as its badge. Only on cells with a label.
+    pub badges: Vec<Option<Rule>>,
     /// Maze walls, each as a cell and the side it stands on,
     /// `Dir::Right` or `Dir::Down`.
     pub walls: Vec<(Pos, Dir)>,
@@ -106,6 +116,7 @@ impl Scene {
             labels: vec![None; grid_w as usize * grid_h as usize],
             marks: vec![None; grid_w as usize * grid_h as usize],
             ghosts: vec![None; grid_w as usize * grid_h as usize],
+            badges: vec![None; grid_w as usize * grid_h as usize],
             walls: Vec::new(),
             nommer: Motion {
                 from: home,
@@ -130,6 +141,7 @@ impl Scene {
                 if let Some(cell) = game.cell(Pos { x, y }) {
                     scene.set_label(x, y, Some(&cell.label));
                     scene.set_mark(x, y, game.mark(Pos { x, y }));
+                    scene.set_badge(x, y, cell.badge);
                 } else {
                     scene.set_ghost(x, y, game.ghost(Pos { x, y }));
                 }
@@ -171,6 +183,17 @@ impl Scene {
     pub fn set_ghost(&mut self, x: i32, y: i32, ghost: Option<&str>) {
         if let Some(i) = self.slot(x, y) {
             self.ghosts[i] = ghost.map(str::to_owned);
+        }
+    }
+
+    pub fn badge(&self, x: i32, y: i32) -> Option<Rule> {
+        self.slot(x, y).and_then(|i| self.badges[i])
+    }
+
+    /// Set or clear one cell's badge; ignored off the grid.
+    pub fn set_badge(&mut self, x: i32, y: i32, badge: Option<Rule>) {
+        if let Some(i) = self.slot(x, y) {
+            self.badges[i] = badge;
         }
     }
 
@@ -232,9 +255,24 @@ impl Scene {
                 if let Some(mark) = self.mark(gx, gy) {
                     draw_mark(&mut fb, gx, gy, mark);
                 }
+                if self.badge(gx, gy) == Some(Rule::Primes) {
+                    let ink = self.badge_ink(gx, gy, Rule::Primes);
+                    let (x, y) = badge::PRIME_AT;
+                    let p = badge::prime(ink);
+                    fb.blit(&p, gx * CELL_PX_W + x, gy * CELL_PX_H + y, true);
+                }
             }
         }
         fb
+    }
+
+    /// The colour of the badge on cell (gx, gy): its kind's, or dimmed
+    /// like the label on a crossed-out cell.
+    fn badge_ink(&self, gx: i32, gy: i32, rule: Rule) -> u8 {
+        match self.mark(gx, gy) {
+            Some(_) => LABEL_MARKED,
+            None => badge::color(&rule),
+        }
     }
 
     fn draw_sprites(&self, fb: &mut Framebuffer) {
@@ -337,7 +375,8 @@ fn draw_mark(fb: &mut Framebuffer, gx: i32, gy: i32, mark: Mark) {
 }
 
 /// Renders a [`Scene`]: pixels packed into sextants, then each label as
-/// text in its cell's bottom row wherever no sprite covers it.
+/// text in its cell's bottom row, and each text badge in its cell's right
+/// margin, wherever no sprite covers them.
 pub struct SceneWidget<'a> {
     pub scene: &'a Scene,
     /// The depth and theme; the board scheme comes from the scene.
@@ -356,37 +395,66 @@ impl Widget for SceneWidget<'_> {
         packer::pack(&fb, &palette, area, buf, Some(BOARD), self.smooth);
 
         let area = area.intersection(buf.area);
-        let bg = palette.color(BOARD);
+        let text = Text {
+            area,
+            fb: &fb,
+            base: &base,
+            bg: palette.color(BOARD),
+        };
         for gy in 0..scene.grid_h {
             for gx in 0..scene.grid_w {
-                let (label, fg, modifier) = match scene.label(gx as i32, gy as i32) {
-                    Some(label) => match scene.mark(gx as i32, gy as i32) {
+                let (x, y) = (gx as i32, gy as i32);
+                if let Some(rule) = scene.badge(x, y) {
+                    let fg = palette.color(scene.badge_ink(x, y, rule));
+                    for (col, row, ch) in badge::text_cells(&rule) {
+                        let at = (gx * CELL_COLS + col, gy * CELL_ROWS + row);
+                        text.put(buf, at, ch, fg, Modifier::BOLD);
+                    }
+                }
+                let (label, fg, modifier) = match scene.label(x, y) {
+                    Some(label) => match scene.mark(x, y) {
                         Some(_) => (label, palette.color(LABEL_MARKED), Modifier::empty()),
                         None => (label, palette.color(LABEL), Modifier::BOLD),
                     },
-                    None => match scene.ghost(gx as i32, gy as i32) {
+                    None => match scene.ghost(x, y) {
                         Some(ghost) => (ghost, palette.color(GHOST), Modifier::empty()),
                         None => continue,
                     },
                 };
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
                 for (col, ch) in label_columns(label) {
-                    let (cx, cy) = (gx * CELL_COLS + col, row);
-                    if cx >= area.width || cy >= area.height {
-                        continue;
-                    }
-                    let (ux, uy) = (cx as usize, cy as usize);
-                    if fb.cell(ux, uy, 0) != base.cell(ux, uy, 0) {
-                        continue; // a sprite is passing: pixels win
-                    }
-                    if let Some(cell) = buf.cell_mut((area.x + cx, area.y + cy)) {
-                        cell.set_char(ch);
-                        cell.fg = fg;
-                        cell.bg = bg;
-                        cell.modifier = modifier;
-                    }
+                    text.put(buf, (gx * CELL_COLS + col, row), ch, fg, modifier);
                 }
             }
+        }
+    }
+}
+
+/// Text on the board: labels and badges, on the board's colour.
+struct Text<'a> {
+    area: Rect,
+    /// The packed pixels with sprites, and without.
+    fb: &'a Framebuffer,
+    base: &'a Framebuffer,
+    bg: Color,
+}
+
+impl Text<'_> {
+    /// Writes `ch` at terminal cell `(cx, cy)` of the board, unless it
+    /// falls outside the area or a sprite is passing over it: pixels win.
+    fn put(&self, buf: &mut Buffer, (cx, cy): (u16, u16), ch: char, fg: Color, modifier: Modifier) {
+        if cx >= self.area.width || cy >= self.area.height {
+            return;
+        }
+        let (ux, uy) = (cx as usize, cy as usize);
+        if self.fb.cell(ux, uy, 0) != self.base.cell(ux, uy, 0) {
+            return;
+        }
+        if let Some(cell) = buf.cell_mut((self.area.x + cx, self.area.y + cy)) {
+            cell.set_char(ch);
+            cell.fg = fg;
+            cell.bg = self.bg;
+            cell.modifier = modifier;
         }
     }
 }

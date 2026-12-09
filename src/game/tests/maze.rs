@@ -138,7 +138,7 @@ fn walls_leave_the_cells_as_they_were() {
                 run(&mut g, 1.6);
                 g.handle(Action::Continue);
                 assert_eq!(g.level(), level);
-                boards.push((*g.rule(), cells(&g)));
+                boards.push((g.rules().to_vec(), cells(&g)));
             }
             boards
         };

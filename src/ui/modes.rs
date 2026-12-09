@@ -14,7 +14,7 @@ pub fn description(mode: Mode) -> &'static str {
         Mode::Factors => "Eat the numbers that divide the target exactly",
         Mode::Primes => "Eat the numbers with exactly two factors",
         Mode::Equals => "Find the sums that make the target",
-        Mode::Mixed => "A different rule every level",
+        Mode::Mixed => "Every number wears its own rule as a badge",
     }
 }
 
@@ -25,7 +25,7 @@ pub fn example(mode: Mode) -> &'static str {
         Mode::Factors => "FACTORS OF 36: 4, 9, 18",
         Mode::Primes => "PRIMES: 2, 13, 29",
         Mode::Equals => "EQUALS 12: 7+5, 3×4, 36÷3",
-        Mode::Mixed => "Multiples, factors, primes and equals, in turn",
+        Mode::Mixed => "×7 14 is right, ÷36 14 is wrong, P 13 is right",
     }
 }
 
