@@ -441,6 +441,13 @@ impl Palette {
             (ColorDepth::Ansi16, _) => None,
         }
     }
+
+    /// The play screen's background: the wallpaper's darker shade, so a
+    /// drop shadow has something to darken. Black in 16 colours, where no
+    /// grey is dim enough; there the shadows stay invisible on it.
+    pub fn backdrop(&self) -> Color {
+        self.wallpaper().map_or(Color::Black, |[dark, _]| dark)
+    }
 }
 
 pub fn rgb_color(c: [u8; 3]) -> Color {
@@ -550,6 +557,25 @@ mod tests {
         }
     }
 
+    /// The play backdrop is the wallpaper's darker shade; black in 16 colours.
+    #[test]
+    fn backdrop_per_depth_and_theme() {
+        let at = |d, t| Palette::new(d, t).backdrop();
+        let (c, g) = (Theme::Color, Theme::Green);
+        assert_eq!(at(ColorDepth::TrueColor, c), Color::Rgb(0x13, 0x13, 0x17));
+        assert_eq!(at(ColorDepth::TrueColor, g), Color::Rgb(0x04, 0x13, 0x08));
+        assert_eq!(
+            at(ColorDepth::Ansi256, c),
+            Color::Indexed(WALLPAPER_XTERM[0])
+        );
+        assert_eq!(
+            at(ColorDepth::Ansi256, g),
+            Color::Indexed(WALLPAPER_XTERM_GREEN[0])
+        );
+        assert_eq!(at(ColorDepth::Ansi16, c), Color::Black);
+        assert_eq!(at(ColorDepth::Ansi16, g), Color::Black);
+    }
+
     #[test]
     fn wallpaper_shades_are_darker_than_the_palette() {
         let darkest = (1..16).map(|i| luma(RGB[i])).min().unwrap();
@@ -568,6 +594,10 @@ mod tests {
                 assert!(matches!(c, Color::Indexed(232..=234)), "{theme:?}: {c:?}");
             }
             assert_eq!(Palette::new(ColorDepth::Ansi16, theme).wallpaper(), None);
+            assert_eq!(
+                Palette::new(ColorDepth::Ansi16, theme).backdrop(),
+                Color::Black
+            );
         }
     }
 

@@ -12,11 +12,12 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::bigtext::big_lines;
-use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup};
+use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup, shadow};
 use crate::game::{Effects, Game, GateBoxView, Mode, Phase, Rule};
 use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
 use crate::gfx::scheme;
@@ -225,6 +226,9 @@ pub fn render_parts(
         style: st,
     } = *parts;
     clear(area, buf, st);
+    // One dark surface under everything, so the shadows have something
+    // to darken; the border's clear pixels and the text rows inherit it.
+    buf.set_style(area, Style::new().bg(palette.backdrop()));
     let rects = play_rects(area, layout, frame.is_some());
     if let (Some(outer), Some(frame)) = (rects.frame, frame) {
         frame.render(outer, buf);
@@ -243,6 +247,13 @@ pub fn render_parts(
         None => legend::line(&info.rules, rects.rule.width.into(), palette, st),
     };
     centered_lines(rects.rule, buf, vec![rule_line]);
+    // The board's shadow falls on the border's gap, or on plain screen,
+    // but never on a line of text: those rows are kept clear, so at 80x24
+    // (no border) the strip under the board, which is the message line,
+    // is dropped and only the one beside it remains.
+    let text_rows = [rects.status, rects.rule, rects.message, rects.hints]
+        .map(|r| Rect::new(area.x, r.y, area.width, r.height));
+    shadow::cast_shadow_except(buf, rects.board, &text_rows);
     board.render(rects.board, buf);
     render_message(rects.message, buf, info, notice, st);
     let hints = hint_line(
@@ -1032,3 +1043,7 @@ mod tests {
         assert_snapshot("play_bordered", &text);
     }
 }
+
+#[cfg(test)]
+#[path = "play_shadow_tests.rs"]
+mod shadow_tests;

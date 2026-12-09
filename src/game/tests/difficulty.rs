@@ -288,9 +288,14 @@ fn a_hatch_waits_for_the_nommer_to_step_off() {
 fn a_hatch_waits_for_room_on_the_board() {
     let (mut g, wrong) = after_wrong_eat(Challenge::ExtraHard, 3, 4);
     let cap = T.max_snarks(3);
-    for i in 0..cap {
+    let spots: Vec<Pos> = cells(&g)
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|p| *p != wrong)
+        .collect();
+    for p in &spots[..cap] {
         g.warnings.push(Warning {
-            cell: at(i as i32, 0),
+            cell: *p,
             edge: Dir::Up,
             kind: SnarkKind::Drifter,
             remaining: 1e9,
@@ -303,6 +308,107 @@ fn a_hatch_waits_for_room_on_the_board() {
     g.warnings.pop();
     assert_eq!(until_hatched(&mut g, 0.1), Some(1.0 / 60.0));
     assert_eq!(g.snarks().len(), 1);
+}
+
+/// An armed cell whose time is up with the Nommer elsewhere, at level 3 on
+/// Extra hard: due now, with nothing in its way. Returns the game and cell.
+fn due_hatch() -> (Game, Pos) {
+    let (mut g, wrong) = after_wrong_eat(Challenge::ExtraHard, 3, 4);
+    put_nommer(&mut g, beside(wrong));
+    g.hatches[0].started = true;
+    g.hatches[0].secs = -1.0;
+    assert!(g.hatches[0].due());
+    (g, wrong)
+}
+
+/// A Snark of `kind` standing on `cell`, not yet stepping.
+fn snark_on(cell: Pos, kind: SnarkKind) -> Snark {
+    Snark::enter(kind, cell, Dir::Up, 9.0, &T, &mut StdRng::seed_from_u64(1))
+}
+
+/// A due hatch holds as the game stands, and goes the moment `lift` clears
+/// what holds it.
+fn waits_then_hatches(mut g: Game, wrong: Pos, lift: impl FnOnce(&mut Game)) {
+    g.tick_hatches(0.0);
+    assert_eq!(g.hatches.len(), 1, "it should wait");
+    assert!(g.cell(wrong).is_some(), "the wrong number stays");
+    lift(&mut g);
+    g.tick_hatches(0.0);
+    assert!(g.hatches.is_empty(), "it should hatch once free");
+    assert_eq!(g.snarks.last().map(|s| s.pos), Some(wrong));
+    assert_eq!(g.snarks.iter().filter(|s| s.pos == wrong).count(), 1);
+}
+
+/// While the Nommer is moving into the armed cell it is not off it: the
+/// hatch waits, and comes when the Nommer is clear of it.
+#[test]
+fn a_hatch_waits_while_the_nommer_moves_into_the_cell() {
+    let (mut g, wrong) = due_hatch();
+    g.nommer = Motion {
+        from: beside(wrong),
+        to: wrong,
+        progress: 0.5,
+    };
+    waits_then_hatches(g, wrong, |g| put_nommer(g, beside(wrong)));
+}
+
+/// A Snark standing on the armed cell keeps the hatch waiting.
+#[test]
+fn a_hatch_waits_while_a_snark_stands_on_the_cell() {
+    let (mut g, wrong) = due_hatch();
+    g.snarks.push(snark_on(wrong, SnarkKind::Drifter));
+    waits_then_hatches(g, wrong, |g| g.snarks.clear());
+}
+
+/// An entry warning pending on the armed cell keeps the hatch waiting, so
+/// a hatched Snark and an entering one never share a cell.
+#[test]
+fn a_hatch_waits_while_a_warning_is_pending_on_the_cell() {
+    let (mut g, wrong) = due_hatch();
+    g.warnings.push(Warning {
+        cell: wrong,
+        edge: Dir::Up,
+        kind: SnarkKind::Drifter,
+        remaining: 1e9,
+    });
+    waits_then_hatches(g, wrong, |g| g.warnings.clear());
+}
+
+/// The cap counts Snarks on the board as well as entering ones: a full
+/// board of live Snarks with no warning holds a due hatch, and so does one
+/// short of full with a warning making up the last place.
+#[test]
+fn the_cap_counts_live_snarks_and_warnings() {
+    let cap = T.max_snarks(3);
+    let (mut g, wrong) = due_hatch();
+    let spots: Vec<Pos> = cells(&g)
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|p| *p != wrong)
+        .collect();
+    for p in &spots[..cap] {
+        g.snarks.push(snark_on(*p, SnarkKind::Drifter));
+    }
+    assert!(g.warnings.is_empty());
+    waits_then_hatches(g, wrong, |g| {
+        g.snarks.pop();
+    });
+
+    let (mut g, _) = due_hatch();
+    for p in &spots[..cap - 1] {
+        g.snarks.push(snark_on(*p, SnarkKind::Drifter));
+    }
+    g.warnings.push(Warning {
+        cell: spots[cap],
+        edge: Dir::Up,
+        kind: SnarkKind::Drifter,
+        remaining: 1e9,
+    });
+    g.tick_hatches(0.0);
+    assert_eq!(g.hatches.len(), 1);
+    g.warnings.clear();
+    g.tick_hatches(0.0);
+    assert!(g.hatches.is_empty());
 }
 
 /// Clearing the level calls every pending hatch off.
