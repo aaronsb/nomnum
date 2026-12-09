@@ -394,7 +394,7 @@ fn the_cap_counts_live_snarks_and_warnings() {
         g.snarks.pop();
     });
 
-    let (mut g, wrong) = due_hatch();
+    let (mut g, _) = due_hatch();
     for p in &spots[..cap - 1] {
         g.snarks.push(snark_on(*p, SnarkKind::Drifter));
     }
