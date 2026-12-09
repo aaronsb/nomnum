@@ -60,6 +60,8 @@ pub struct Scene {
     /// Hint mode: which way the Nommer's eyes look; `None` is ahead. Shown
     /// only while it rests.
     pub gaze: Option<Dir>,
+    /// The Nommer's walk frame while its legs are out; `None` when tucked.
+    pub legs: Option<u8>,
     pub snarks: Vec<SnarkView>,
     pub warnings: Vec<Warning>,
     /// Seconds since launch: warning flashes and idle blinks.
@@ -82,6 +84,7 @@ impl Scene {
             },
             chomping: false,
             gaze: None,
+            legs: None,
             snarks: Vec::new(),
             warnings: Vec::new(),
             time: 0.0,
@@ -102,6 +105,7 @@ impl Scene {
         scene.nommer = game.nommer();
         scene.chomping = game.nommer_chomping();
         scene.gaze = game.nommer_gaze();
+        scene.legs = game.nommer_legs();
         scene.snarks = game.snarks();
         scene.warnings = game.warnings();
         scene.time = time;
@@ -194,9 +198,15 @@ impl Scene {
             fb.blit(sprites::snark(s.kind, s.frame), x, y, at_rest(s.motion));
         }
         let (x, y) = sprite_pos(self.nommer);
-        let rest = at_rest(self.nommer);
+        // The Nommer rests once it has stopped and tucked its legs away:
+        // only then do its edges smooth and its eyes follow the gaze.
+        let rest = at_rest(self.nommer) && self.legs.is_none();
         let gaze = self.gaze.filter(|_| rest);
         fb.blit(sprites::nommer(self.nommer_frame(), gaze), x, y, rest);
+        if let Some(frame) = self.legs {
+            let legs = sprites::nommer_legs(frame);
+            fb.blit(legs, x, y + sprites::SPRITE_H as i32, false);
+        }
     }
 }
 
@@ -750,6 +760,52 @@ pub(crate) mod tests {
         let fb = s.draw();
         let centre = (MARK_AT.0 + MARK_SIZE / 2, MARK_AT.1 + MARK_SIZE / 2);
         assert_eq!(fb.get(centre.0, centre.1), Some(sprites::NOMMER_COLOR));
+    }
+
+    /// Legs hang one terminal row below the face, over the label, which
+    /// they hide where they cover it. While they are out the Nommer is not
+    /// at rest: no smoothing, no gaze. Tucked, the cell draws as before.
+    #[test]
+    fn legs_hang_below_the_face() {
+        let mut s = Scene::new(1, 1);
+        s.set_label(0, 0, Some("13"));
+        (s.time, s.gaze) = (0.5, Some(Dir::Left));
+        let tucked = s.draw();
+        let (x0, y0) = SPRITE_REST;
+        let leg_row = y0 + sprites::SPRITE_H as i32;
+        for frame in 0..2u8 {
+            s.legs = Some(frame);
+            let fb = s.draw();
+            let legs = sprites::nommer_legs(frame);
+            for ly in 0..sprites::LEGS_H {
+                for lx in 0..legs.w {
+                    let (x, y) = (x0 + lx as i32, leg_row + ly as i32);
+                    let want = match legs.px[ly * legs.w + lx] {
+                        sprites::TRANSPARENT => BOARD,
+                        c => c,
+                    };
+                    assert_eq!(fb.get(x, y), Some(want), "frame {frame} ({x}, {y})");
+                }
+            }
+            // The legs fill the label row, the cell's last terminal row.
+            assert_eq!(leg_row + sprites::LEGS_H as i32, CELL_PX_H);
+            // The face looks ahead with its legs out.
+            s.gaze = None;
+            let ahead = s.draw();
+            s.gaze = Some(Dir::Left);
+            assert_eq!(s.draw(), ahead, "frame {frame}: no gaze while walking");
+            let buf = render(&s);
+            assert_eq!(mosaics(&buf), [], "frame {frame}: no smoothing");
+            // Mid-stride the "13" shows between the feet; passing, the feet
+            // stand on both its columns and hide it.
+            let shown = row_text(&buf, 3, 0, 10).contains("13");
+            assert_eq!(shown, frame == 0, "frame {frame}");
+        }
+        s.legs = None;
+        assert_eq!(s.draw(), tucked);
+        let buf = render(&s);
+        assert_eq!(row_text(&buf, 3, 4, 6), "13");
+        assert_eq!(mosaics(&buf).len(), 4, "smooth again at rest");
     }
 
     /// Eyes, mouths and feet are never smoothed: at rest, every smoothed

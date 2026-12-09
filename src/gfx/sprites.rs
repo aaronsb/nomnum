@@ -133,6 +133,24 @@ const NOMMER_ART: [[&str; SPRITE_H]; 4] = [
     ],
 ];
 
+/// Rows of the Nommer's walking legs, drawn under its face while it walks:
+/// one terminal row when it rests in a cell, over the label.
+pub const LEGS_H: usize = 3;
+
+#[rustfmt::skip]
+const LEGS_ART: [[&str; LEGS_H]; 2] = [
+    [ // stride: feet apart
+        r"...#....#...",
+        r"..#......#..",
+        r".##......##.",
+    ],
+    [ // passing: feet under the body
+        r"....#..#....",
+        r"....#..#....",
+        r"...##..##...",
+    ],
+];
+
 /// A rectangle of sprite pixels: x, y, width, height.
 pub type Region = (usize, usize, usize, usize);
 
@@ -322,6 +340,9 @@ pub fn look(ahead: &Sprite, eyes: &[Region], dir: Dir) -> Sprite {
     s
 }
 
+static LEGS: LazyLock<[Sprite; 2]> =
+    LazyLock::new(|| LEGS_ART.map(|art| Sprite::parse(&art, NOMMER_COLOR)));
+
 static SNARKS: LazyLock<[[Sprite; 2]; 4]> = LazyLock::new(|| {
     std::array::from_fn(|k| {
         let color = snark_color(SNARK_KINDS[k]);
@@ -333,6 +354,12 @@ static SNARKS: LazyLock<[[Sprite; 2]; 4]> = LazyLock::new(|| {
 pub fn nommer(frame: NommerFrame, gaze: Option<Dir>) -> &'static Sprite {
     let g = GAZES.iter().position(|g| *g == gaze).unwrap_or(0);
     &NOMMER[frame as usize][g]
+}
+
+/// The Nommer's legs for walk frame `frame`, 0 or 1 (odd values read as
+/// 1), to draw just under its face.
+pub fn nommer_legs(frame: u8) -> &'static Sprite {
+    &LEGS[(frame & 1) as usize]
 }
 
 /// A Snark's walk frame; `frame` is 0 or 1 (odd values read as 1).

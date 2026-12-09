@@ -386,6 +386,9 @@ pub struct Timings {
     pub nommer_move_secs: f32,
     /// Seconds the chomp animation lasts after an eat.
     pub chomp_secs: f32,
+    /// Seconds the Nommer's legs stay out after it stops, before they
+    /// tuck away.
+    pub legs_linger_secs: f32,
     /// Seconds the level intro shows before play starts by itself.
     pub level_intro_secs: f32,
     /// Seconds the level-clear pause lasts.
@@ -403,6 +406,7 @@ impl Default for Timings {
         Timings {
             nommer_move_secs: 0.1,
             chomp_secs: 0.2,
+            legs_linger_secs: 0.3,
             level_intro_secs: 2.5,
             level_clear_secs: 1.5,
             intermission_secs: 6.0,

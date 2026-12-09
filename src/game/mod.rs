@@ -232,6 +232,8 @@ pub struct Game {
     nommer: Motion,
     nommer_secs: f32,
     chomp_secs: f32,
+    /// Walking legs: out while the Nommer moves and for a moment after.
+    legs: Legs,
     /// The cell of a wrong eat, crossed out when its box is closed.
     proven: Option<Pos>,
     gaze: Gaze,
@@ -279,6 +281,7 @@ impl Game {
             nommer: still(Pos::default()),
             nommer_secs: 0.0,
             chomp_secs: 0.0,
+            legs: Legs::default(),
             proven: None,
             gaze,
             snarks: Vec::new(),
@@ -406,6 +409,11 @@ impl Game {
     pub fn nommer_chomping(&self) -> bool {
         self.chomp_secs > 0.0
     }
+    /// The Nommer's walk frame, 0 or 1, while its legs are out: from a
+    /// move until a moment after it stops. `None` when they are tucked.
+    pub fn nommer_legs(&self) -> Option<u8> {
+        self.legs.out.then_some(self.legs.stride)
+    }
     /// Hint mode: which way the Nommer's eyes look, toward the nearest
     /// right answer within reach once it has stood still for a while.
     /// `None` is straight ahead; always `None` with hints off.
@@ -443,6 +451,7 @@ impl Game {
         self.nommer = still(centre);
         self.nommer_secs = 0.0;
         self.chomp_secs = 0.0;
+        self.legs = Legs::default();
         self.gaze.restart(&self.cfg.tuning);
         self.snarks.clear();
         self.warnings.clear();
@@ -495,6 +504,7 @@ impl Game {
             progress: 0.0,
         };
         self.nommer_secs = 0.0;
+        self.legs.step();
         self.events.push(GameEvent::Moved);
         if let Some(kind) = self.snarks.iter().find(|s| s.pos == to).map(|s| s.kind) {
             self.caught(kind);
@@ -563,6 +573,10 @@ impl Game {
             self.nommer_secs += dt;
             let slide = self.cfg.tuning.timings.nommer_move_secs;
             self.nommer.progress = (self.nommer_secs / slide).min(1.0);
+        }
+        if self.nommer.progress >= 1.0 {
+            self.legs
+                .linger(dt, self.cfg.tuning.timings.legs_linger_secs);
         }
         self.chomp_secs = (self.chomp_secs - dt).max(0.0);
 
@@ -712,6 +726,33 @@ impl Game {
         });
         self.spawns_this_level += 1;
         self.events.push(GameEvent::SnarkWarning);
+    }
+}
+
+/// The Nommer's walking legs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Legs {
+    out: bool,
+    /// Walk frame, flipped on each move.
+    stride: u8,
+    /// Seconds stood still with the legs out.
+    rest_secs: f32,
+}
+
+impl Legs {
+    /// A move: legs out, the other foot forward.
+    fn step(&mut self) {
+        self.out = true;
+        self.stride ^= 1;
+        self.rest_secs = 0.0;
+    }
+
+    /// `dt` seconds standing still: tuck the legs away after `linger`.
+    fn linger(&mut self, dt: f32, linger: f32) {
+        if self.out {
+            self.rest_secs += dt;
+            self.out = self.rest_secs < linger;
+        }
     }
 }
 

@@ -1174,6 +1174,95 @@ fn a_marked_right_answer_can_still_draw_the_gaze() {
     assert_eq!(g.nommer_gaze(), Some(Dir::Right));
 }
 
+// ---- legs ----
+
+/// The default leg linger, `Timings::legs_linger_secs`, in seconds.
+const LINGER: f32 = 0.3;
+
+#[test]
+fn legs_come_out_while_moving_then_tuck_away() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    assert_eq!(g.nommer_legs(), None, "tucked at the start");
+    g.handle(Action::Move(Dir::Right));
+    let frame = g.nommer_legs();
+    assert!(frame.is_some(), "out as soon as it moves");
+    run(&mut g, 0.05);
+    assert_eq!(g.nommer_legs(), frame, "mid-slide");
+    // The slide ends at 0.1 s; the legs linger 0.3 s after that.
+    run(&mut g, 0.05 + LINGER - 0.05);
+    assert_eq!(g.nommer_legs(), frame, "still lingering");
+    run(&mut g, 0.1);
+    assert_eq!(g.nommer_legs(), None, "tucked away");
+}
+
+#[test]
+fn a_move_during_the_linger_keeps_the_legs_out() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    g.handle(Action::Move(Dir::Right));
+    let first = g.nommer_legs().unwrap();
+    run(&mut g, 0.1 + LINGER - 0.1);
+    g.handle(Action::Move(Dir::Left));
+    let second = g.nommer_legs().unwrap();
+    assert_ne!(first, second, "the other foot forward");
+    run(&mut g, 0.1 + LINGER - 0.05);
+    assert_eq!(g.nommer_legs(), Some(second), "the linger restarted");
+    run(&mut g, 0.1);
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn a_blocked_move_puts_no_legs_out() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    put_nommer(&mut g, Pos { x: 5, y: 2 });
+    g.handle(Action::Move(Dir::Right));
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn legs_freeze_outside_playing() {
+    let mut g = playing(Mode::Primes, 1, 2);
+    g.handle(Action::Move(Dir::Down));
+    run(&mut g, 0.2);
+    let frame = g.nommer_legs();
+    g.handle(Action::TogglePause);
+    run(&mut g, 5.0);
+    assert_eq!(g.nommer_legs(), frame);
+    g.handle(Action::TogglePause);
+    run(&mut g, LINGER);
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn eating_leaves_the_legs_alone() {
+    // Onto the right 7 at (3, 2), legs out: eating keeps them out.
+    let mut g = mark_game(1);
+    g.handle(Action::Move(Dir::Right));
+    run(&mut g, 0.15);
+    let frame = g.nommer_legs();
+    assert!(frame.is_some());
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::Moved, GameEvent::CorrectEat]);
+    assert_eq!(g.nommer_legs(), frame);
+    // And once tucked, eating does not bring them out.
+    run(&mut g, LINGER);
+    assert_eq!(g.nommer_legs(), None);
+    put_nommer(&mut g, Pos { x: 3, y: 3 });
+    g.board
+        .set(Pos { x: 3, y: 3 }, Slot::new(&Rule::Primes, Value::Num(11)));
+    g.handle(Action::Eat);
+    assert_eq!(g.nommer_legs(), None);
+}
+
+#[test]
+fn a_new_level_starts_with_legs_tucked() {
+    let mut g = playing(Mode::Factors, 2, 8);
+    g.handle(Action::Move(Dir::Up));
+    eat_all_correct(&mut g);
+    run(&mut g, 1.6);
+    assert_eq!(g.phase(), &Phase::LevelIntro);
+    assert_eq!(g.nommer_legs(), None);
+}
+
 // ---- determinism ----
 
 /// FNV-1a over bytes: a digest that stays the same across Rust versions,

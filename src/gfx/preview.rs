@@ -195,6 +195,26 @@ fn preview() {
         s.chomping = chomp;
         show_scene(name, &s, &palette);
     }
+    // Walking legs on two labelled cells: mid-walk in each leg frame, just
+    // stopped with the legs still out, and at rest with them tucked.
+    let walking = Motion {
+        from: Pos { x: 0, y: 0 },
+        to: Pos { x: 1, y: 0 },
+        progress: 0.5,
+    };
+    for (name, motion, legs) in [
+        ("legs_walk0", walking, Some(0)),
+        ("legs_walk1", walking, Some(1)),
+        ("legs_stopped", still(1, 0), Some(1)),
+        ("legs_rest", still(1, 0), None),
+    ] {
+        let mut s = Scene::new(2, 1);
+        s.set_label(0, 0, Some("21"));
+        s.set_label(1, 0, Some("13"));
+        (s.time, s.nommer, s.legs) = (0.5, motion, legs);
+        show_scene(name, &s, &palette);
+    }
+
     // Hint mode: the Nommer at rest on a labelled cell, looking ahead and
     // each way, then blinking while it looks up.
     for (name, gaze, t) in [
