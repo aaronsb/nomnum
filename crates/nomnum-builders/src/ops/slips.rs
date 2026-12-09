@@ -4,7 +4,7 @@
 use rand::Rng;
 use rand::seq::SliceRandom;
 
-use super::{Ctx, build, candidates, forms, only, op_of};
+use super::{Ctx, adjust, adjusted, build, candidates, forms, op_of, right, shaped, two_step};
 use crate::equals::{self, carries};
 use crate::expr::{Expr, Op};
 use crate::{Builder, weighted_order};
@@ -33,6 +33,14 @@ pub(crate) enum Slip {
     Carry,
     /// The dividend over another divisor: `42÷6` for 6.
     WrongFact,
+    /// A two-step cell with what it adds or takes away off by one:
+    /// `(2×3)+5` for 10.
+    Adjust,
+    /// A two-step cell with the opposite sign: `(3×4)+2` for 10.
+    Sign,
+    /// A two-step cell whose fact is one step along a table: `(2×4)+4`
+    /// for 10, `(35÷5)−2` for 4.
+    Step,
 }
 
 /// A wrong answer for `t` in the shape of `b`'s right ones, by one of the
@@ -56,11 +64,19 @@ pub(crate) fn distractor_with_slip<R: Rng + ?Sized>(
         return None;
     }
     let o = &ctx.tuning.operations;
-    let weights = [
-        (Slip::NearMiss, o.near_miss),
-        (Slip::Carry, o.carry_slip),
-        (Slip::WrongFact, o.wrong_fact),
-    ];
+    let weights = if two_step(b) {
+        [
+            (Slip::Adjust, o.adjust_slip),
+            (Slip::Sign, o.sign_slip),
+            (Slip::Step, o.step_slip),
+        ]
+    } else {
+        [
+            (Slip::NearMiss, o.near_miss),
+            (Slip::Carry, o.carry_slip),
+            (Slip::WrongFact, o.wrong_fact),
+        ]
+    };
     weighted_order(&weights, rng)
         .into_iter()
         .filter(|slip| weights.iter().any(|(w, n)| w == slip && *n > 0))
@@ -83,12 +99,45 @@ fn slip_once<R: Rng + ?Sized>(
     let op = ctx.op;
     let found = |e: Expr| {
         let ok = equals::wrong(&e, t)
-            && only(&e, op)
+            && shaped(&e, op)
             && e.eval().is_some_and(|v| near(v, t))
             && in_shape(b, &e, ctx);
         ok.then_some(e)
     };
     match slip {
+        // A two-step cell's slips start from one of its right answers for
+        // `t`, any that has a slip in shape.
+        Slip::Adjust | Slip::Sign | Slip::Step => {
+            if !two_step(b) {
+                return None;
+            }
+            let mut rights: Vec<Expr> = forms(b)
+                .iter()
+                .flat_map(|form| candidates(b, form, t, ctx))
+                .filter(|e| right(e, op, t))
+                .collect();
+            rights.shuffle(rng);
+            rights.into_iter().find_map(|e| {
+                let (x, y, sign, c) = adjusted(&e, op)?;
+                let flip = if sign == Op::Add { Op::Sub } else { Op::Add };
+                let mut slipped: Vec<Expr> = match slip {
+                    Slip::Adjust => {
+                        vec![adjust(x, op, y, sign, c - 1), adjust(x, op, y, sign, c + 1)]
+                    }
+                    Slip::Sign => vec![adjust(x, op, y, flip, c)],
+                    // A dividend a divisor out, or either factor one up or
+                    // down: a step along the other's table.
+                    _ if op == Op::Div => {
+                        [x - y, x + y].map(|x| adjust(x, op, y, sign, c)).to_vec()
+                    }
+                    _ => [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                        .map(|(x, y)| adjust(x, op, y, sign, c))
+                        .to_vec(),
+                };
+                slipped.shuffle(rng);
+                slipped.into_iter().find_map(found)
+            })
+        }
         Slip::NearMiss => {
             if let Some((Expr::Bin(_, x, y), _)) = build(b, t, ctx, rng)
                 && let (Expr::Num(x), Expr::Num(y)) = (*x, *y)

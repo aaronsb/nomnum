@@ -2,7 +2,8 @@
 //!
 //! Evaluation is exact whole-number arithmetic: no floats, no negative
 //! intermediate results, ÷ and ½ only when they come out even. The label
-//! uses `− × ÷ ² ½` and brackets only where precedence needs them.
+//! uses `− × ÷ ² ½` and brackets only where precedence needs them, or
+//! where a builder asks to keep them with [`Expr::group`]: `(2×3)+4`.
 
 use std::fmt;
 
@@ -61,6 +62,9 @@ pub enum Expr {
     Square(Box<Expr>),
     /// `½ of a`.
     Half(Box<Expr>),
+    /// `(a)`: brackets kept for reading, even where precedence does not
+    /// need them, as in `(2×3)+4`. Worth what `a` is worth.
+    Group(Box<Expr>),
 }
 
 impl Expr {
@@ -85,6 +89,11 @@ impl Expr {
         Expr::Half(Box::new(a))
     }
 
+    /// `a` in brackets that its label always shows.
+    pub fn group(a: Expr) -> Expr {
+        Expr::Group(Box::new(a))
+    }
+
     /// The exact value, or `None` if any step is negative, inexact or
     /// overflows.
     pub fn eval(&self) -> Option<i64> {
@@ -99,6 +108,7 @@ impl Expr {
                 let a = a.eval()?;
                 (a % 2 == 0).then_some(a / 2)
             }
+            Expr::Group(a) => a.eval(),
         }
     }
 
@@ -146,7 +156,7 @@ impl Expr {
                 a.walk(f);
                 b.walk(f);
             }
-            Expr::Square(a) | Expr::Half(a) => a.walk(f),
+            Expr::Square(a) | Expr::Half(a) | Expr::Group(a) => a.walk(f),
         }
     }
 
@@ -160,7 +170,7 @@ impl Expr {
                 out.extend(a.nodes());
                 out.extend(b.nodes());
             }
-            Expr::Square(a) | Expr::Half(a) => out.extend(a.nodes()),
+            Expr::Square(a) | Expr::Half(a) | Expr::Group(a) => out.extend(a.nodes()),
         }
         out
     }
@@ -186,16 +196,18 @@ impl Expr {
                 }
                 Expr::Square(a) => Expr::square(go(a, target, next, with)),
                 Expr::Half(a) => Expr::half(go(a, target, next, with)),
+                Expr::Group(a) => Expr::group(go(a, target, next, with)),
             }
         }
         go(self, index, &mut 0, with)
     }
 
     /// How tightly the node holds together when written out: a number or
-    /// a square needs no brackets, `½ of` always does inside anything.
+    /// a square or a group (already in brackets) needs none, `½ of`
+    /// always does inside anything.
     fn precedence(&self) -> u8 {
         match self {
-            Expr::Num(_) | Expr::Square(_) => 3,
+            Expr::Num(_) | Expr::Square(_) | Expr::Group(_) => 3,
             Expr::Bin(op, _, _) => op.precedence(),
             Expr::Half(_) => 0,
         }
@@ -236,6 +248,7 @@ impl fmt::Display for Expr {
                 write!(f, "½ of ")?;
                 bracket(f, a, !matches!(**a, Expr::Num(_)))
             }
+            Expr::Group(a) => write!(f, "({a})"),
         }
     }
 }

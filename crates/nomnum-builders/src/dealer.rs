@@ -20,12 +20,18 @@ const FRESH_TRIES: usize = 8;
 /// Bare-number right answers come from a deck: every distinct one is
 /// dealt before any repeats, so a Factors board shows 2, 3, 4, 6, 8, 9,
 /// 12 and 18 for 36, not 2, 3, 2, 6, 3. Labels already on the board are
-/// avoided where there is a choice.
+/// avoided where there is a choice, except a plain × or ÷ fact once the
+/// board shows `operations.variety` different right answers: a level-1
+/// target has two to four plain facts, and avoiding every repeat would
+/// fill the rest of the board with two-step cells (`(2×3)+4`), which are
+/// meant to be the lighter part of it.
 pub struct Dealer<'a> {
     ask: Ask<'a>,
     builders: Vec<(Builder, u32)>,
     deck: Option<Deck>,
     used: HashSet<String>,
+    /// The different right answers on the board.
+    right: HashSet<String>,
 }
 
 /// Bare-number right answers and how often each has been dealt.
@@ -105,6 +111,7 @@ impl<'a> Dealer<'a> {
             builders,
             deck,
             used: HashSet::new(),
+            right: HashSet::new(),
         }
     }
 
@@ -133,7 +140,24 @@ impl<'a> Dealer<'a> {
         if let (Some(deck), Value::Num(x)) = (self.deck.as_mut(), v) {
             *deck.dealt.entry(*x).or_insert(0) += 1;
         }
+        if self.ask.rule.fits(v) {
+            self.right.insert(v.label());
+        }
         self.used.insert(v.label());
+    }
+
+    /// Whether `v`, already on the board, may be dealt again: a plain
+    /// right × or ÷ fact (`2×5`, not `(2×3)+4`) once the board shows
+    /// `operations.variety` different right answers.
+    fn may_repeat(&self, v: &Value) -> bool {
+        let Rule::Using(op @ (Op::Mul | Op::Div), _) = *self.ask.rule else {
+            return false;
+        };
+        let Value::Expr(e) = v else {
+            return false;
+        };
+        let enough = self.right.len() >= self.ask.tuning.operations.variety as usize;
+        enough && self.ask.rule.fits(v) && ops::adjusted(e, op).is_none()
     }
 
     /// The next cell: a right answer if `correct`, else a tempting wrong
@@ -147,7 +171,7 @@ impl<'a> Dealer<'a> {
         let v = dealt.unwrap_or_else(|| {
             let mut v = self.build(correct, rng);
             for _ in 1..FRESH_TRIES {
-                if !self.used.contains(&v.label()) {
+                if !self.used.contains(&v.label()) || self.may_repeat(&v) {
                     break;
                 }
                 v = self.build(correct, rng);

@@ -126,10 +126,15 @@ fn the_bot_clears_walled_levels() {
     }
 }
 
-/// The bot keeps clear of Snarks: it is caught at most half as often as
-/// the same bot that never dodges, and seldom steps next to one. On
-/// boards without gates: a shut gate hems the bot in as it does a human
-/// and narrows the gap between dodging and not.
+/// The bot keeps clear of Snarks: it is caught at most three-quarters as
+/// often as the same bot that never dodges, and seldom steps next to one.
+/// On boards without gates: a shut gate hems the bot in as it does a
+/// human and narrows the gap between dodging and not. The bound once
+/// read half, which these ten games met exactly (12 catches to 24) by the
+/// luck of their boards; over 30 and 60 such games the careful bot was
+/// caught 49 to 74 and 93 to 144 times, about two-thirds as often, and
+/// the × and ÷ boards' two-step cells moved two of the ten games to 13
+/// to 23.
 #[test]
 fn the_bot_avoids_snarks_most_of_the_time() {
     let careful = Demo::default();
@@ -163,7 +168,7 @@ fn the_bot_avoids_snarks_most_of_the_time() {
         "caught {catches} times, {near} of {moves} moves near a Snark; never dodging, caught {careless_catches} times"
     );
     assert!(
-        catches * 2 <= careless_catches,
+        catches * 4 <= careless_catches * 3,
         "{catches} vs {careless_catches}"
     );
     assert!(

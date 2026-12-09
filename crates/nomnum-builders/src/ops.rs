@@ -1,7 +1,9 @@
 //! Operation builders: the cells of the operation modes (Addition,
 //! Subtraction, Multiplication, Division), where every expression uses
 //! one operation only, and wrong ones that tempt with that same
-//! operation.
+//! operation. Multiplication and Division also have a two-step cell, a
+//! table fact in brackets with a little added or taken away after it:
+//! `(2×3)+4`, `(30÷5)−2`.
 //!
 //! A builder serves one operation. The new ones here make their shape
 //! with numbers the level's recipe stage allows (its tables and
@@ -11,7 +13,9 @@
 //! slip that keeps the operation and the builder's shape: a number off by
 //! one or two, a dividend a divisor out (a neighbouring fact), a carry
 //! slip (a sum ten over) or borrow slip (a difference ten under), or a
-//! dividend over another table.
+//! dividend over another table. A two-step cell's wrong answers slip in
+//! the second step or the fact: the number added off by one, the
+//! opposite sign, or the fact one step along its table.
 
 use std::collections::HashSet;
 
@@ -32,7 +36,7 @@ pub(crate) use slips::distractor_with_slip;
 
 /// The operation each builder serves in an operation mode, with the
 /// names of its forms; reused Equals builders keep their own forms.
-const OPS: [(Builder, Op, &[&str]); 15] = [
+const OPS: [(Builder, Op, &[&str]); 17] = [
     (Builder::AddFacts, Op::Add, &["fact"]),
     (Builder::MakeTen, Op::Add, &[]),
     (Builder::NearDoubles, Op::Add, &[]),
@@ -48,7 +52,15 @@ const OPS: [(Builder, Op, &[&str]); 15] = [
     (Builder::DivideTable, Op::Div, &["fact"]),
     (Builder::DivisionFact, Op::Div, &[]),
     (Builder::DivideBig, Op::Div, &["fact"]),
+    (Builder::TimesAdjust, Op::Mul, &["plus", "minus"]),
+    (Builder::DivideAdjust, Op::Div, &["plus", "minus"]),
 ];
+
+/// Whether `b` writes two-step cells, a table fact in brackets and then
+/// a little added or taken away: `(2×3)+4`.
+pub(crate) fn two_step(b: Builder) -> bool {
+    matches!(b, Builder::TimesAdjust | Builder::DivideAdjust)
+}
 
 /// The operation an operation mode of `kind` uses; `None` for the other
 /// kinds.
@@ -97,21 +109,51 @@ pub(crate) fn stages(op: Op, tuning: &Tuning) -> &[Stage] {
     }
 }
 
-/// Whether every operation in `e` is `op`, with no square or half.
+/// Whether every operation in `e` is `op`, with no square, half or
+/// kept brackets.
 pub(crate) fn only(e: &Expr, op: Op) -> bool {
     let mut ok = true;
     e.walk(&mut |n| match n {
         Expr::Num(_) => {}
         Expr::Bin(o, _, _) => ok &= *o == op,
-        Expr::Square(_) | Expr::Half(_) => ok = false,
+        Expr::Square(_) | Expr::Half(_) | Expr::Group(_) => ok = false,
     });
     ok
 }
 
+/// The parts of a two-step cell `(a○b)±c` of `op`: `a`, `b`, the sign
+/// (+ or −) and `c`; `None` for any other shape.
+pub(crate) fn adjusted(e: &Expr, op: Op) -> Option<(i64, i64, Op, i64)> {
+    let Expr::Bin(sign @ (Op::Add | Op::Sub), fact, c) = e else {
+        return None;
+    };
+    let (Expr::Group(fact), Expr::Num(c)) = (&**fact, &**c) else {
+        return None;
+    };
+    match &**fact {
+        Expr::Bin(o, a, b) if *o == op => match (&**a, &**b) {
+            (Expr::Num(a), Expr::Num(b)) => Some((*a, *b, *sign, *c)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The two-step cell `(a○b)±c`, its fact in brackets kept for reading.
+pub(crate) fn adjust(a: i64, op: Op, b: i64, sign: Op, c: i64) -> Expr {
+    Expr::bin(sign, Expr::group(Expr::pair(a, op, b)), Expr::num(c))
+}
+
+/// Whether `e` has an operation mode's shape for `op`: `op` alone, or a
+/// two-step cell of `op` and one + or −.
+pub(crate) fn shaped(e: &Expr, op: Op) -> bool {
+    only(e, op) || adjusted(e, op).is_some()
+}
+
 /// A right answer for `t`: a tidy expression that fits a cell, worth
-/// exactly `t`, using `op` alone.
-fn right(e: &Expr, op: Op, t: i64) -> bool {
-    equals::right(e, t) && only(e, op)
+/// exactly `t`, in the mode's shape.
+pub(crate) fn right(e: &Expr, op: Op, t: i64) -> bool {
+    equals::right(e, t) && shaped(e, op)
 }
 
 /// What a builder works from: the operation, the level's stage, its
@@ -151,6 +193,11 @@ impl<'a> Ctx<'a> {
     /// The most a table is multiplied by at this stage.
     fn times_max(&self) -> i64 {
         i64::from(self.stage.map_or(10, |s| s.times_max))
+    }
+
+    /// The most a two-step cell adds or takes away at this stage.
+    fn adjust_max(&self) -> i64 {
+        i64::from(self.stage.map_or(9, |s| s.adjust_max))
     }
 }
 
@@ -256,6 +303,26 @@ fn candidates(b: Builder, form: &str, t: i64, ctx: &Ctx) -> Vec<Expr> {
                 out.push(Expr::pair(t * d, Div, d));
             }
         }
+        // (2×3)+4, (3×4)−2, (30÷5)+4: a table fact of the stage, then 1 to
+        // `adjust_max` added ("plus") or taken away ("minus").
+        (Builder::TimesAdjust | Builder::DivideAdjust, _) => {
+            let sign = if form == "plus" { Add } else { Sub };
+            for n in ctx.tables() {
+                for m in 2..=ctx.times_max() {
+                    let (facts, v) = if b == Builder::TimesAdjust {
+                        (vec![(n, Mul, m), (m, Mul, n)], n * m)
+                    } else {
+                        (vec![(n * m, Div, n)], m)
+                    };
+                    let c = if sign == Add { t - v } else { v - t };
+                    if (1..=ctx.adjust_max()).contains(&c) {
+                        for (x, op, y) in facts {
+                            out.push(adjust(x, op, y, sign, c));
+                        }
+                    }
+                }
+            }
+        }
         _ => {}
     }
     let mut seen = HashSet::new();
@@ -294,7 +361,9 @@ pub(crate) fn reaches(b: Builder, t: i64, ctx: &Ctx) -> bool {
 }
 
 /// How many different right answers the stage's builders write for `t`,
-/// or `None` if the stage's heaviest builders do not all reach it.
+/// or `None` if the stage's heaviest one-step builders do not all reach
+/// it. The two-step builders add variety but never decide which targets
+/// a stage draws: a board of `12×12` has no two-step cell that fits.
 pub(crate) fn variety(t: i64, ctx: &Ctx) -> Option<usize> {
     let builders: Vec<(Builder, u32)> = ctx
         .stage?
@@ -302,9 +371,9 @@ pub(crate) fn variety(t: i64, ctx: &Ctx) -> Option<usize> {
         .iter()
         .filter_map(|(name, w)| Some((Builder::from_name(name)?, *w)))
         .collect();
-    let top = builders.iter().map(|(_, w)| *w).max().unwrap_or(0);
-    if !builders
-        .iter()
+    let one_step = || builders.iter().filter(|(b, _)| !two_step(*b));
+    let top = one_step().map(|(_, w)| *w).max().unwrap_or(0);
+    if !one_step()
         .filter(|(_, w)| *w == top)
         .all(|(b, _)| reaches(*b, t, ctx))
     {
@@ -326,11 +395,13 @@ pub(crate) fn variety(t: i64, ctx: &Ctx) -> Option<usize> {
 /// A target for the operation mode of `op` at `level`: for Addition,
 /// Subtraction and Division drawn from the stage's answers, for
 /// Multiplication a table drawn by weight times 2 to `times_max`. It is
-/// redrawn up to eight times for one that the stage's heaviest builders
-/// all reach, and the first with at least `operations.variety` different
-/// right answers among the stage's builders stands. Failing that, the
-/// first reached with at least two stands, which drops only the boards of
-/// one label (`2×2`, `7×7`). Taking the first that suffices, not the
+/// redrawn up to eight times for one that the stage's heaviest one-step
+/// builders all reach, and the first with at least `operations.variety`
+/// different right answers among the stage's builders stands. Failing
+/// that, the first reached with at least two stands. With the two-step
+/// cells nearly every Multiplication and Division target has five, so
+/// the first draw stands: `2×2` has `(2×3)−2`, `(3×3)−5` and more
+/// besides. Taking the first that suffices, not the
 /// best, keeps the draw close to its weights: the most varied target is a
 /// highly composite one, and always taking it would pile every
 /// small-table board onto 20, 30 and 40. So an Addition board for 28,

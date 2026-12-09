@@ -12,8 +12,8 @@
           One operation
           Addition         Only +: add to make the target
           Subtraction      Only −: take away to make the target
-          Multiplication   Only ×: multiply to make the target
-          Division         Only ÷: divide to make the target
+          Multiplication   Multiply to make the target, some then + or −
+          Division         Divide to make the target, some then + or −
 
                            EQUALS 12: 7+5, 3×4, 36÷3
 

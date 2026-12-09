@@ -38,7 +38,7 @@ pub use gates::{
 pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 
 pub use recipes::{
-    ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MAX_TABLE,
+    ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MAX_ADJUST, MAX_TABLE,
     MULTIPLES_BUILDERS, MULTIPLICATION_BUILDERS, PRIMES_BUILDERS, Recipes, SUBTRACTION_BUILDERS,
     Stage,
 };
@@ -354,8 +354,10 @@ impl Default for Equals {
 /// The operation modes (Addition, Subtraction, Multiplication,
 /// Division): weights of the slips their wrong answers are built from.
 /// Every slip keeps the board's one operation and lands near the target;
-/// one that can't apply to a builder passes to the others. Their recipes
-/// are in [`Recipes`].
+/// one that can't apply to a builder passes to the others. A
+/// times-then-adjust cell (`(2×3)+4`, `(30÷5)−2`) has slips of its own:
+/// `adjust_slip`, `sign_slip` and `step_slip`. Their recipes are in
+/// [`Recipes`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Operations {
@@ -373,14 +375,21 @@ pub struct Operations {
     /// A right answer's dividend over another divisor, a wrong division
     /// fact: `42÷6` for 6.
     pub wrong_fact: u32,
+    /// A times-then-adjust cell with the number added or taken away off
+    /// by one: `(2×3)+5` for 10.
+    pub adjust_slip: u32,
+    /// A times-then-adjust cell with the opposite sign: `(3×4)+2` for 10
+    /// (it is `(3×4)−2`).
+    pub sign_slip: u32,
+    /// A times-then-adjust cell whose fact is one step along its table:
+    /// `(2×4)+4` for 10 (it is `(2×3)+4`), `(35÷5)−2` for 4.
+    pub step_slip: u32,
     /// Fewest different right answers a target should have among its
     /// stage's builders. A target with fewer is redrawn a few times (the
     /// first draw with enough stands); failing that, the first with at
     /// least two stands, which drops only the one-label boards such as
-    /// 2×2. A Multiplication target has at most four right answers
-    /// before level 8 (a table fact has two ways round, and a product
-    /// has two factor pairs of a table and a number to 10 at most), so
-    /// those stages settle for the second rule.
+    /// `2×2`. With times-then-adjust cells nearly every Multiplication
+    /// and Division target has five or more.
     pub variety: u32,
 }
 
@@ -390,6 +399,9 @@ impl Default for Operations {
             near_miss: 4,
             carry_slip: 2,
             wrong_fact: 3,
+            adjust_slip: 3,
+            sign_slip: 2,
+            step_slip: 3,
             variety: 5,
         }
     }
@@ -724,6 +736,12 @@ impl Tuning {
             &mut bad,
             o.near_miss > 0,
             "operations.near_miss must be above 0: every builder can make one",
+        );
+        need(
+            &mut bad,
+            o.adjust_slip + o.sign_slip + o.step_slip > 0,
+            "operations.adjust_slip, sign_slip and step_slip can't all be 0: \
+             times-then-adjust cells need a wrong answer",
         );
 
         let k = &self.snarks;
@@ -1586,6 +1604,35 @@ mod tests {
         );
         fails(|t| t.recipes.division[1].from_level = 1, "rising levels");
         fails(|t| t.operations.near_miss = 0, "operations.near_miss");
+        fails(
+            |t| {
+                t.operations.adjust_slip = 0;
+                t.operations.sign_slip = 0;
+                t.operations.step_slip = 0;
+            },
+            "operations.adjust_slip, sign_slip and step_slip can't all be 0",
+        );
+        // One of them is enough.
+        let mut t = Tuning::default();
+        t.operations.adjust_slip = 0;
+        t.operations.step_slip = 0;
+        assert_eq!(t.validate(), Ok(()));
+        fails(
+            |t| t.recipes.multiplication[0].adjust_max = 0,
+            "recipes.multiplication from level 1: adjust_max must be from 1 to 20",
+        );
+        fails(
+            |t| t.recipes.division[3].adjust_max = 21,
+            "recipes.division from level 8: adjust_max must be from 1 to 20",
+        );
+        fails(
+            |t| {
+                t.recipes.division[0]
+                    .builders
+                    .insert("times_adjust".to_string(), 1);
+            },
+            "unknown builder \"times_adjust\"",
+        );
         // One builder is enough: a times-table board is all ×.
         let mut t = Tuning::default();
         t.recipes.addition[0]
@@ -1641,6 +1688,38 @@ mod tests {
         // Small sums first: level 1 asks for 8 to 14.
         let first = Recipes::stage(&t.recipes.addition, 1).unwrap();
         assert_eq!(first.answers, Some(Span::new(8, 14)));
+    }
+
+    /// The times-then-adjust cells (`(2×3)+4`) grow with the level in
+    /// Multiplication and Division: their builder's share of the stage's
+    /// weight rises from level 1, where it is light (a fifth at most), to
+    /// level 5, and from there holds at a quarter to a third; what they
+    /// add or take away grows from 9 to 20 and never shrinks. The plain
+    /// facts stay the core: they always weigh more.
+    #[test]
+    fn two_step_weight_grows_by_level() {
+        let t = Tuning::default();
+        for (stages, name) in [
+            (&t.recipes.multiplication, "times_adjust"),
+            (&t.recipes.division, "divide_adjust"),
+        ] {
+            let share = |level| {
+                let s = Recipes::stage(stages, level).unwrap();
+                let all: u32 = s.builders.values().sum();
+                f64::from(s.builders[name]) / f64::from(all)
+            };
+            let most = |level| Recipes::stage(stages, level).unwrap().adjust_max;
+            assert!(share(1) <= 0.2, "{name}: {}", share(1));
+            assert!(share(1) < share(3) && share(3) < share(5), "{name}");
+            for level in 5..=20 {
+                let s = share(level);
+                assert!((0.25..=0.35).contains(&s), "{name} level {level}: {s}");
+            }
+            for level in 1..20 {
+                assert!(most(level + 1) >= most(level), "{name} level {level}");
+            }
+            assert_eq!((most(1), most(20)), (9, MAX_ADJUST));
+        }
     }
 
     #[test]
