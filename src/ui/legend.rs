@@ -106,6 +106,7 @@ fn badge_style(rule: &Rule, palette: &Palette, st: &UiStyle) -> ratatui::style::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nomnum_tuning::Tuning;
     use unicode_width::UnicodeWidthStr;
 
     /// The widest rules each kind can have with the default tuning: the
@@ -136,18 +137,37 @@ mod tests {
         );
     }
 
-    /// Two, three and four kinds, at their widest, fit the 60-column rule
-    /// line of an 80-column screen, and so the screen; three still fit in
-    /// full and four drop the numbers their badges show.
+    /// Every two, three and four kinds a tuning could deal, each at its
+    /// widest, fit the 60-column rule line of an 80-column screen, and so
+    /// the screen. The kinds the default tuning deals (two, three, then
+    /// four) still fit in full below four kinds, and four drop the numbers
+    /// their badges show.
     #[test]
     fn every_legend_fits_eighty_columns() {
-        for k in 2..=4 {
-            let rules = &WIDEST[4 - k..];
+        let fits = |rules: &[Rule]| {
             let t = text(rules, LINE_AT_80);
-            assert!(t.width() <= LINE_AT_80, "{k} kinds: {t:?}");
+            assert!(t.width() <= LINE_AT_80, "{rules:?}: {t:?}");
             assert_eq!(t.chars().count(), t.width(), "one column a character");
+            t
+        };
+        for mask in 0..16_usize {
+            let rules: Vec<Rule> = (0..4)
+                .filter(|i| mask >> i & 1 == 1)
+                .map(|i| WIDEST[i])
+                .collect();
+            if (2..=4).contains(&rules.len()) {
+                fits(&rules);
+            }
+        }
+        for stage in &Tuning::default().mixed.stages {
+            let rules: Vec<Rule> = stage
+                .kinds
+                .iter()
+                .map(|k| *WIDEST.iter().find(|r| r.kind() == *k).unwrap())
+                .collect();
+            let t = fits(&rules);
             let full = rules.iter().all(|r| t.contains(&r.title()));
-            assert_eq!(full, k < 4, "{k} kinds: {t:?}");
+            assert_eq!(full, rules.len() < 4, "{:?}: {t:?}", stage.kinds);
         }
         assert_eq!(
             text(&WIDEST, LINE_AT_80),
