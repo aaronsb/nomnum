@@ -4,7 +4,22 @@
 //! `app` code against. Keep their names and signatures; add private
 //! submodules and fields freely.
 
+#![allow(dead_code)]
+
+mod board;
+mod rules;
+mod snark;
+#[cfg(test)]
+mod tests;
+
 use std::time::Duration;
+
+use rand::rngs::StdRng;
+use rand::seq::IndexedRandom;
+use rand::{RngExt, SeedableRng};
+
+use board::Board;
+use snark::Snark;
 
 /// Which kind of rule the levels draw from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -76,7 +91,12 @@ pub enum Rule {
 impl Rule {
     /// The rule line shown above the board, e.g. "MULTIPLES OF 7".
     pub fn title(&self) -> String {
-        todo!("game: Rule::title")
+        match self {
+            Rule::MultiplesOf(n) => format!("MULTIPLES OF {n}"),
+            Rule::FactorsOf(t) => format!("FACTORS OF {t}"),
+            Rule::Primes => "PRIMES".to_string(),
+            Rule::Equals(t) => format!("EQUALS {t}"),
+        }
     }
 }
 
@@ -170,50 +190,158 @@ pub struct GameConfig {
     pub grid_h: u16,
 }
 
+/// Seconds the Nommer takes to slide one cell.
+const NOMMER_MOVE_SECS: f32 = 0.1;
+/// Seconds the chomp animation lasts after an eat.
+const CHOMP_SECS: f32 = 0.2;
+const INTRO_SECS: f32 = 2.5;
+const CLEAR_SECS: f32 = 1.5;
+const INTERMISSION_SECS: f32 = 6.0;
+/// Seconds between an entry warning and its Snark stepping in.
+const WARNING_SECS: f32 = 1.5;
+const START_LIVES: u8 = 3;
+const MAX_LIVES: u8 = 6;
+const POINTS_PER_LIFE: u64 = 1000;
+
 /// The whole game state.
 pub struct Game {
     cfg: GameConfig,
+    rng: StdRng,
+    phase: Phase,
+    /// Seconds spent in a timed phase (LevelIntro, LevelClear, Intermission).
+    phase_secs: f32,
+    level: u32,
+    score: u64,
+    lives: u8,
+    /// Score at which the next extra life is due.
+    next_life_at: u64,
+    rule: Rule,
+    board: Board,
+    nommer: Motion,
+    nommer_secs: f32,
+    chomp_secs: f32,
+    snarks: Vec<Snark>,
+    warnings: Vec<Warning>,
+    /// Seconds until the next spawn attempt.
+    spawn_secs: f32,
+    spawns_this_level: u32,
+    events: Vec<GameEvent>,
 }
 
 impl Game {
     pub fn new(cfg: GameConfig) -> Self {
-        let _ = cfg;
-        todo!("game: Game::new")
+        let cfg = GameConfig {
+            start_level: cfg.start_level.max(1),
+            grid_w: cfg.grid_w.max(1),
+            grid_h: cfg.grid_h.max(1),
+            ..cfg
+        };
+        let mut rng = StdRng::seed_from_u64(cfg.seed);
+        let level = cfg.start_level;
+        let rule = Rule::for_level(cfg.mode, level, &mut rng);
+        let board = Board::generate(
+            &rule,
+            level,
+            i32::from(cfg.grid_w),
+            i32::from(cfg.grid_h),
+            &mut rng,
+        );
+        let mut game = Game {
+            cfg,
+            rng,
+            phase: Phase::LevelIntro,
+            phase_secs: 0.0,
+            level,
+            score: 0,
+            lives: START_LIVES,
+            next_life_at: POINTS_PER_LIFE,
+            rule,
+            board,
+            nommer: still(Pos::default()),
+            nommer_secs: 0.0,
+            chomp_secs: 0.0,
+            snarks: Vec::new(),
+            warnings: Vec::new(),
+            spawn_secs: 0.0,
+            spawns_this_level: 0,
+            events: Vec::new(),
+        };
+        game.reset_level_state();
+        game
     }
 
     pub fn handle(&mut self, action: Action) {
-        let _ = action;
-        todo!("game: Game::handle")
+        match (action, &self.phase) {
+            (Action::Move(dir), Phase::Playing) => self.move_nommer(dir),
+            (Action::Eat, Phase::Playing) => self.eat(),
+            (Action::TogglePause, Phase::Playing) => self.phase = Phase::Paused,
+            (Action::TogglePause, Phase::Paused) => self.phase = Phase::Playing,
+            (Action::Continue, Phase::LevelIntro) => self.phase = Phase::Playing,
+            (Action::Continue, Phase::Explaining(_)) => {
+                if self.lives == 0 {
+                    self.phase = Phase::GameOver;
+                    self.events.push(GameEvent::GameOver);
+                } else {
+                    self.phase = Phase::Playing;
+                }
+            }
+            (Action::Continue, Phase::Intermission) => self.next_level(),
+            _ => {}
+        }
     }
 
     /// Advance by `dt`. The app calls this with fixed 1/60 s steps.
     pub fn tick(&mut self, dt: Duration) {
-        let _ = dt;
-        todo!("game: Game::tick")
+        let dt = dt.as_secs_f32();
+        match self.phase {
+            Phase::Playing => self.tick_playing(dt),
+            Phase::LevelIntro => {
+                if self.timed_phase_done(dt, INTRO_SECS) {
+                    self.phase = Phase::Playing;
+                }
+            }
+            Phase::LevelClear => {
+                if self.timed_phase_done(dt, CLEAR_SECS) {
+                    if self.level.is_multiple_of(3) {
+                        self.phase = Phase::Intermission;
+                        self.phase_secs = 0.0;
+                        self.events.push(GameEvent::Intermission);
+                    } else {
+                        self.next_level();
+                    }
+                }
+            }
+            Phase::Intermission => {
+                if self.timed_phase_done(dt, INTERMISSION_SECS) {
+                    self.next_level();
+                }
+            }
+            Phase::Paused | Phase::Explaining(_) | Phase::GameOver => {}
+        }
     }
 
     /// Events since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<GameEvent> {
-        todo!("game: Game::take_events")
+        std::mem::take(&mut self.events)
     }
 
     pub fn phase(&self) -> &Phase {
-        todo!("game: Game::phase")
+        &self.phase
     }
     pub fn rule(&self) -> &Rule {
-        todo!("game: Game::rule")
+        &self.rule
     }
     pub fn mode(&self) -> Mode {
         self.cfg.mode
     }
     pub fn level(&self) -> u32 {
-        todo!("game: Game::level")
+        self.level
     }
     pub fn score(&self) -> u64 {
-        todo!("game: Game::score")
+        self.score
     }
     pub fn lives(&self) -> u8 {
-        todo!("game: Game::lives")
+        self.lives
     }
     /// (width, height) in cells.
     pub fn grid_size(&self) -> (u16, u16) {
@@ -221,24 +349,279 @@ impl Game {
     }
     /// The value at `pos`, or `None` if eaten or off the board.
     pub fn cell(&self, pos: Pos) -> Option<&Cell> {
-        let _ = pos;
-        todo!("game: Game::cell")
+        self.board.get(pos).map(|s| &s.cell)
     }
     /// Correct cells still on the board.
     pub fn remaining(&self) -> usize {
-        todo!("game: Game::remaining")
+        self.board.remaining()
     }
     pub fn nommer(&self) -> Motion {
-        todo!("game: Game::nommer")
+        self.nommer
     }
     /// True for about 200 ms after an eat, for the chomp animation.
     pub fn nommer_chomping(&self) -> bool {
-        todo!("game: Game::nommer_chomping")
+        self.chomp_secs > 0.0
     }
     pub fn snarks(&self) -> Vec<SnarkView> {
-        todo!("game: Game::snarks")
+        self.snarks.iter().map(Snark::view).collect()
     }
     pub fn warnings(&self) -> Vec<Warning> {
-        todo!("game: Game::warnings")
+        self.warnings.clone()
+    }
+
+    /// The cell the Nommer is on (or moving into).
+    fn nommer_pos(&self) -> Pos {
+        self.nommer.to
+    }
+
+    /// Adds `dt` to the phase clock; true once it reaches `limit`.
+    fn timed_phase_done(&mut self, dt: f32, limit: f32) -> bool {
+        self.phase_secs += dt;
+        self.phase_secs >= limit
+    }
+
+    /// Puts the Nommer in the centre, clears Snarks, restarts the spawn
+    /// clock and shows the level intro.
+    fn reset_level_state(&mut self) {
+        let centre = Pos {
+            x: self.board.w / 2,
+            y: self.board.h / 2,
+        };
+        self.nommer = still(centre);
+        self.nommer_secs = 0.0;
+        self.chomp_secs = 0.0;
+        self.snarks.clear();
+        self.warnings.clear();
+        self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+        self.spawns_this_level = 0;
+        self.phase = Phase::LevelIntro;
+        self.phase_secs = 0.0;
+    }
+
+    fn next_level(&mut self) {
+        self.level += 1;
+        let mut rule = Rule::for_level(self.cfg.mode, self.level, &mut self.rng);
+        // Avoid the same rule twice running when there is a choice.
+        for _ in 0..4 {
+            if rule != self.rule {
+                break;
+            }
+            rule = Rule::for_level(self.cfg.mode, self.level, &mut self.rng);
+        }
+        self.board = Board::generate(&rule, self.level, self.board.w, self.board.h, &mut self.rng);
+        self.rule = rule;
+        self.reset_level_state();
+    }
+
+    fn add_score(&mut self, points: u64) {
+        self.score += points;
+        while self.score >= self.next_life_at {
+            self.next_life_at += POINTS_PER_LIFE;
+            if self.lives < MAX_LIVES {
+                self.lives += 1;
+                self.events.push(GameEvent::ExtraLife);
+            }
+        }
+    }
+
+    fn move_nommer(&mut self, dir: Dir) {
+        let from = self.nommer_pos();
+        let to = from.step(dir);
+        if !self.board.in_bounds(to) {
+            return;
+        }
+        self.nommer = Motion {
+            from,
+            to,
+            progress: 0.0,
+        };
+        self.nommer_secs = 0.0;
+        self.events.push(GameEvent::Moved);
+        if let Some(kind) = self.snarks.iter().find(|s| s.pos == to).map(|s| s.kind) {
+            self.caught(kind);
+        }
+    }
+
+    fn eat(&mut self) {
+        let pos = self.nommer_pos();
+        let Some(slot) = self.board.get(pos) else {
+            return;
+        };
+        self.chomp_secs = CHOMP_SECS;
+        if slot.cell.correct {
+            self.board.take(pos);
+            self.events.push(GameEvent::CorrectEat);
+            self.add_score(5 * u64::from(self.level));
+            if self.board.remaining() == 0 {
+                self.level_clear();
+            }
+        } else {
+            let text = self.rule.explain(&slot.value);
+            self.lives = self.lives.saturating_sub(1);
+            self.events.push(GameEvent::WrongEat);
+            self.phase = Phase::Explaining(text);
+        }
+    }
+
+    fn level_clear(&mut self) {
+        self.phase = Phase::LevelClear;
+        self.phase_secs = 0.0;
+        self.events.push(GameEvent::LevelClear);
+        self.add_score(25 * u64::from(self.level));
+    }
+
+    fn caught(&mut self, kind: SnarkKind) {
+        self.lives = self.lives.saturating_sub(1);
+        self.events.push(GameEvent::Caught);
+        self.snarks.clear();
+        self.warnings.clear();
+        self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+        self.phase = Phase::Explaining(rules::caught_text(kind));
+    }
+
+    fn tick_playing(&mut self, dt: f32) {
+        if self.nommer.progress < 1.0 {
+            self.nommer_secs += dt;
+            self.nommer.progress = (self.nommer_secs / NOMMER_MOVE_SECS).min(1.0);
+        }
+        self.chomp_secs = (self.chomp_secs - dt).max(0.0);
+
+        if self.tick_warnings(dt) || self.tick_snarks(dt) {
+            return;
+        }
+
+        self.spawn_secs -= dt;
+        if self.spawn_secs <= 0.0 {
+            self.try_spawn();
+            self.spawn_secs = rules::jittered_gap(self.level, &mut self.rng);
+        }
+    }
+
+    /// Counts warnings down and lets due Snarks in. True if play stopped.
+    fn tick_warnings(&mut self, dt: f32) -> bool {
+        for w in &mut self.warnings {
+            w.remaining -= dt;
+        }
+        let (due, waiting): (Vec<Warning>, Vec<Warning>) =
+            self.warnings.iter().partition(|w| w.remaining <= 0.0);
+        self.warnings = waiting;
+        let base_step = rules::step_secs(self.level);
+        for w in due {
+            let snark = Snark::enter(w.kind, w.cell, w.edge, base_step, &mut self.rng);
+            self.snarks.push(snark);
+            if w.cell == self.nommer_pos() {
+                self.caught(w.kind);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Moves Snarks along. True if play stopped (a catch or a level clear).
+    fn tick_snarks(&mut self, dt: f32) -> bool {
+        let mut i = 0;
+        while i < self.snarks.len() {
+            let s = &mut self.snarks[i];
+            s.elapsed += dt;
+            if s.elapsed >= s.step_secs {
+                s.elapsed -= s.step_secs;
+                if s.leaving {
+                    self.snarks.remove(i);
+                    continue;
+                }
+                if self.step_snark(i) {
+                    return true;
+                }
+            }
+            let s = &mut self.snarks[i];
+            s.motion.progress = (s.elapsed / s.step_secs).min(1.0);
+            i += 1;
+        }
+        false
+    }
+
+    /// Takes one step for Snark `i`. True if play stopped.
+    fn step_snark(&mut self, i: usize) -> bool {
+        let others: Vec<Pos> = self
+            .snarks
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, s)| s.pos)
+            .collect();
+        let around = snark::Surroundings {
+            w: self.board.w,
+            h: self.board.h,
+            nommer: self.nommer_pos(),
+            others: &others,
+        };
+        let left = self.snarks[i].step(&around, &mut self.rng);
+        let (kind, pos) = (self.snarks[i].kind, self.snarks[i].pos);
+
+        if kind == SnarkKind::Scrambler && self.board.get(left).is_some() {
+            let correct = self.rng.random_bool(0.4);
+            let value = self.rule.gen_value(self.level, correct, &mut self.rng);
+            self.board.set(left, board::Slot::new(&self.rule, value));
+            if self.board.remaining() == 0 {
+                self.level_clear();
+                return true;
+            }
+        }
+        if pos == self.nommer_pos() {
+            self.caught(kind);
+            return true;
+        }
+        false
+    }
+
+    /// Queues a Snark at a random edge cell, if there is room for one.
+    fn try_spawn(&mut self) {
+        if self.snarks.len() + self.warnings.len() >= rules::max_snarks(self.level) {
+            return;
+        }
+        // The first Snark of levels 1–4 is the kind that joins there.
+        let newcomer = SnarkKind::ALL
+            .into_iter()
+            .find(|k| k.first_level() == self.level && self.spawns_this_level == 0);
+        let unlocked: Vec<SnarkKind> = SnarkKind::ALL
+            .into_iter()
+            .filter(|k| k.first_level() <= self.level)
+            .collect();
+        let Some(kind) = newcomer.or_else(|| unlocked.choose(&mut self.rng).copied()) else {
+            return;
+        };
+
+        let (w, h) = (self.board.w, self.board.h);
+        let nommer = self.nommer_pos();
+        let mut entries = Vec::new();
+        for x in 0..w {
+            entries.push((Pos { x, y: 0 }, Dir::Up));
+            entries.push((Pos { x, y: h - 1 }, Dir::Down));
+        }
+        for y in 0..h {
+            entries.push((Pos { x: 0, y }, Dir::Left));
+            entries.push((Pos { x: w - 1, y }, Dir::Right));
+        }
+        entries
+            .retain(|(cell, _)| *cell != nommer && self.warnings.iter().all(|w| w.cell != *cell));
+        let Some(&(cell, edge)) = entries.choose(&mut self.rng) else {
+            return;
+        };
+        self.warnings.push(Warning {
+            cell,
+            edge,
+            kind,
+            remaining: WARNING_SECS,
+        });
+        self.spawns_this_level += 1;
+        self.events.push(GameEvent::SnarkWarning);
+    }
+}
+
+fn still(p: Pos) -> Motion {
+    Motion {
+        from: p,
+        to: p,
+        progress: 1.0,
     }
 }
