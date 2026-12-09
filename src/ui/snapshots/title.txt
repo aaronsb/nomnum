@@ -10,12 +10,12 @@
 
               Eat the numbers that fit the rule. Dodge the Snarks!
 
-                                ▶  Play
-                                   How to play
-                                   High scores
-                                   Settings
-                                   Quit
-
+                              ▶  Play
+                                 How to play
+                                 Meet the Snarks
+                                 High scores
+                                 Settings
+                                 Quit
 
 
 

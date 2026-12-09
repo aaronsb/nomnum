@@ -51,6 +51,7 @@ fn name(screen: &Screen) -> String {
         Screen::Play(play) => format!("Play {}", play.game.mode().name()),
         Screen::HighScores { mode, highlight } => format!("HighScores {mode} {highlight:?}"),
         Screen::HowTo => "HowTo".into(),
+        Screen::Bestiary(_) => "Bestiary".into(),
         Screen::Settings { sel } => format!("Settings {sel}"),
     }
 }

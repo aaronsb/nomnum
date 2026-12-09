@@ -12,14 +12,16 @@ use super::{UiStyle, centered, centered_lines, clear, hint_line, menu_lines, row
 pub enum TitleItem {
     Play,
     HowTo,
+    Bestiary,
     HighScores,
     Settings,
     Quit,
 }
 
-pub const MENU: [(TitleItem, &str); 5] = [
+pub const MENU: [(TitleItem, &str); 6] = [
     (TitleItem::Play, "Play"),
     (TitleItem::HowTo, "How to play"),
+    (TitleItem::Bestiary, "Meet the Snarks"),
     (TitleItem::HighScores, "High scores"),
     (TitleItem::Settings, "Settings"),
     (TitleItem::Quit, "Quit"),
@@ -141,7 +143,7 @@ mod tests {
     fn selection_moves() {
         let st = UiStyle::new(Theme::Green);
         let text = draw(80, 24, |area, buf| {
-            render(area, buf, 3, ratatui::widgets::Clear, &st)
+            render(area, buf, 4, ratatui::widgets::Clear, &st)
         });
         assert!(text.contains("▶  Settings"), "{text}");
         assert!(!text.contains("▶  Play"));

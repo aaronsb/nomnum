@@ -37,6 +37,8 @@ use crate::ui::{UiStyle, centered_lines, howto, modes, render_confirm, row, scor
 
 mod attract;
 use attract::Attract;
+mod bestiary;
+use bestiary::Bestiary;
 
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 30);
@@ -202,6 +204,8 @@ enum Screen {
         highlight: Option<usize>,
     },
     HowTo,
+    /// Meet the Snarks.
+    Bestiary(Box<Bestiary>),
     Settings {
         sel: usize,
     },
@@ -378,6 +382,7 @@ impl App {
                     && w >= lw
                     && h >= lh
             }
+            Screen::Bestiary(_) => self.bestiary_ticking(),
             _ => false,
         }
     }
@@ -393,8 +398,10 @@ impl App {
     /// One game step, with the computer's move first when it plays.
     fn step(&mut self, dt: Duration) {
         self.steps += 1;
-        let Screen::Play(play) = &mut self.screen else {
-            return;
+        let play = match &mut self.screen {
+            Screen::Play(play) => play,
+            Screen::Bestiary(b) => return b.field.tick(dt),
+            _ => return,
         };
         match self.attract.demo.as_mut() {
             Some(demo) => demo.step(&mut play.game, play.over, dt),
@@ -521,6 +528,14 @@ impl App {
                     reflect: matches!(phase, Phase::Explaining(_)),
                 }
             }
+            // The menus' tune, held under the explanation box's quiet cue
+            // while the field notes are open.
+            Screen::Bestiary(b) => MusicState {
+                track: Some(Track::Title),
+                paused: false,
+                intensity: Intensity::Calm,
+                reflect: b.notes.is_some(),
+            },
             _ => MusicState {
                 track: Some(Track::Title),
                 paused: false,
@@ -661,6 +676,7 @@ impl App {
                 Some(MenuKey::Select) => match MENU[sel].0 {
                     TitleItem::Play => Screen::Modes { sel: 0 },
                     TitleItem::HowTo => Screen::HowTo,
+                    TitleItem::Bestiary => self.bestiary_screen(),
                     TitleItem::HighScores => Screen::HighScores {
                         mode: 0,
                         highlight: None,
@@ -701,7 +717,7 @@ impl App {
                         mode: (mode + 1) % n,
                         highlight: None,
                     },
-                    Some(MenuKey::Select | MenuKey::Back) => Screen::Title { sel: 2 },
+                    Some(MenuKey::Select | MenuKey::Back) => Screen::Title { sel: 3 },
                     None => Screen::HighScores { mode, highlight },
                 }
             }
@@ -709,6 +725,7 @@ impl App {
                 Some(MenuKey::Select | MenuKey::Back) => Screen::Title { sel: 1 },
                 _ => Screen::HowTo,
             },
+            Screen::Bestiary(b) => self.bestiary_key(b, key),
             Screen::Settings { sel } => self.settings_key(sel, key),
         }
     }
@@ -842,8 +859,8 @@ impl App {
                 };
             }
             Some(MenuKey::Down) => return Screen::Settings { sel: (sel + 1) % n },
-            Some(MenuKey::Back) => return Screen::Title { sel: 3 },
-            Some(MenuKey::Select) if row == Row::Back => return Screen::Title { sel: 3 },
+            Some(MenuKey::Back) => return Screen::Title { sel: 4 },
+            Some(MenuKey::Select) if row == Row::Back => return Screen::Title { sel: 4 },
             Some(MenuKey::Left) => -1,
             Some(MenuKey::Right | MenuKey::Select) => 1,
             None => return Screen::Settings { sel },
@@ -952,7 +969,8 @@ impl App {
                     .collect(),
             ),
             Screen::HowTo | Screen::HighScores { .. } => Some(vec![]),
-            Screen::Startup { .. } | Screen::Play(_) => None,
+            // Meet the Snarks looks like play, on play's backdrop.
+            Screen::Startup { .. } | Screen::Play(_) | Screen::Bestiary(_) => None,
         }
     }
 
@@ -1017,6 +1035,19 @@ impl App {
                 scores::render(area, buf, mode, self.scores.top(mode), *highlight, st);
             }
             Screen::HowTo => howto::render(area, buf, st),
+            Screen::Bestiary(b) => {
+                let view = crate::ui::bestiary::BestiaryView {
+                    field: &b.field,
+                    layout: b.layout,
+                    palette: &self.palette,
+                    tuning: &self.tuning,
+                    time,
+                    smooth,
+                    notes: b.notes.map(|(spec, opened)| (spec, time - opened)),
+                    style: st,
+                };
+                crate::ui::bestiary::render(area, buf, &view);
+            }
             Screen::Settings { sel } => {
                 let view = SettingsView {
                     selected: *sel,
