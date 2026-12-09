@@ -258,6 +258,11 @@ impl Synth {
         self.music.now()
     }
 
+    /// Whether the reflect cue's notes are sounding.
+    pub fn music_reflecting(&self) -> bool {
+        self.music.reflecting()
+    }
+
     /// Start every track of an effect, stealing the oldest voices if full.
     pub fn trigger(&mut self, sfx: super::Sfx) {
         if self.sfx_muted {
@@ -285,6 +290,7 @@ impl Synth {
         for v in &mut self.voices {
             sum += v.next(self.sample_rate);
         }
+        self.music.effects_busy = self.active();
         // The sequencer always advances so it stays in time when muted.
         let music = self.music.next_sample() * MUSIC_GAIN;
         if self.muted {

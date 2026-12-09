@@ -300,7 +300,8 @@ mod tests {
     }
 
     /// Drive the callback body through title, a level's tunes and
-    /// ambience, Hurry, pause and effects, and count allocations.
+    /// ambience, Hurry, pause, the reflect cue and effects, and count
+    /// allocations.
     #[test]
     fn callback_allocates_nothing() {
         const SR: u32 = 8_000;
@@ -318,6 +319,7 @@ mod tests {
         let at = |secs: usize| secs * SR as usize / FRAMES;
         let mut allocs = 0;
         let mut seen = Vec::new();
+        let mut reflected = false;
         for i in 0..buffers {
             let cmd = match i {
                 0 => Some(MusicCmd::Play(Track::Title)),
@@ -326,6 +328,8 @@ mod tests {
                 n if n == at(30) => Some(MusicCmd::Pause(true)),
                 n if n == at(32) => Some(MusicCmd::Pause(false)),
                 n if n == at(60) => Some(MusicCmd::Hurry(false)),
+                n if n == at(100) => Some(MusicCmd::Reflect(true)),
+                n if n == at(115) => Some(MusicCmd::Reflect(false)),
                 n if n == at(200) => Some(MusicCmd::Play(Track::Play(8))),
                 _ => None,
             };
@@ -339,12 +343,14 @@ mod tests {
             let before = alloc_count::count();
             fill(&mut synth, &mut rx, &flags, &mut buf, 2);
             allocs += alloc_count::count() - before;
+            reflected |= synth.music_reflecting();
             let now = synth.music_now();
             if !seen.contains(&now) {
                 seen.push(now);
             }
         }
         assert_eq!(allocs, 0, "the callback allocated");
+        assert!(reflected, "the reflect cue never played");
         assert!(seen.contains(&Now::Title) && seen.contains(&Now::Ambient));
         let tunes = seen.iter().filter(|n| matches!(n, Now::Tune(_))).count();
         assert!(tunes >= 2, "{seen:?}");

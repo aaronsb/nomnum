@@ -1,4 +1,4 @@
-//! Tests of the tunes, the director and the ambience.
+//! Tests of the tunes, the director, the ambience and the reflect cue.
 
 use super::ambience::{Ambience, Counts};
 use super::director::{Plan, Rng, Section, params};
@@ -397,6 +397,151 @@ fn ambience_uses_every_sound_sparingly() {
     assert!(per_stretch(c.fragments + c.chirps) <= secs / 2.0, "{c:?}");
 }
 
+/// Mean loudness of 30 s of ambience after each tune.
+fn ambience_rms() -> f32 {
+    let all: f32 = (0..POOL.len())
+        .map(|n| rms(&music::render_ambient(n, n as u64, 30.0, false)))
+        .sum();
+    all / POOL.len() as f32
+}
+
+/// Largest jump between neighbouring samples: a click shows up here.
+fn max_jump(b: &[f32]) -> f32 {
+    b.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()))
+}
+
+#[test]
+fn reflect_waits_for_the_buzz_to_end() {
+    let rate = RENDER_RATE as usize;
+    let mut s = synth::Synth::new(RENDER_RATE);
+    s.music_command(MusicCmd::Play(Track::Play(1)));
+    s.music_command(MusicCmd::Pause(true));
+    s.music_command(MusicCmd::Reflect(true));
+    s.trigger(Sfx::Wrong);
+    let out: Vec<f32> = (0..rate * 3).map(|_| s.next_sample()).collect();
+    let wrong = synth::render(Sfx::Wrong);
+    // The buzz alone, then quiet for the delay, then the cue.
+    assert_eq!(&out[..wrong.len()], &wrong[..]);
+    let first = out[wrong.len()..].iter().position(|&x| x != 0.0).unwrap();
+    let delay = first as f32 / rate as f32;
+    let want = super::reflect::params::DELAY;
+    assert!(
+        (delay - want).abs() < 0.01,
+        "started {delay} s after the buzz"
+    );
+    assert!(s.music_reflecting());
+    // It fades in: the first notes are quieter than the steady loop.
+    let start = wrong.len() + first;
+    let opening = peak(&out[start..start + rate / 3]);
+    let steady = peak(&out[start + rate * 2..]);
+    assert!(opening < steady * 0.5, "{opening} vs {steady}");
+}
+
+#[test]
+fn reflect_stops_on_dismissal_without_a_click() {
+    let rate = RENDER_RATE as usize;
+    // Dismiss at several points, mid-note and between notes.
+    for ms in [5_000, 5_123, 6_250, 7_777] {
+        let mut m = Music::new(RENDER_RATE);
+        m.command(MusicCmd::Reflect(true));
+        let playing: Vec<f32> = (0..rate * ms / 1000).map(|_| m.next_sample()).collect();
+        assert!(m.reflecting());
+        m.command(MusicCmd::Reflect(false));
+        let mut stop = vec![*playing.last().unwrap()];
+        stop.extend((0..rate / 20).map(|_| m.next_sample()));
+        // Silent within 50 ms, with no jump past the steepest the notes
+        // make themselves; the fade adds only a sliver of slope.
+        assert!(!m.reflecting(), "still sounding at {ms} ms");
+        assert!(stop[rate / 30..].iter().all(|&x| x == 0.0), "{ms} ms");
+        let (jump, normal) = (max_jump(&stop), max_jump(&playing[rate..]));
+        assert!(jump <= normal * 1.05, "{ms} ms: jump {jump} vs {normal}");
+    }
+}
+
+/// Hold a copy of the level under the reflect cue at `at` samples, with
+/// or without a pause beside it; after dismissal and the cue's short
+/// fade-out it must sound exactly like the copy that never stopped.
+fn reflect_resumes(at: usize, pause: bool) -> Now {
+    let level = MusicCmd::Play(Track::Play(1));
+    let mut a = Music::new(FAST_RATE);
+    let mut b = Music::new(FAST_RATE);
+    a.command(level);
+    b.command(level);
+    for _ in 0..at {
+        a.next_sample();
+        b.next_sample();
+    }
+    let now = a.now();
+    b.command(MusicCmd::Reflect(true));
+    if pause {
+        b.command(MusicCmd::Pause(true));
+    }
+    for _ in 0..FAST_RATE * 10 {
+        b.next_sample();
+    }
+    assert!(b.reflecting());
+    assert_eq!(b.now(), now);
+    b.command(MusicCmd::Reflect(false));
+    if pause {
+        b.command(MusicCmd::Pause(false));
+    }
+    let rest_a: Vec<f32> = (0..FAST_RATE * 60).map(|_| a.next_sample()).collect();
+    let rest_b: Vec<f32> = (0..FAST_RATE * 60).map(|_| b.next_sample()).collect();
+    let fade = FAST_RATE as usize / 20;
+    assert_eq!(rest_a[fade..], rest_b[fade..], "at {at}, pause {pause}");
+    now
+}
+
+#[test]
+fn the_level_resumes_where_it_was_after_the_cue() {
+    let r = FAST_RATE as usize;
+    for pause in [true, false] {
+        assert!(matches!(reflect_resumes(r * 3, pause), Now::Tune(_)));
+        let tl = timeline(1, 120.0);
+        let amb = tl.iter().find(|s| s.1 == Now::Ambient).unwrap().0;
+        let at = ((amb + 5.0) * FAST_RATE as f32) as usize;
+        assert_eq!(reflect_resumes(at, pause), Now::Ambient);
+    }
+}
+
+#[test]
+fn reflect_is_soft_like_the_ambience() {
+    let cue = music::render_reflect(60.0);
+    assert!(cue.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+    let steady = rms(&cue[RENDER_RATE as usize * 4..]);
+    let amb = ambience_rms();
+    let ratio = steady / amb;
+    assert!(
+        (0.7..1.4).contains(&ratio),
+        "cue {steady} vs ambience {amb}"
+    );
+    let tune = music::render(MusicCmd::Loop(0), false, 1);
+    assert!(peak(&cue) < peak(&tune));
+}
+
+#[test]
+fn hurry_does_not_touch_the_cue_and_the_music_mute_does() {
+    let run = |hurry: bool| {
+        let mut m = Music::new(FAST_RATE);
+        m.command(MusicCmd::Hurry(hurry));
+        m.command(MusicCmd::Reflect(true));
+        (0..FAST_RATE * 20)
+            .map(|_| m.next_sample())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(false), run(true));
+    for (music_muted, muted) in [(true, false), (false, true)] {
+        let mut s = synth::Synth::new(FAST_RATE);
+        s.music_muted = music_muted;
+        s.muted = muted;
+        s.music_command(MusicCmd::Reflect(true));
+        for _ in 0..FAST_RATE * 5 {
+            assert_eq!(s.next_sample(), 0.0);
+        }
+        assert!(s.music_reflecting());
+    }
+}
+
 fn note_name(m: u8) -> String {
     const N: [&str; 12] = [
         "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
@@ -451,6 +596,14 @@ fn music_report() {
             a / t
         );
     }
+    let cue = music::render_reflect(60.0);
+    let steady = rms(&cue[RENDER_RATE as usize * 4..]);
+    let amb = ambience_rms();
+    println!(
+        "\nREFLECT cue {steady:.4}  ambience mean {amb:.4}  ratio {:.2}  peak {:.3}",
+        steady / amb,
+        peak(&cue)
+    );
     let c = ambience_counts(100, 30.0, false);
     println!("\nAMBIENCE events per 30 s stretch, mean of 100 seeds: {c:?} / 100");
     let h = ambience_counts(100, 30.0, true);

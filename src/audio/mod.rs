@@ -12,6 +12,7 @@ mod music;
 #[cfg(test)]
 mod music_tests;
 mod output;
+mod reflect;
 mod sfx;
 mod synth;
 mod tunes;
@@ -89,10 +90,14 @@ const SAMPLE_LEVEL_SEED: u64 = 1;
 /// Length of `music_level_sample.wav` and `music_ambient.wav`, seconds.
 const SAMPLE_LEVEL_SECS: f32 = 180.0;
 const SAMPLE_AMBIENT_SECS: f32 = 30.0;
+/// Length of `music_reflect.wav`, and when in it the box is dismissed.
+const SAMPLE_REFLECT_SECS: f32 = 20.0;
+const SAMPLE_REFLECT_DISMISS: f32 = 17.0;
 
 /// Write every effect and the music as 16-bit mono WAVs into `dir`
 /// (created if needed): the title tune, each level tune calm and hurried,
-/// 30 s of ambience, and 3 minutes of one level's director.
+/// 30 s of ambience, 3 minutes of one level's director, and 20 s of a
+/// wrong eat: the buzz, the reflect cue, and the level resuming.
 pub fn dump_sfx(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let write = |name: String, samples: &[f32]| {
@@ -114,7 +119,31 @@ pub fn dump_sfx(dir: &Path) -> std::io::Result<()> {
     write("music_ambient".into(), &ambient)?;
     let level = music::render_level(SAMPLE_LEVEL_SEED, SAMPLE_LEVEL_SECS);
     write("music_level_sample".into(), &level)?;
+    write("music_reflect".into(), &render_wrong_eat())?;
     Ok(())
+}
+
+/// What a wrong eat sounds like through the whole mix: the Wrong buzz as
+/// the level's music holds and the reflect cue begins, then the box is
+/// dismissed and the level's music resumes.
+fn render_wrong_eat() -> Vec<f32> {
+    use music::MusicCmd::{Pause, Play, Reflect};
+    let rate = synth::RENDER_RATE as f32;
+    let mut s = synth::Synth::new(synth::RENDER_RATE);
+    s.music_command(Play(Track::Play(SAMPLE_LEVEL_SEED)));
+    s.music_command(Pause(true));
+    s.music_command(Reflect(true));
+    s.trigger(Sfx::Wrong);
+    let dismiss = (SAMPLE_REFLECT_DISMISS * rate) as usize;
+    (0..(SAMPLE_REFLECT_SECS * rate) as usize)
+        .map(|i| {
+            if i == dismiss {
+                s.music_command(Reflect(false));
+                s.music_command(Pause(false));
+            }
+            s.next_sample()
+        })
+        .collect()
 }
 
 /// The running audio output. Never fails to construct: with no device it
@@ -182,6 +211,15 @@ impl Audio {
     /// off, mid-tune or mid-ambience.
     pub fn set_music_paused(&mut self, paused: bool) {
         self.send(output::Event::Music(music::MusicCmd::Pause(paused)));
+    }
+
+    /// The quiet cue under the explanation box. On, the level's music
+    /// holds still and, once the effects have been quiet for half a
+    /// second, a slow soft loop fades in; off, the loop stops within
+    /// 30 ms and the level's music resumes where it was. It is music:
+    /// the music mute silences it. Hurry does not change it.
+    pub fn set_reflect(&mut self, on: bool) {
+        self.send(output::Event::Music(music::MusicCmd::Reflect(on)));
     }
 
     pub fn set_music_muted(&mut self, muted: bool) {
@@ -344,6 +382,7 @@ mod tests {
         }
         names.push("music_ambient".into());
         names.push("music_level_sample".into());
+        names.push("music_reflect".into());
         for name in names {
             let b = std::fs::read(dir.join(format!("{name}.wav"))).unwrap();
             assert!(b.len() > 44 && &b[0..4] == b"RIFF", "{name}");
@@ -356,6 +395,7 @@ mod tests {
         };
         assert!((secs("music_ambient") - SAMPLE_AMBIENT_SECS).abs() < 0.1);
         assert!((secs("music_level_sample") - SAMPLE_LEVEL_SECS).abs() < 0.1);
+        assert!((secs("music_reflect") - SAMPLE_REFLECT_SECS).abs() < 0.1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -378,6 +418,7 @@ mod tests {
         a.play_music(Track::Title);
         a.set_intensity(Intensity::Hurry);
         a.set_music_paused(true);
+        a.set_reflect(true);
         a.stop_music();
         a.set_music_muted(true);
         assert!(a.music_muted() && !a.sfx_muted() && !a.muted());

@@ -61,6 +61,8 @@ struct MusicState {
     track: Option<Track>,
     paused: bool,
     intensity: Intensity,
+    /// The quiet cue under the explanation box.
+    reflect: bool,
 }
 
 impl MusicState {
@@ -68,6 +70,7 @@ impl MusicState {
         track: None,
         paused: false,
         intensity: Intensity::Calm,
+        reflect: false,
     };
 }
 
@@ -416,7 +419,8 @@ impl App {
                 }
                 // Hold the music while play is frozen: paused, reading an
                 // explanation, the level-clear and intermission jingles,
-                // the quit confirm, or a too-small window.
+                // the quit confirm, or a too-small window. Only the
+                // explanation plays a cue of its own over the held music.
                 let held = self.confirm.is_some()
                     || play.too_small
                     || matches!(
@@ -440,12 +444,14 @@ impl App {
                     } else {
                         Intensity::Calm
                     },
+                    reflect: matches!(phase, Phase::Explaining(_)),
                 }
             }
             _ => MusicState {
                 track: Some(Track::Title),
                 paused: false,
                 intensity: Intensity::Calm,
+                reflect: false,
             },
         }
     }
@@ -468,6 +474,9 @@ impl App {
         }
         if sent.map(|s| s.paused) != Some(want.paused) {
             audio.set_music_paused(want.paused);
+        }
+        if sent.map(|s| s.reflect) != Some(want.reflect) {
+            audio.set_reflect(want.reflect);
         }
         self.music_sent = Some(want);
     }

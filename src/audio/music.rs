@@ -1,12 +1,14 @@
 //! The music: a step sequencer for the tunes and, in a level, a director
 //! that alternates tunes with ambient stretches (see `director` for the
 //! plan and `ambience` for the quiet parts). It owns four voices (lead,
-//! bass, drums, arpeggio) separate from the effect pool, and runs inside
-//! the audio callback without locks or allocation.
+//! bass, drums, arpeggio) separate from the effect pool, plus the reflect
+//! cue's two (see `reflect`), and runs inside the audio callback without
+//! locks or allocation.
 
 use super::Track;
 use super::ambience::Ambience;
 use super::director::{AMBIENCE_STREAM, Plan, Rng, Section};
+use super::reflect::Reflect;
 use super::synth::{Osc, RENDER_RATE, Wave, guard_gain};
 use super::tunes::{Loop, POOL, TITLE};
 
@@ -25,6 +27,9 @@ pub enum MusicCmd {
     Stop,
     Hurry(bool),
     Pause(bool),
+    /// The cue under the explanation box, on or off. While it is on the
+    /// director holds still, as in a pause.
+    Reflect(bool),
 }
 
 /// What the music is sounding now.
@@ -94,7 +99,7 @@ impl MVoice {
         self.wobble_hz = hz;
     }
 
-    fn next(&mut self, sr: f32) -> f32 {
+    pub fn next(&mut self, sr: f32) -> f32 {
         if self.pos >= self.len {
             return 0.0;
         }
@@ -154,6 +159,9 @@ pub struct Music {
     amb_rng: Rng,
     pub amb: Ambience,
     voices: [MVoice; 4],
+    reflect: Reflect,
+    /// Whether an effect is sounding; the reflect cue waits for quiet.
+    pub effects_busy: bool,
 }
 
 impl Music {
@@ -176,6 +184,8 @@ impl Music {
             amb_rng: Rng::new(0),
             amb: Ambience::IDLE,
             voices: [MVoice::IDLE; 4],
+            reflect: Reflect::new(sample_rate as f32),
+            effects_busy: false,
         }
     }
 
@@ -188,10 +198,22 @@ impl Music {
                 self.pending = None;
                 self.ambient = false;
                 self.voices = [MVoice::IDLE; 4];
+                self.reflect.set(false);
             }
             MusicCmd::Hurry(h) => self.pending_hurry = h,
             MusicCmd::Pause(p) => self.paused = p,
+            MusicCmd::Reflect(on) => self.reflect.set(on),
         }
+    }
+
+    /// Paused, or holding still under the reflect cue.
+    fn held(&self) -> bool {
+        self.paused || self.reflect.wanted()
+    }
+
+    /// Whether the reflect cue's notes are sounding.
+    pub fn reflecting(&self) -> bool {
+        self.reflect.sounding()
     }
 
     pub fn now(&self) -> Now {
@@ -210,7 +232,7 @@ impl Music {
     fn request(&mut self, src: Source) {
         if self.source == Some(src) {
             self.pending = None;
-        } else if self.source.is_some() && !self.ambient && !self.paused {
+        } else if self.source.is_some() && !self.ambient && !self.held() {
             self.pending = Some(src);
         } else {
             self.voices = [MVoice::IDLE; 4];
@@ -382,8 +404,9 @@ impl Music {
     }
 
     pub fn next_sample(&mut self) -> f32 {
-        if self.source.is_none() || self.paused {
-            return 0.0;
+        let cue = self.reflect.next(self.effects_busy);
+        if self.source.is_none() || self.held() {
+            return cue;
         }
         if !self.ambient {
             // A level's tune may end here and hand over to the ambience.
@@ -402,6 +425,10 @@ impl Music {
         let mut sum = 0.0;
         for v in &mut self.voices {
             sum += v.next(self.sr);
+        }
+        // Left out when off, so the tunes render bit for bit as before.
+        if !self.reflect.off() {
+            sum += cue;
         }
         sum
     }
@@ -444,6 +471,15 @@ pub fn render_ambient(tune: usize, seed: u64, secs: f32, hurry: bool) -> Vec<f32
 pub fn render_level(seed: u64, secs: f32) -> Vec<f32> {
     let mut m = Music::new(RENDER_RATE);
     m.command(MusicCmd::Play(Track::Play(seed)));
+    let n = (secs * RENDER_RATE as f32) as usize;
+    (0..n).map(|_| m.next_sample() * MUSIC_GAIN).collect()
+}
+
+/// Render `secs` of the reflect cue alone, music only. It starts after
+/// its half second of quiet.
+pub fn render_reflect(secs: f32) -> Vec<f32> {
+    let mut m = Music::new(RENDER_RATE);
+    m.command(MusicCmd::Reflect(true));
     let n = (secs * RENDER_RATE as f32) as usize;
     (0..n).map(|_| m.next_sample() * MUSIC_GAIN).collect()
 }
