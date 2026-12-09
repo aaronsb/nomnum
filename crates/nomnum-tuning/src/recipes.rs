@@ -1,0 +1,298 @@
+//! Level recipes: which builders make each mode's cells, level by level.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// Builder names a Multiples recipe may use.
+pub const MULTIPLES_BUILDERS: [&str; 3] = ["multiple_near", "multiple_other_table", "multiple_any"];
+/// Builder names a Factors recipe may use.
+pub const FACTORS_BUILDERS: [&str; 3] = ["factor_of_neighbour", "factor_multiple", "factor_any"];
+/// Builder names a Primes recipe may use.
+pub const PRIMES_BUILDERS: [&str; 4] = [
+    "prime_odd_composite",
+    "prime_square",
+    "prime_even",
+    "prime_one",
+];
+/// Builder names an Equals recipe may use.
+pub const EQUALS_BUILDERS: [&str; 10] = [
+    "make_ten",
+    "near_doubles",
+    "subtract_to",
+    "compensation",
+    "times_fact",
+    "division_fact",
+    "three_terms",
+    "multiply_add",
+    "brackets",
+    "squares_halves",
+];
+
+/// Which builders make each mode's cells, level by level. The
+/// `nomnum-builders` crate implements every builder name.
+///
+/// In Equals a builder makes the right answers and, through
+/// [`Slips`](crate::Slips), the wrong ones. Multiples, Factors and Primes
+/// show bare numbers, so their right answers come from the rule alone and
+/// their builders are the kinds of tempting wrong answer.
+///
+/// Each mode's list of stages runs in level order: the first starts at
+/// level 1 and each lasts until the next one's `from_level`. A stage that
+/// brings in new builders weights them highest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Recipes {
+    pub multiples: Vec<Stage>,
+    pub factors: Vec<Stage>,
+    pub primes: Vec<Stage>,
+    pub equals: Vec<Stage>,
+}
+
+/// A recipe from one level on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stage {
+    /// First level the stage applies to.
+    pub from_level: u32,
+    /// Difficulty tier handed to the builders, from 1 (easiest).
+    pub tier: u8,
+    /// Builder name → weight (above 0), drawn per cell. When a builder
+    /// can't make a cell for the target, another of the stage's does.
+    pub builders: BTreeMap<String, u32>,
+    /// Weights for the rule's number (n in MULTIPLES OF n, t in FACTORS
+    /// OF t), as (number, weight) pairs; a number not listed weighs
+    /// `other_targets`. A weight may be 0. Unused in Primes and Equals.
+    pub targets: Vec<(u32, u32)>,
+    /// Weight of a rule number not listed in `targets`.
+    pub other_targets: u32,
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Stage {
+            from_level: 1,
+            tier: 1,
+            builders: BTreeMap::new(),
+            targets: Vec::new(),
+            other_targets: 1,
+        }
+    }
+}
+
+impl Stage {
+    fn new(from_level: u32, tier: u8, builders: &[(&str, u32)]) -> Stage {
+        Stage {
+            from_level,
+            tier,
+            builders: builders
+                .iter()
+                .map(|(name, w)| (name.to_string(), *w))
+                .collect(),
+            ..Stage::default()
+        }
+    }
+
+    fn with_targets(self, targets: &[(u32, u32)], other_targets: u32) -> Stage {
+        Stage {
+            targets: targets.to_vec(),
+            other_targets,
+            ..self
+        }
+    }
+
+    /// The weight of `n` as the rule's number.
+    pub fn target_weight(&self, n: u32) -> u32 {
+        self.targets
+            .iter()
+            .find(|(t, _)| *t == n)
+            .map_or(self.other_targets, |(_, w)| *w)
+    }
+}
+
+impl Default for Recipes {
+    fn default() -> Self {
+        // Pattern tables (2, 5, 10, 11) are warm-ups on levels 1–2, then
+        // rare: the tables with no last-digit tell carry the weight.
+        let pattern_rare = [(2, 1), (5, 1), (10, 1), (11, 1)];
+        // Targets whose factors run to 5s and 10s weigh less than ones
+        // such as 36, 42, 48 and 72.
+        let tens_light = [
+            (30, 1),
+            (40, 1),
+            (50, 1),
+            (60, 2),
+            (70, 1),
+            (80, 1),
+            (90, 2),
+            (100, 1),
+        ];
+        Recipes {
+            multiples: vec![
+                Stage::new(1, 1, &[("multiple_near", 3), ("multiple_any", 2)]),
+                Stage::new(
+                    3,
+                    2,
+                    &[
+                        ("multiple_near", 3),
+                        ("multiple_any", 1),
+                        ("multiple_other_table", 4),
+                    ],
+                )
+                .with_targets(&pattern_rare, 8),
+            ],
+            factors: vec![
+                Stage::new(1, 1, &[("factor_multiple", 3), ("factor_any", 2)])
+                    .with_targets(&tens_light, 4),
+                Stage::new(
+                    3,
+                    2,
+                    &[
+                        ("factor_multiple", 3),
+                        ("factor_any", 1),
+                        ("factor_of_neighbour", 4),
+                    ],
+                )
+                .with_targets(&tens_light, 4),
+            ],
+            primes: vec![
+                Stage::new(
+                    1,
+                    1,
+                    &[
+                        ("prime_odd_composite", 6),
+                        ("prime_even", 3),
+                        ("prime_one", 1),
+                    ],
+                ),
+                Stage::new(
+                    3,
+                    2,
+                    &[
+                        ("prime_odd_composite", 6),
+                        ("prime_even", 2),
+                        ("prime_one", 1),
+                        ("prime_square", 7),
+                    ],
+                ),
+            ],
+            // Targets are chosen so the heaviest builders of the stage
+            // can reach them.
+            equals: vec![
+                Stage::new(
+                    1,
+                    1,
+                    &[("near_doubles", 3), ("subtract_to", 3), ("make_ten", 2)],
+                ),
+                Stage::new(
+                    3,
+                    2,
+                    &[
+                        ("make_ten", 1),
+                        ("near_doubles", 1),
+                        ("subtract_to", 1),
+                        ("compensation", 3),
+                        ("times_fact", 3),
+                        ("division_fact", 3),
+                    ],
+                ),
+                Stage::new(
+                    5,
+                    3,
+                    &[
+                        ("make_ten", 1),
+                        ("near_doubles", 1),
+                        ("subtract_to", 1),
+                        ("compensation", 2),
+                        ("times_fact", 2),
+                        ("division_fact", 2),
+                        ("three_terms", 3),
+                        ("multiply_add", 3),
+                        ("brackets", 3),
+                    ],
+                ),
+                Stage::new(
+                    7,
+                    4,
+                    &[
+                        ("make_ten", 1),
+                        ("near_doubles", 1),
+                        ("subtract_to", 1),
+                        ("compensation", 1),
+                        ("times_fact", 1),
+                        ("division_fact", 1),
+                        ("three_terms", 2),
+                        ("multiply_add", 2),
+                        ("brackets", 2),
+                        ("squares_halves", 4),
+                    ],
+                ),
+            ],
+        }
+    }
+}
+
+impl Recipes {
+    /// The stage of `stages` in force at `level`: the last that has
+    /// started. `None` only for an empty list.
+    pub fn stage(stages: &[Stage], level: u32) -> Option<&Stage> {
+        stages
+            .iter()
+            .rev()
+            .find(|s| s.from_level <= level)
+            .or(stages.first())
+    }
+
+    /// Each mode's stages with the builder names it may use, for checks.
+    pub fn modes(&self) -> [(&'static str, &[Stage], &'static [&'static str]); 4] {
+        [
+            ("multiples", &self.multiples, &MULTIPLES_BUILDERS),
+            ("factors", &self.factors, &FACTORS_BUILDERS),
+            ("primes", &self.primes, &PRIMES_BUILDERS),
+            ("equals", &self.equals, &EQUALS_BUILDERS),
+        ]
+    }
+
+    /// Every reason the recipes can't be played; empty if none.
+    pub(crate) fn problems(&self) -> Vec<String> {
+        let mut bad = Vec::new();
+        for (mode, stages, known) in self.modes() {
+            if stages.is_empty() {
+                bad.push(format!("recipes.{mode} is empty"));
+                continue;
+            }
+            if stages[0].from_level != 1 {
+                bad.push(format!("recipes.{mode} must start at level 1"));
+            }
+            for pair in stages.windows(2) {
+                if pair[1].from_level <= pair[0].from_level {
+                    bad.push(format!(
+                        "recipes.{mode}: stages must start at rising levels"
+                    ));
+                }
+            }
+            for s in stages {
+                let at = format!("recipes.{mode} from level {}", s.from_level);
+                if s.tier == 0 {
+                    bad.push(format!("{at}: tier must be at least 1"));
+                }
+                if s.builders.is_empty() {
+                    bad.push(format!("{at}: no builders"));
+                }
+                // Every Equals board mixes at least two kinds of builder.
+                if mode == "equals" && s.builders.len() < 2 {
+                    bad.push(format!("{at}: needs at least two builders"));
+                }
+                for (name, weight) in &s.builders {
+                    if !known.contains(&name.as_str()) {
+                        bad.push(format!("{at}: unknown builder {name:?}"));
+                    }
+                    if *weight == 0 {
+                        bad.push(format!("{at}: builder {name} weight must be above 0"));
+                    }
+                }
+            }
+        }
+        bad
+    }
+}
