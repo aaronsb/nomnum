@@ -27,6 +27,7 @@ mod preview;
 pub mod scene;
 pub mod sprites;
 pub mod test_pattern;
+pub mod wallpaper;
 
 // Re-exports for `ui` and `app`; not all are used yet.
 #[allow(unused_imports)]

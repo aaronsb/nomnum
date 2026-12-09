@@ -19,10 +19,12 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::{execute, terminal};
 use ratatui::layout::Rect;
 use ratatui::text::Line;
+use ratatui::widgets::Widget;
 
 use crate::audio::{self, Audio, Intensity, Sfx, Track};
 use crate::cli::Cli;
 use crate::game::{Action, Game, GameConfig, GameEvent, Mode, Phase};
+use crate::gfx::wallpaper::Wallpaper;
 use crate::gfx::{BoardLayout, Logo, Palette, SextantTest};
 use crate::store::{self, Config, ScoreEntry, Scores, Store};
 use crate::ui::keys::{self, MenuKey, PlayInput, TextKey};
@@ -744,12 +746,6 @@ impl App {
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         let st = &self.style;
-        let time = self.start.elapsed().as_secs_f32();
-        let smooth = self.config.smooth;
-        let logo = || Logo {
-            palette: &self.palette,
-            time,
-        };
         let need = match self.screen {
             Screen::Startup { .. } => (0, 0), // the startup screen says it itself
             Screen::Play(_) => self.launch_size,
@@ -764,7 +760,77 @@ impl App {
             return;
         }
 
-        match &self.screen {
+        self.draw_screen(&self.screen, area, buf);
+
+        if !matches!(self.screen, Screen::Play(_))
+            && let Some((text, _)) = &self.notice
+        {
+            let line = Line::styled(text.clone(), st.bad);
+            centered_lines(row(area, area.height.saturating_sub(2)), buf, vec![line]);
+        }
+        if let Some(confirm) = self.confirm {
+            render_confirm(area, buf, confirm.question(), st);
+        }
+
+        if let Some(choices) = self.wallpaper_choices() {
+            let ink: Vec<Buffer> = choices
+                .iter()
+                .map(|screen| {
+                    let mut b = Buffer::empty(area);
+                    self.draw_screen(screen, area, &mut b);
+                    b
+                })
+                .collect();
+            let keep_clear = match self.screen {
+                Screen::Title { .. } => vec![crate::ui::title::logo_area(area)],
+                _ => vec![],
+            };
+            Wallpaper {
+                palette: &self.palette,
+                keep_clear: &keep_clear,
+                ink: &ink,
+            }
+            .render(area, buf);
+        }
+    }
+
+    /// The menu screens get a faint wallpaper in the space they leave
+    /// empty; not play, where it would compete with the board, nor
+    /// startup, where it would muddle the sextant test. For a menu this
+    /// is the screen with each choice selected in turn, whose ink the
+    /// wallpaper also keeps clear of, so it stays put while the selection
+    /// moves. `None`: no wallpaper.
+    fn wallpaper_choices(&self) -> Option<Vec<Screen>> {
+        match self.screen {
+            Screen::Title { .. } => {
+                Some((0..MENU.len()).map(|sel| Screen::Title { sel }).collect())
+            }
+            Screen::Modes { .. } => Some(
+                (0..Mode::ALL.len())
+                    .map(|sel| Screen::Modes { sel })
+                    .collect(),
+            ),
+            Screen::Settings { .. } => Some(
+                (0..settings::ROWS.len())
+                    .map(|sel| Screen::Settings { sel })
+                    .collect(),
+            ),
+            Screen::HowTo | Screen::HighScores { .. } => Some(vec![]),
+            Screen::Startup { .. } | Screen::Play(_) => None,
+        }
+    }
+
+    /// Draw `screen` alone, without the notice line, a confirm box or the
+    /// wallpaper.
+    fn draw_screen(&self, screen: &Screen, area: Rect, buf: &mut Buffer) {
+        let st = &self.style;
+        let time = self.start.elapsed().as_secs_f32();
+        let smooth = self.config.smooth;
+        let logo = || Logo {
+            palette: &self.palette,
+            time,
+        };
+        match screen {
             Screen::Startup { sound_sel } => {
                 let view = StartupView {
                     devices: &self.devices,
@@ -807,16 +873,6 @@ impl App {
                 };
                 settings::render(area, buf, &view, st);
             }
-        }
-
-        if !matches!(self.screen, Screen::Play(_))
-            && let Some((text, _)) = &self.notice
-        {
-            let line = Line::styled(text.clone(), st.bad);
-            centered_lines(row(area, area.height.saturating_sub(2)), buf, vec![line]);
-        }
-        if let Some(confirm) = self.confirm {
-            render_confirm(area, buf, confirm.question(), st);
         }
     }
 }

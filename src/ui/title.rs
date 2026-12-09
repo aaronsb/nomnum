@@ -28,15 +28,20 @@ pub const MENU: [(TitleItem, &str); 5] = [
 pub const LOGO_W: u16 = 60;
 pub const LOGO_H: u16 = 8;
 
-/// Draw the title. `logo` is `gfx::Logo` in the game; tests pass a stand-in.
-pub fn render(area: Rect, buf: &mut Buffer, selected: usize, logo: impl Widget, st: &UiStyle) {
-    clear(area, buf, st);
-    let logo_area = Rect {
+/// Where the title draws the logo: centred, one row down. The menu
+/// wallpaper keeps it clear, since the logo animates.
+pub fn logo_area(area: Rect) -> Rect {
+    Rect {
         y: area.y + 1,
         height: LOGO_H.min(area.height.saturating_sub(1)),
         ..centered(area, LOGO_W, LOGO_H)
-    };
-    logo.render(logo_area, buf);
+    }
+}
+
+/// Draw the title. `logo` is `gfx::Logo` in the game; tests pass a stand-in.
+pub fn render(area: Rect, buf: &mut Buffer, selected: usize, logo: impl Widget, st: &UiStyle) {
+    clear(area, buf, st);
+    logo.render(logo_area(area), buf);
 
     let mut y = 1 + LOGO_H + 1;
     centered_lines(
