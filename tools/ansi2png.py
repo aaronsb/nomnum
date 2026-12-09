@@ -3,8 +3,9 @@
 
 Usage: tmux capture-pane -e -p -t <pane> | tools/ansi2png.py out.png [cols rows]
 
-Sextant (U+1FB00-1FB3B) and block glyphs are drawn as exact pixels, so the
-image shows what a terminal with working sextants shows, whatever fonts are
+Sextant (U+1FB00-1FB3B) and block glyphs are drawn as exact pixels, and smooth
+mosaics (U+1FB3C-1FB67) as their filled polygons, so the image shows what a
+terminal with working sextants and mosaics shows, whatever fonts are
 installed. Other text uses a monospace font.
 """
 
@@ -45,6 +46,40 @@ def sextant_bits(ch):
         patterns = [p for p in range(1, 63) if p not in (21, 42)]
         return patterns[cp - 0x1FB00]
     return {" ": None, "█": 63, "▌": 21, "▐": 42}.get(ch)
+
+
+# Smooth mosaics U+1FB3C-1FB67: each splits the cell along a line between
+# points of its 2x3 lattice (x 0-2 in half widths, y 0-3 in thirds) and
+# fills one side. (line end, line end, a corner on the filled side), in
+# code point order; the second 22 are the first 22's complements.
+UL, UC, UR, UML, LML, UMR, LMR, LL, LC, LR = (
+    (0, 0), (1, 0), (2, 0), (0, 1), (0, 2), (2, 1), (2, 2), (0, 3), (1, 3), (2, 3))
+LINES = [
+    (LML, LC), (LML, LR), (UML, LC), (UML, LR), (UL, LC),
+    (UML, UC), (UML, UR), (LML, UC), (LML, UR), (LL, UC), (LML, UMR),
+    (LC, LMR), (LL, LMR), (LC, UMR), (LL, UMR), (LC, UR),
+    (UC, UMR), (UL, UMR), (UC, LMR), (UL, LMR), (UC, LR), (UML, LMR),
+]
+FILLS = [LL] * 5 + [LR] * 11 + [LL] * 6 + [UR] * 5 + [UL] * 11 + [UR] * 6
+BORDER = [UL, UC, UR, UMR, LMR, LR, LC, LL, LML, UML]  # clockwise
+
+
+def mosaic_polygon(ch):
+    """Filled polygon of a smooth mosaic in lattice units, or None."""
+    i = ord(ch) - 0x1FB3C
+    if not 0 <= i < 44:
+        return None
+    (ax, ay), (bx, by) = LINES[i % 22]
+    fx, fy = FILLS[i]
+
+    def side(p):
+        return (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)
+
+    want = side((fx, fy)) > 0
+    return [p for p in BORDER
+            if side(p) == 0 and p in ((ax, ay), (bx, by))
+            or side(p) != 0 and (side(p) > 0) == want
+            and p in (UL, UR, LR, LL)]
 
 
 HALF = {"▀": "top", "▄": "bottom"}
@@ -121,7 +156,11 @@ def main():
             x0, y0 = x * CW, y * CH
             draw.rectangle([x0, y0, x0 + CW - 1, y0 + CH - 1], fill=b)
             bits = sextant_bits(ch)
-            if bits is not None or ch == " ":
+            poly = mosaic_polygon(ch)
+            if poly is not None:
+                draw.polygon([(x0 + px * CW / 2, y0 + py * CH / 3) for px, py in poly],
+                             fill=f)
+            elif bits is not None or ch == " ":
                 for i in range(6):
                     if bits and bits >> i & 1:
                         px, py = i % 2, i // 2
