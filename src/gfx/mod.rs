@@ -14,6 +14,8 @@
 #![allow(dead_code)]
 
 pub mod framebuffer;
+#[cfg(test)]
+mod golden;
 pub mod logo;
 pub mod packer;
 pub mod palette;
