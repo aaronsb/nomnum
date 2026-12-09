@@ -453,6 +453,50 @@ mod tests {
         }
     }
 
+    /// A new level's board colours land with its intro: behind "Level N"
+    /// the board is already in level N's scheme, and level 1 is scheme 0.
+    #[test]
+    fn level_intro_shows_the_new_board_colours() {
+        use crate::game::GameConfig;
+        use crate::gfx::scene::BOARD;
+        use crate::gfx::{ColorDepth, scheme};
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let st = UiStyle::new(Theme::Color);
+        let ctx = PlayCtx {
+            layout: LAYOUT,
+            palette: &palette,
+            time: 0.0,
+            smooth: true,
+            sound_note: None,
+            notice: None,
+            name_entry: None,
+            style: &st,
+        };
+        let area = Rect::new(0, 0, 80, 24);
+        let board = play_rects(area, LAYOUT).board;
+        let mut seen = Vec::new();
+        for level in [1, 2, 3] {
+            let game = Game::new(GameConfig {
+                mode: Mode::Equals,
+                start_level: level,
+                seed: 7,
+                grid_w: LAYOUT.grid_w,
+                grid_h: LAYOUT.grid_h,
+                tuning: nomnum_tuning::Tuning::default(),
+                hints: false,
+            });
+            assert_eq!(game.phase(), &Phase::LevelIntro);
+            let mut buf = Buffer::empty(area);
+            render_play(area, &mut buf, &game, &ctx);
+            let want = palette.with_scheme(scheme::for_level(level)).color(BOARD);
+            // The board's top-left corner, outside the intro's box.
+            assert_eq!(buf[(board.x, board.y)].bg, want, "level {level}");
+            seen.push(want);
+        }
+        assert_eq!(seen[0], palette.color(BOARD), "level 1 is the deep blue");
+        assert!(seen[0] != seen[1] && seen[1] != seen[2], "{seen:?}");
+    }
+
     #[test]
     fn playing_screen() {
         let text = frame(80, 24, &info(), &Overlay::None, None);

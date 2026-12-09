@@ -25,6 +25,7 @@ pub mod palette;
 #[cfg(test)]
 mod preview;
 pub mod scene;
+pub mod scheme;
 pub mod sprites;
 pub mod test_pattern;
 pub mod wallpaper;

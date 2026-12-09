@@ -91,6 +91,19 @@ A cell holding three or more colours loses detail; sprites keep at most two colo
 
 **Colour.** Default palette: 16 colours in the spirit of 1980s home-computer low-res palettes. 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, otherwise nearest of the 256 xterm colours, otherwise 16 ANSI colours. An optional green-screen theme draws everything in shades of phosphor green.
 
+**Board schemes.** Each level recolours the board, the way old Atari games recoloured the playfield, so a new level feels new. A scheme sets the board, its grid lines and its ghost, a shade two thirds as bright as the board for faded things drawn on it (`scene::GHOST`). The framebuffer always holds the same three palette indices for these roles and the palette, given the level's scheme, says what colour they are, so every scheme draws the same pixels and glyphs and only those three colours change. Sprites, warnings, crosses and labels keep their colours. Level 1 is scheme 0 and the levels then go through the schemes in a fixed rotation (`scheme::for_level`), so consecutive levels always differ; the change lands with the "Level N" intro, which already shows the new board behind it.
+
+| # | Scheme | Board | Grid lines | 256 colours (board, grid) |
+|---|---|---|---|---|
+| 0 | deep blue | `#1C1E6A` | `#345ED8` | 17, 62 |
+| 1 | rust | `#4E220C` | `#A0541E` | 52, 130 |
+| 2 | sea teal | `#004030` | `#1A8466` | 17, 30 |
+| 3 | plum | `#46185A` | `#8A48B8` | 53, 97 |
+| 4 | moss | `#263A0A` | `#5E8E22` | 54, 98 |
+| 5 | maroon | `#501428` | `#A0384E` | 52, 131 |
+
+Scheme 0 is the original deep blue, byte for byte. Every board is dark and saturated. A test holds each scheme to a readability rule at every depth that shows it: the CIE76 colour difference (ΔE) between the board and each sprite and marker colour (the Nommer, the four Snarks and their warnings, eye whites, black pupils and mouths, red eyes, both crosses) is at least 30, labels keep a contrast ratio of at least 7 and dimmed labels at least 4.5. The black pupils and the grey X rule out a charcoal board, and xterm's dark cube rules out several hues in 256 colours: there rust and maroon share xterm's dark red, sea teal borrows the blue board with teal grid lines and moss borrows violet, and the next level still always differs. The green-screen theme steps the board's brightness instead of its hue: scheme k shows green level k mod 3, the original green board and two darker ones, held to a looser rule (ΔE 20, dimmed labels 4.0) because one hue leaves only brightness to differ, and the original green board measures just above those. Sixteen colours have no dark colours to choose from and the green screen in 256 colours no dark greens, so both keep scheme 0 for every level.
+
 ## Sound
 
 Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycle, sawtooth, triangle, plus noise. Each effect is a short sequence of steps (waveform, pitch fixed or linear sweep, length), written in code. Notes start and stop at full level, no attack-decay envelope (a 1–2 ms click guard at boundaries is fine). Waveform edges band-limited with PolyBLEP. A few voices summed, then master volume and mute. cpal is the only audio dependency (plus rtrb for the lock-free queue).

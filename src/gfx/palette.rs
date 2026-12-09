@@ -1,11 +1,14 @@
 //! The 16-colour palette, theme, and colour depth.
 //!
 //! The framebuffer stores palette indices (see [`idx`]). [`Palette::color`]
-//! maps an index to a terminal colour for the chosen depth and theme. All
-//! mapping tables are computed at compile time, so the lookup is a match
-//! and an array index.
+//! maps an index to a terminal colour for the chosen depth and theme, and
+//! for the board's three colour roles, the level's board scheme
+//! ([`super::scheme`]). All mapping tables are computed at compile time,
+//! so the lookup is a match and an array index.
 
 use ratatui::style::Color;
+
+use super::scheme::{self, GREEN_LEVELS, SCHEMES};
 
 /// How many colours the terminal can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -61,14 +64,19 @@ pub mod idx {
     /// black when it has to snap a third colour. Used by the logo and the
     /// sextant test so they sit on whatever background the screen has.
     pub const CLEAR: u8 = 16;
+    /// The board's "ghost": a shade a little darker than the board, for
+    /// faded things drawn on it. Like the board and its grid lines it
+    /// follows the level's scheme (see `gfx::scheme`).
+    pub const GHOST: u8 = 17;
 }
 
-/// Number of palette entries, counting [`idx::CLEAR`].
-pub const ENTRIES: usize = 17;
+/// Number of palette entries, counting [`idx::CLEAR`] and [`idx::GHOST`].
+pub const ENTRIES: usize = 18;
 
 /// The base palette: sixteen colours in the spirit of 1980s low-res
-/// home-computer palettes. Our own values, indexed by [`idx`]. The last
-/// entry stands in for [`idx::CLEAR`] when measuring distances.
+/// home-computer palettes. Our own values, indexed by [`idx`]. Then the
+/// entry that stands in for [`idx::CLEAR`] when measuring distances, and
+/// scheme 0's ghost, [`scheme::ghost`] of the dark blue.
 pub const RGB: [[u8; 3]; ENTRIES] = [
     [0x00, 0x00, 0x00], // black
     [0xD8, 0x2C, 0x3C], // red
@@ -87,6 +95,7 @@ pub const RGB: [[u8; 3]; ENTRIES] = [
     [0x4C, 0xEA, 0xDA], // aqua
     [0xFF, 0xFF, 0xFF], // white
     [0x00, 0x00, 0x00], // clear (treated as black)
+    [0x12, 0x14, 0x46], // ghost: two thirds of the dark blue
 ];
 
 /// Weighted squared RGB distance; green counts most, then blue, then red.
@@ -113,30 +122,38 @@ pub const DIST: [[u32; ENTRIES]; ENTRIES] = {
 };
 
 /// Perceived brightness 0–255 (Rec. 601 weights).
-const fn luma(c: [u8; 3]) -> u32 {
+pub const fn luma(c: [u8; 3]) -> u32 {
     (299 * c[0] as u32 + 587 * c[1] as u32 + 114 * c[2] as u32) / 1000
 }
 
 /// The green-screen palette: every entry as a phosphor green of the same
 /// brightness order. Mid tones are lifted (half linear, half square
-/// root) so dim sprites still stand off the dark board.
+/// root) so dim sprites still stand off the dark board. The ghost is the
+/// green board's own ghost, as in colour.
 pub const GREEN_RGB: [[u8; 3]; ENTRIES] = {
     let mut t = [[0u8; 3]; ENTRIES];
     let mut i = 0;
     while i < ENTRIES {
         let l = luma(RGB[i]);
         let lifted = (l + (l * 255).isqrt()) / 2;
-        let g = 14 + lifted * (255 - 14) / 255;
-        t[i] = [(g * 0x50 / 255) as u8, g as u8, (g * 0x68 / 255) as u8];
+        t[i] = phosphor((14 + lifted * (255 - 14) / 255) as u8);
         i += 1;
     }
+    t[idx::GHOST as usize] = scheme::ghost(t[idx::DARK_BLUE as usize]);
     t
 };
+
+/// The phosphor green whose green channel is `g`.
+pub const fn phosphor(g: u8) -> [u8; 3] {
+    let g = g as u32;
+    [(g * 0x50 / 255) as u8, g as u8, (g * 0x68 / 255) as u8]
+}
 
 /// The 24 grey levels and 6 cube levels of the xterm 256-colour palette.
 const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
-const fn xterm_rgb(n: u8) -> [u8; 3] {
+/// The RGB of xterm colour `n`, 16–255.
+pub const fn xterm_rgb(n: u8) -> [u8; 3] {
     if n >= 232 {
         let v = 8 + 10 * (n - 232);
         [v, v, v]
@@ -153,12 +170,20 @@ const fn xterm_rgb(n: u8) -> [u8; 3] {
 /// Nearest xterm colour among 16–255. Indices 0–15 are skipped: terminals
 /// let users redefine them, so they are not a fixed colour.
 const fn nearest_xterm(c: [u8; 3]) -> u8 {
+    nearest_xterm_darker(c, u32::MAX)
+}
+
+/// [`nearest_xterm`] among the colours whose luma is under `below`. The xterm
+/// palette is coarse in the dark, so the nearest colour to a board's ghost
+/// is often the board itself, or a grey brighter than it.
+const fn nearest_xterm_darker(c: [u8; 3], below: u32) -> u8 {
     let mut best = 16u8;
     let mut best_d = u32::MAX;
     let mut n = 16u16;
     while n < 256 {
-        let d = rgb_dist(c, xterm_rgb(n as u8));
-        if d < best_d {
+        let x = xterm_rgb(n as u8);
+        let d = rgb_dist(c, x);
+        if d < best_d && luma(x) < below {
             best_d = d;
             best = n as u8;
         }
@@ -177,13 +202,27 @@ const fn xterm_table(src: &[[u8; 3]; ENTRIES]) -> [u8; ENTRIES] {
     t
 }
 
-const XTERM: [u8; ENTRIES] = xterm_table(&RGB);
-const XTERM_GREEN: [u8; ENTRIES] = xterm_table(&GREEN_RGB);
+/// The xterm colour for the ghost of board `board`, whose ghost in
+/// 24-bit colour is `ghost`: the nearest one darker than the board.
+pub const fn xterm_ghost(ghost: [u8; 3], board: u8) -> u8 {
+    nearest_xterm_darker(ghost, luma(xterm_rgb(board)))
+}
+
+/// A table of nearest xterm colours, its ghost darker than its board.
+const fn xterm_board_table(src: &[[u8; 3]; ENTRIES]) -> [u8; ENTRIES] {
+    let mut t = xterm_table(src);
+    let (ghost, board) = (idx::GHOST as usize, idx::DARK_BLUE as usize);
+    t[ghost] = xterm_ghost(src[ghost], t[board]);
+    t
+}
+
+const XTERM: [u8; ENTRIES] = xterm_board_table(&RGB);
+const XTERM_GREEN: [u8; ENTRIES] = xterm_board_table(&GREEN_RGB);
 
 /// Hand-matched ANSI colours. The ANSI 16 are user-defined, so a table
 /// that keeps hues and keeps the board and its grid lines apart beats a
 /// distance search against one terminal's defaults.
-const ANSI16: [Color; 16] = [
+const ANSI16: [Color; ENTRIES] = [
     Color::Black,        // black
     Color::Red,          // red
     Color::Blue,         // dark blue
@@ -200,6 +239,8 @@ const ANSI16: [Color; 16] = [
     Color::LightYellow,  // yellow
     Color::LightCyan,    // aqua
     Color::White,        // white
+    Color::Reset,        // clear
+    Color::Black,        // ghost, darker than the blue board
 ];
 
 fn ansi16_green(i: usize) -> Color {
@@ -228,20 +269,70 @@ const fn xterm_pair(src: [[u8; 3]; 2]) -> [u8; 2] {
 const WALLPAPER_XTERM: [u8; 2] = xterm_pair(WALLPAPER_RGB);
 const WALLPAPER_XTERM_GREEN: [u8; 2] = xterm_pair(WALLPAPER_GREEN_RGB);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     pub depth: ColorDepth,
     pub theme: Theme,
+    /// The board scheme asked for, before the fallbacks of
+    /// [`Palette::board_scheme`].
+    scheme: u8,
 }
 
 impl Palette {
+    /// A palette that draws the board in scheme 0, the deep blue.
     pub fn new(depth: ColorDepth, theme: Theme) -> Palette {
-        Palette { depth, theme }
+        Palette {
+            depth,
+            theme,
+            scheme: 0,
+        }
     }
 
-    /// The terminal colour for palette index `i` at this depth and theme.
+    /// The same palette with the board in scheme `scheme`
+    /// ([`scheme::for_level`] picks one per level).
+    pub fn with_scheme(&self, scheme: u8) -> Palette {
+        Palette { scheme, ..*self }
+    }
+
+    /// The board scheme this palette draws, after the fallbacks: in
+    /// colour, the scheme asked for; on the green screen, a brightness
+    /// level ([`GREEN_LEVELS`]). In 256 colours the green screen has no
+    /// dark greens to step between, and 16 colours have no dark colours
+    /// at all, so both stay on scheme 0.
+    pub fn board_scheme(&self) -> usize {
+        let k = self.scheme as usize;
+        match (self.depth, self.theme) {
+            (ColorDepth::TrueColor | ColorDepth::Ansi256, Theme::Color) => k % SCHEMES.len(),
+            (ColorDepth::TrueColor, Theme::Green) => k % GREEN_LEVELS.len(),
+            (ColorDepth::Ansi256, Theme::Green) | (ColorDepth::Ansi16, _) => 0,
+        }
+    }
+
+    /// The scheme's colour for a board role (board, grid line, ghost), or
+    /// `None` for any other index, and for scheme 0, whose colours are the
+    /// base tables' own.
+    fn scheme_color(&self, i: u8) -> Option<Color> {
+        let role = scheme::role(i)?;
+        let k = self.board_scheme();
+        if k == 0 {
+            return None;
+        }
+        match (self.depth, self.theme) {
+            (ColorDepth::TrueColor, Theme::Color) => Some(rgb_color(SCHEMES[k].rgb()[role])),
+            (ColorDepth::TrueColor, Theme::Green) => Some(rgb_color(GREEN_LEVELS[k][role])),
+            (ColorDepth::Ansi256, Theme::Color) => Some(Color::Indexed(SCHEMES[k].xterm()[role])),
+            _ => None,
+        }
+    }
+
+    /// The terminal colour for palette index `i` at this depth and theme,
+    /// the board's roles in this palette's scheme.
     pub fn color(&self, i: u8) -> Color {
+        if let Some(c) = self.scheme_color(i) {
+            return c;
+        }
         let i = i as usize;
-        if i >= 16 {
+        if i == idx::CLEAR as usize || i >= ENTRIES {
             return Color::Reset;
         }
         match (self.depth, self.theme) {
@@ -269,7 +360,7 @@ impl Palette {
     }
 }
 
-fn rgb_color(c: [u8; 3]) -> Color {
+pub fn rgb_color(c: [u8; 3]) -> Color {
     Color::Rgb(c[0], c[1], c[2])
 }
 
