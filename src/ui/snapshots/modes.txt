@@ -1,0 +1,24 @@
+
+                                   Pick a game
+
+
+          Multiples   Eat the numbers in the times table
+                      MULTIPLES OF 7: 14, 21, 70
+
+          Factors     Eat the numbers that divide the target exactly
+                      FACTORS OF 36: 4, 9, 18
+
+          Primes      Eat the numbers with exactly two factors
+                      PRIMES: 2, 13, 29
+
+       ▶  Equals      Find the sums that make the target
+                      EQUALS 12: 7+5, 3×4, 36÷3
+
+          Mixed       A different rule every level
+                      Multiples, factors, primes and equals, in turn
+
+
+
+
+
+                      ↑↓ choose  ·  Enter play  ·  Esc back
