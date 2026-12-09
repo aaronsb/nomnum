@@ -7,26 +7,54 @@
 //! decode each glyph into its shape: a sextant into its 2×3 pixels, a
 //! smooth mosaic into its filled polygon. They show the art on machines
 //! whose fonts lack these glyphs.
+//!
+//! `cargo test gfx::preview::schemes -- --ignored` writes a small board in
+//! every board scheme, as ANSI text, to `NOMNUM_PREVIEW_DIR/schemes/`:
+//! `tools/ansi2png.py` turns each into an image with its labels as text.
 
 use std::fmt::Write as _;
 
-use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier},
+    widgets::Widget,
+};
 
 use super::mosaic::Mosaic;
 use super::packer::SEXTANTS;
-use super::palette::{ColorDepth, Palette, Theme};
+use super::palette::{ColorDepth, Palette, Theme, xterm_rgb};
 use super::scene::{Scene, SceneWidget};
+use super::scheme::{GREEN_LEVELS, SCHEMES};
 use super::sprites::SNARK_KINDS;
-use crate::game::{Dir, Mark, Motion, Pos, SnarkKind, SnarkView};
+use crate::game::{Dir, Mark, Motion, Pos, SnarkKind, SnarkView, Warning};
 
 fn rgb(c: Color) -> (u8, u8, u8) {
     match c {
         Color::Rgb(r, g, b) => (r, g, b),
+        Color::Indexed(n) => xterm_rgb(n).into(),
+        // The ANSI 16 as xterm draws them by default; terminals differ.
+        Color::Red => (205, 0, 0),
+        Color::Green => (0, 205, 0),
+        Color::Yellow => (205, 205, 0),
+        Color::Blue => (0, 0, 238),
+        Color::Magenta => (205, 0, 205),
+        Color::Cyan => (0, 205, 205),
+        Color::Gray => (229, 229, 229),
+        Color::DarkGray => (127, 127, 127),
+        Color::LightRed => (255, 0, 0),
+        Color::LightGreen => (0, 255, 0),
+        Color::LightYellow => (255, 255, 0),
+        Color::LightBlue => (92, 92, 255),
+        Color::LightMagenta => (255, 0, 255),
+        Color::LightCyan => (0, 255, 255),
+        Color::White => (255, 255, 255),
         _ => (0, 0, 0),
     }
 }
 
-/// The buffer as lines of text with 24-bit colour escapes.
+/// The buffer as lines of text with 24-bit colour escapes, bold where the
+/// cell is bold.
 pub fn to_ansi(buf: &Buffer) -> String {
     let mut out = String::new();
     for y in 0..buf.area.height {
@@ -34,9 +62,14 @@ pub fn to_ansi(buf: &Buffer) -> String {
             let c = &buf[(x, y)];
             let (fr, fg, fb) = rgb(c.fg);
             let (br, bg, bb) = rgb(c.bg);
+            let weight = if c.modifier.contains(Modifier::BOLD) {
+                1
+            } else {
+                22
+            };
             let _ = write!(
                 out,
-                "\x1b[38;2;{fr};{fg};{fb}m\x1b[48;2;{br};{bg};{bb}m{}",
+                "\x1b[{weight};38;2;{fr};{fg};{fb};48;2;{br};{bg};{bb}m{}",
                 c.symbol()
             );
         }
@@ -257,6 +290,71 @@ fn preview() {
             // The logo never smooths; both previews show it plain.
             |a, b, _| super::logo::render(&palette, t, a, b),
         );
+    }
+}
+
+/// A 4×2 board with everything the schemes must keep readable: the
+/// Nommer, each Snark, a flashing warning, both crosses and labels.
+fn scheme_sample() -> Scene {
+    let mut s = Scene::new(4, 2);
+    let labels = ["21", "8", "36÷3", "15", "4", "7×2", "9×4", "7+5"];
+    for (i, l) in labels.iter().enumerate() {
+        s.set_label(i as i32 % 4, i as i32 / 4, Some(l));
+    }
+    s.time = 0.5;
+    s.nommer = still(0, 0);
+    let kinds = [(1, 0), (2, 0), (0, 1), (1, 1)];
+    for (kind, (x, y)) in SNARK_KINDS.into_iter().zip(kinds) {
+        s.snarks.push(SnarkView {
+            kind,
+            motion: still(x, y),
+            frame: 0,
+        });
+    }
+    s.set_mark(3, 0, Some(Mark::Guess));
+    s.set_mark(2, 1, Some(Mark::Proven));
+    s.warnings.push(Warning {
+        cell: Pos { x: 3, y: 1 },
+        edge: Dir::Right,
+        kind: SnarkKind::Stalker,
+        remaining: 1.0,
+    });
+    s
+}
+
+#[test]
+#[ignore = "writes scheme previews; run with --ignored"]
+fn schemes() {
+    let root = std::env::var("NOMNUM_PREVIEW_DIR").expect("set NOMNUM_PREVIEW_DIR");
+    let dir = std::path::Path::new(&root).join("schemes");
+    std::fs::create_dir_all(&dir).expect("make preview dir");
+    let mut scene = scheme_sample();
+    let (w, h) = scene.size();
+    let modes = [
+        ("true", ColorDepth::TrueColor, Theme::Color, SCHEMES.len()),
+        ("256", ColorDepth::Ansi256, Theme::Color, SCHEMES.len()),
+        (
+            "green",
+            ColorDepth::TrueColor,
+            Theme::Green,
+            GREEN_LEVELS.len(),
+        ),
+        ("16", ColorDepth::Ansi16, Theme::Color, 1),
+    ];
+    for (name, depth, theme, count) in modes {
+        let palette = Palette::new(depth, theme);
+        for k in 0..count {
+            scene.scheme = k as u8;
+            let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+            SceneWidget {
+                scene: &scene,
+                palette: &palette,
+                smooth: true,
+            }
+            .render(buf.area, &mut buf);
+            let path = dir.join(format!("{name}_{k}.ans"));
+            std::fs::write(path, to_ansi(&buf)).expect("write preview");
+        }
     }
 }
 

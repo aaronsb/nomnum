@@ -12,7 +12,7 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Color, style::Modifier};
 
 use super::framebuffer::Framebuffer;
 use super::mosaic;
-use super::palette::{DIST, ENTRIES, Palette};
+use super::palette::{DIST, ENTRIES, Palette, idx};
 
 /// Glyph for each 6-bit pattern; bit k set = pixel k in the foreground.
 pub use ratatui::symbols::pixel::SEXTANTS;
@@ -98,8 +98,13 @@ fn beats(counts: &[u8; ENTRIES], a: usize, b: usize) -> bool {
     counts[a] > counts[b] || (counts[a] == counts[b] && a < b)
 }
 
+/// A pixel's palette entry; anything past the palette counts as clear.
 fn clamp(c: u8) -> usize {
-    (c as usize).min(ENTRIES - 1)
+    if (c as usize) < ENTRIES {
+        c as usize
+    } else {
+        idx::CLEAR as usize
+    }
 }
 
 /// Pack `fb` into `buf`, its top-left pixel at the top-left of `area`.

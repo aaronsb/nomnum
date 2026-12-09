@@ -10,12 +10,17 @@
 //! outer edge. The top three terminal rows of a cell are sprite space, the
 //! bottom row holds the label as text. A crossed-out cell draws a small X
 //! in its sprite space, under any sprite, and its label dimmed.
+//!
+//! The board, its grid lines and its ghost take the colours of the
+//! scene's board scheme ([`super::scheme`]), one per level; everything
+//! else keeps its colour.
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
 
 use super::framebuffer::Framebuffer;
 use super::packer;
 use super::palette::{Palette, idx};
+use super::scheme;
 use super::sprites::{self, NommerFrame};
 use super::{CELL_COLS, CELL_ROWS};
 use crate::game::{Dir, Game, Mark, Motion, Pos, SnarkView, Warning};
@@ -27,8 +32,13 @@ pub const CELL_PX_H: i32 = CELL_ROWS as i32 * 3;
 /// centred, on an even column, just under the grid line.
 pub const SPRITE_REST: (i32, i32) = (4, 1);
 
+/// The board's colour roles. A palette with the scene's scheme gives
+/// their colours; in scheme 0 they are the dark and medium blue.
 pub const BOARD: u8 = idx::DARK_BLUE;
 pub const GRID_LINE: u8 = idx::MEDIUM_BLUE;
+/// A shade a little darker than the board, for faded things on it. As
+/// text, draw it on [`BOARD`] with the scheme's palette, as the labels are.
+pub const GHOST: u8 = idx::GHOST;
 pub const LABEL: u8 = idx::WHITE;
 /// A crossed-out cell's label.
 pub const LABEL_MARKED: u8 = idx::GREY2;
@@ -66,6 +76,8 @@ pub struct Scene {
     pub warnings: Vec<Warning>,
     /// Seconds since launch: warning flashes and idle blinks.
     pub time: f32,
+    /// The board's colour scheme, from the level ([`scheme::for_level`]).
+    pub scheme: u8,
 }
 
 impl Scene {
@@ -88,6 +100,7 @@ impl Scene {
             snarks: Vec::new(),
             warnings: Vec::new(),
             time: 0.0,
+            scheme: 0,
         }
     }
 
@@ -109,6 +122,7 @@ impl Scene {
         scene.snarks = game.snarks();
         scene.warnings = game.warnings();
         scene.time = time;
+        scene.scheme = scheme::for_level(game.level());
         scene
     }
 
@@ -278,6 +292,7 @@ fn draw_mark(fb: &mut Framebuffer, gx: i32, gy: i32, mark: Mark) {
 /// text in its cell's bottom row wherever no sprite covers it.
 pub struct SceneWidget<'a> {
     pub scene: &'a Scene,
+    /// The depth and theme; the board scheme comes from the scene.
     pub palette: &'a Palette,
     /// Draw diagonal edges with smooth mosaics where the art allows.
     pub smooth: bool,
@@ -286,13 +301,14 @@ pub struct SceneWidget<'a> {
 impl Widget for SceneWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let scene = self.scene;
+        let palette = self.palette.with_scheme(scene.scheme);
         let base = scene.draw_board();
         let mut fb = base.clone();
         scene.draw_sprites(&mut fb);
-        packer::pack(&fb, self.palette, area, buf, Some(BOARD), self.smooth);
+        packer::pack(&fb, &palette, area, buf, Some(BOARD), self.smooth);
 
         let area = area.intersection(buf.area);
-        let bg = self.palette.color(BOARD);
+        let bg = palette.color(BOARD);
         for gy in 0..scene.grid_h {
             for gx in 0..scene.grid_w {
                 let Some(label) = scene.label(gx as i32, gy as i32) else {
@@ -300,8 +316,8 @@ impl Widget for SceneWidget<'_> {
                 };
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
                 let (fg, modifier) = match scene.mark(gx as i32, gy as i32) {
-                    Some(_) => (self.palette.color(LABEL_MARKED), Modifier::empty()),
-                    None => (self.palette.color(LABEL), Modifier::BOLD),
+                    Some(_) => (palette.color(LABEL_MARKED), Modifier::empty()),
+                    None => (palette.color(LABEL), Modifier::BOLD),
                 };
                 for (col, ch) in label_columns(label) {
                     let (cx, cy) = (gx * CELL_COLS + col, row);
@@ -454,6 +470,54 @@ pub(crate) mod tests {
             c.bg,
             Palette::new(ColorDepth::TrueColor, Theme::Color).color(BOARD)
         );
+    }
+
+    #[test]
+    fn from_game_takes_the_scheme_from_the_level() {
+        use crate::game::{GameConfig, Mode};
+        for level in 1..=8 {
+            let game = Game::new(GameConfig {
+                mode: Mode::Equals,
+                start_level: level,
+                seed: 7,
+                grid_w: 6,
+                grid_h: 5,
+                tuning: nomnum_tuning::Tuning::default(),
+                hints: false,
+            });
+            let scene = Scene::from_game(&game, 0.0);
+            assert_eq!(scene.scheme, scheme::for_level(level), "level {level}");
+        }
+        assert_eq!(scheme::for_level(1), 0, "level 1 is the deep blue");
+    }
+
+    /// A scheme changes the board's colours and nothing else: every glyph
+    /// stays, and so does every colour that is not the board's.
+    #[test]
+    fn a_scheme_recolours_only_the_board() {
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let mut scene = sample_scene();
+        scene.set_mark(0, 0, Some(Mark::Guess));
+        scene.set_mark(1, 0, Some(Mark::Proven));
+        let before = render(&scene);
+        let mut changed = 0;
+        for k in 1..scheme::SCHEMES.len() as u8 {
+            scene.scheme = k;
+            let after = render(&scene);
+            let themed = palette.with_scheme(k);
+            let recolour = |c: Color| {
+                [BOARD, GRID_LINE, GHOST]
+                    .into_iter()
+                    .find(|&r| palette.color(r) == c)
+                    .map_or(c, |r| themed.color(r))
+            };
+            for (a, b) in before.content.iter().zip(&after.content) {
+                assert_eq!((a.symbol(), a.modifier), (b.symbol(), b.modifier));
+                assert_eq!((recolour(a.fg), recolour(a.bg)), (b.fg, b.bg));
+                changed += usize::from(a.bg != b.bg);
+            }
+        }
+        assert!(changed > 0);
     }
 
     #[test]
