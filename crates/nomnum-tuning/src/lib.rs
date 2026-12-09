@@ -22,10 +22,13 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 mod abilities;
+mod demo;
 mod mixed;
 mod recipes;
 
 pub use abilities::{Abilities, Ability, AbilityStage, Challenge, Hatching, Reviver};
+
+pub use demo::Demo;
 
 pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 
@@ -75,6 +78,7 @@ pub struct Tuning {
     pub walls: Walls,
     pub mixed: Mixed,
     pub recipes: Recipes,
+    pub demo: Demo,
 }
 
 /// Points.
@@ -720,6 +724,7 @@ impl Tuning {
         );
         self.check_mixed(&mut bad);
         self.check_abilities(&mut bad);
+        self.check_demo(&mut bad);
         bad.extend(self.recipes.problems());
 
         // The formulas only run when the fields they divide or subtract by

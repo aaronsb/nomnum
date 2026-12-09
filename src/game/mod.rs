@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 mod board;
+mod bot;
 mod hatch;
 mod hints;
 mod reviver;
@@ -158,6 +159,9 @@ pub use nomnum_tuning::Ability;
 
 /// The difficulty setting: Normal, Hard or Extra hard.
 pub use nomnum_tuning::Challenge;
+
+/// The computer player of demo games and `--autoplay`.
+pub use bot::Bot;
 
 /// The extra abilities one Snark carries: none, or some of [`Ability::ALL`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

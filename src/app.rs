@@ -24,7 +24,7 @@ use ratatui::widgets::Widget;
 
 use crate::audio::{self, Audio, Intensity, Sfx, Track};
 use crate::cli::Cli;
-use crate::game::{Action, Game, GameConfig, GameEvent, Mode, Phase};
+use crate::game::{Action, Challenge, Game, GameConfig, GameEvent, Mode, Phase};
 use crate::gfx::wallpaper::Wallpaper;
 use crate::gfx::{BoardLayout, BoardSize, Logo, Palette, SextantTest};
 use crate::store::{self, Config, ScoreEntry, Scores, Store};
@@ -34,6 +34,9 @@ use crate::ui::settings::{self, Row, SettingsView};
 use crate::ui::startup::{self, StartupView};
 use crate::ui::title::{MENU, TitleItem};
 use crate::ui::{UiStyle, centered_lines, howto, modes, render_confirm, row, scores};
+
+mod attract;
+use attract::Attract;
 
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 30);
@@ -241,7 +244,14 @@ struct App {
     settings_error: Option<String>,
     last_name: String,
     start: Instant,
+    /// Game steps taken, which time the animation while the computer
+    /// plays, so a recording repeats (see `anim_time`).
+    steps: u64,
     outcome: Option<Outcome>,
+    /// The numbers every game is started with, the demo's included.
+    tuning: Tuning,
+    /// The idle timer and the computer's games (see `attract`).
+    attract: Attract,
 }
 
 impl App {
@@ -268,11 +278,17 @@ impl App {
             settings_error: None,
             last_name: String::new(),
             start: Instant::now(),
+            steps: 0,
             outcome: None,
+            tuning: Tuning::default(),
+            attract: Attract::new(Instant::now()),
         }
     }
 
     fn run(mut self, terminal: &mut DefaultTerminal) -> Result<Outcome> {
+        if self.cli.autoplay {
+            self.begin_autoplay(self.term_size);
+        }
         let mut last = Instant::now();
         let mut acc = Duration::ZERO;
         let mut next_frame = Instant::now();
@@ -282,12 +298,10 @@ impl App {
                 return Ok(outcome);
             }
             let now = Instant::now();
-            if now >= next_frame {
-                terminal.draw(|f| {
-                    let area = f.area();
-                    self.term_size = (area.width, area.height);
-                    self.render(area, f.buffer_mut());
-                })?;
+            // `--autoplay` draws by game steps while it plays (below).
+            let stepped = self.cli.autoplay && self.ticking();
+            if now >= next_frame && !stepped {
+                self.draw(terminal)?;
                 next_frame += FRAME;
                 if next_frame <= now {
                     next_frame = now + FRAME;
@@ -314,8 +328,9 @@ impl App {
                         acc = Duration::ZERO;
                         break;
                     }
-                    if let Screen::Play(play) = &mut self.screen {
-                        play.game.tick(TICK);
+                    self.step(TICK);
+                    if self.cli.autoplay && self.steps.is_multiple_of(2) {
+                        self.draw(terminal)?;
                     }
                     acc -= TICK;
                     steps += 1;
@@ -326,6 +341,7 @@ impl App {
             last = now;
 
             self.after_update();
+            self.update_attract(now);
             if now >= next_size_check {
                 self.check_size();
                 next_size_check = now + RESIZE_CHECK;
@@ -333,34 +349,77 @@ impl App {
         }
     }
 
+    fn draw(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
+        terminal.draw(|f| {
+            let area = f.area();
+            self.term_size = (area.width, area.height);
+            self.render(area, f.buffer_mut());
+        })?;
+        Ok(())
+    }
+
     /// Whether game time runs now. The size test against the last frame
     /// keeps the game from running unseen before the next size check
-    /// pauses it.
+    /// pauses it. A game the computer plays runs on past its end, while
+    /// its game-over box shows.
     fn ticking(&self) -> bool {
         let (w, h) = self.term_size;
         let (lw, lh) = self.launch_size;
         match &self.screen {
             Screen::Play(play) => {
-                self.confirm.is_none() && !play.over && !play.too_small && w >= lw && h >= lh
+                self.confirm.is_none()
+                    && (!play.over || self.attract.demo.is_some())
+                    && !play.too_small
+                    && w >= lw
+                    && h >= lh
             }
             _ => false,
         }
     }
 
-    /// Play the game's sounds, spot game over, and expire the notice.
+    /// The effects to play for these game events: none in a demo.
+    fn effects_to_play(&self, events: Vec<GameEvent>) -> Vec<Sfx> {
+        if !self.plays_effects() {
+            return vec![];
+        }
+        events.into_iter().filter_map(sfx_for).collect()
+    }
+
+    /// One game step, with the computer's move first when it plays.
+    fn step(&mut self, dt: Duration) {
+        self.steps += 1;
+        let Screen::Play(play) = &mut self.screen else {
+            return;
+        };
+        match self.attract.demo.as_mut() {
+            Some(demo) => demo.step(&mut play.game, play.over, dt),
+            None => play.game.tick(dt),
+        }
+    }
+
+    /// Play the game's sounds, spot game over, and expire the notice. A
+    /// demo plays no effects, and a game the computer plays never asks
+    /// for a name for the high scores.
     fn after_update(&mut self) {
         self.sync_music();
-        if let Screen::Play(play) = &mut self.screen {
-            for event in play.game.take_events() {
-                if let (Some(sfx), Some(audio)) = (sfx_for(event), self.audio.as_mut()) {
-                    audio.play(sfx);
-                }
+        let scoring = self.attract.demo.is_none();
+        let events = match &mut self.screen {
+            Screen::Play(play) => play.game.take_events(),
+            _ => vec![],
+        };
+        let sounds = self.effects_to_play(events);
+        if let Some(audio) = self.audio.as_mut() {
+            for sfx in sounds {
+                audio.play(sfx);
             }
-            if !play.over && *play.game.phase() == Phase::GameOver {
-                play.over = true;
-                if self.scores.qualifies(play.game.mode(), play.game.score()) {
-                    play.name = Some(self.last_name.clone());
-                }
+        }
+        if let Screen::Play(play) = &mut self.screen
+            && !play.over
+            && *play.game.phase() == Phase::GameOver
+        {
+            play.over = true;
+            if scoring && self.scores.qualifies(play.game.mode(), play.game.score()) {
+                play.name = Some(self.last_name.clone());
             }
         }
         if self
@@ -379,9 +438,14 @@ impl App {
     /// The once-a-second size check during play. Smaller than at launch:
     /// pause and freeze until restored. Bigger: say the board stays put.
     fn check_size(&mut self) {
-        let Ok((w, h)) = terminal::size() else {
-            return;
-        };
+        if let Ok(size) = terminal::size() {
+            self.apply_size(size);
+        }
+    }
+
+    /// `check_size` for a window of this size. A game the computer plays
+    /// takes the growth without the notice: nobody started that game.
+    fn apply_size(&mut self, (w, h): (u16, u16)) {
         let Screen::Play(play) = &mut self.screen else {
             return;
         };
@@ -394,7 +458,7 @@ impl App {
         let bigger = !small && (w > lw || h > lh);
         let newly_bigger = bigger && !play.grown;
         play.grown = bigger;
-        if newly_bigger {
+        if newly_bigger && self.attract.demo.is_none() {
             self.show_notice("The window got bigger. The board stays the same size.");
         }
     }
@@ -506,19 +570,31 @@ impl App {
         };
     }
 
+    /// A game for the player, as the flags and settings say.
     fn new_game(&self, mode: Mode) -> Screen {
-        let tuning = Tuning::default();
-        let layout = board_layout(self.config.board, &tuning, self.launch_size);
         let seed = self.cli.seed.unwrap_or_else(time_seed);
+        let level = self.cli.level.unwrap_or(1);
+        self.game_screen(mode, level, seed, self.config.difficulty)
+    }
+
+    fn game_screen(
+        &self,
+        mode: Mode,
+        start_level: u32,
+        seed: u64,
+        difficulty: Challenge,
+    ) -> Screen {
+        let tuning = self.tuning.clone();
+        let layout = board_layout(self.config.board, &tuning, self.launch_size);
         let game = Game::new(GameConfig {
             mode,
-            start_level: self.cli.level.unwrap_or(1),
+            start_level,
             seed,
             grid_w: layout.grid_w,
             grid_h: layout.grid_h,
             tuning,
             hints: self.config.hints,
-            difficulty: self.config.difficulty,
+            difficulty,
         });
         Screen::Play(Box::new(Play {
             game,
@@ -541,6 +617,10 @@ impl App {
         }
         if keys::is_ctrl_c(&key) {
             self.outcome = Some(Outcome::Quit);
+            return;
+        }
+        let now = Instant::now();
+        if self.key_quiet(now) || self.key_ends_demo(now) {
             return;
         }
         if let Some(confirm) = self.confirm {
@@ -654,6 +734,7 @@ impl App {
                 self.save_config();
                 self.start_audio();
                 match (self.cli.mode, self.cli.level) {
+                    _ if self.cli.autoplay => self.autoplay_game(),
                     (Some(mode), _) => self.new_game(mode),
                     (None, Some(_)) => Screen::Modes { sel: 0 },
                     (None, None) => Screen::Title { sel: 0 },
@@ -797,6 +878,9 @@ impl App {
         }
 
         self.draw_screen(&self.screen, area, buf);
+        if let (Screen::Play(play), Some(label)) = (&self.screen, self.demo_banner()) {
+            crate::ui::attract::render_banner(area, buf, play.layout, play.bordered, label, st);
+        }
 
         if !matches!(self.screen, Screen::Play(_))
             && let Some((text, _)) = &self.notice
@@ -858,9 +942,20 @@ impl App {
 
     /// Draw `screen` alone, without the notice line, a confirm box or the
     /// wallpaper.
+    /// The time that drives blinks, flashes and wobbles, in seconds: the
+    /// wall clock, except while the computer plays, when it is game time
+    /// (the steps taken), so the same game draws the same frames.
+    fn anim_time(&self) -> f32 {
+        if self.attract.demo.is_some() {
+            self.steps as f32 * TICK.as_secs_f32()
+        } else {
+            self.start.elapsed().as_secs_f32()
+        }
+    }
+
     fn draw_screen(&self, screen: &Screen, area: Rect, buf: &mut Buffer) {
         let st = &self.style;
-        let time = self.start.elapsed().as_secs_f32();
+        let time = self.anim_time();
         let smooth = self.config.smooth;
         let logo = || Logo {
             palette: &self.palette,
