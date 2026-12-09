@@ -40,6 +40,9 @@ mod footsteps;
 /// The operation modes: one operation a board, explanations, levels.
 mod operations;
 
+/// The marks bonus: crosses on wrong numbers raise a multiplier.
+mod mark_bonus;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.

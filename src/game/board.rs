@@ -261,6 +261,21 @@ impl Board {
         }
     }
 
+    /// The player's own crosses ([`Mark::Guess`]) on the board, and how
+    /// many of them sit on wrong numbers. A proven cross is the game's,
+    /// not the player's, so neither count holds it.
+    pub(crate) fn guesses(&self) -> (u32, u32) {
+        let mut own = 0;
+        let mut wrong = 0;
+        for slot in self.slots.iter().flatten() {
+            if slot.mark == Some(Mark::Guess) {
+                own += 1;
+                wrong += u32::from(!slot.cell.correct);
+            }
+        }
+        (own, wrong)
+    }
+
     /// Correct cells still on the board.
     pub(crate) fn remaining(&self) -> usize {
         self.slots

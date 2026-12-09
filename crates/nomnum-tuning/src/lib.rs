@@ -567,14 +567,29 @@ pub struct Marks {
     /// once its explanation is closed; from the next level on, only the
     /// player's own crosses remain.
     pub auto_mark_through_level: u32,
+    /// The marks bonus: how much each of the player's own crosses on a
+    /// wrong number adds to the multiplier on a right eat's points (0.1
+    /// takes 3 such crosses to ×1.3). Whole hundredths, 0.01–1.
+    pub bonus_step: f64,
+    /// Highest the multiplier goes, however many wrong numbers are
+    /// crossed out. Whole hundredths, 1–10.
+    pub bonus_max: f64,
 }
 
 impl Default for Marks {
     fn default() -> Self {
         Marks {
             auto_mark_through_level: 5,
+            bonus_step: 0.1,
+            bonus_max: 2.0,
         }
     }
+}
+
+/// `x` in whole hundredths, if it is one to within float error.
+fn hundredths(x: f64) -> Option<u64> {
+    let h = (x * 100.0).round();
+    ((x * 100.0 - h).abs() < 1e-6 && h >= 0.0).then_some(h as u64)
 }
 
 /// Maze walls: edge walls between neighbouring cells, dealt per level so
@@ -782,6 +797,17 @@ impl Tuning {
             w.density_first <= w.density_max,
             "walls.density_first must not exceed walls.density_max",
         );
+        let mk = &self.marks;
+        need(
+            &mut bad,
+            (0.01..=1.0).contains(&mk.bonus_step) && hundredths(mk.bonus_step).is_some(),
+            "marks.bonus_step must be whole hundredths in 0.01..=1",
+        );
+        need(
+            &mut bad,
+            (1.0..=10.0).contains(&mk.bonus_max) && hundredths(mk.bonus_max).is_some(),
+            "marks.bonus_max must be whole hundredths in 1..=10",
+        );
         self.check_mixed(&mut bad);
         self.check_abilities(&mut bad);
         self.check_gates(&mut bad);
@@ -837,6 +863,25 @@ impl Tuning {
     /// Points for a correct eat at `level`.
     pub fn eat_points(&self, level: u32) -> u64 {
         self.scoring.correct_per_level * u64::from(level)
+    }
+
+    /// The marks bonus multiplier, in hundredths (130 is ×1.3), with
+    /// `wrong` of the player's own crosses on wrong numbers: 1 +
+    /// `bonus_step` × `wrong`, at most `bonus_max`.
+    pub fn mark_multiplier(&self, wrong: u32) -> u64 {
+        let m = &self.marks;
+        let step = hundredths(m.bonus_step).unwrap_or(0);
+        let max = hundredths(m.bonus_max).unwrap_or(100).max(100);
+        (100 + step * u64::from(wrong)).min(max)
+    }
+
+    /// Points for a correct eat at `level` with `wrong` of the player's
+    /// own crosses on wrong numbers: [`Tuning::eat_points`] times
+    /// [`Tuning::mark_multiplier`], to the nearest whole point, a half
+    /// rounding up. Whole numbers all the way, so no float rounding can
+    /// move a score.
+    pub fn marked_eat_points(&self, level: u32, wrong: u32) -> u64 {
+        (self.eat_points(level) * self.mark_multiplier(wrong) + 50) / 100
     }
 
     /// Bonus for clearing `level`.
@@ -1001,6 +1046,24 @@ mod tests {
         assert_eq!(t.min_correct(30), 7);
         assert_eq!(t.min_correct(31), 8);
         assert_eq!((t.eat_points(3), t.clear_bonus(3)), (15, 75));
+        let mult: Vec<u64> = [0, 1, 3, 10, 11, 40].map(|n| t.mark_multiplier(n)).into();
+        assert_eq!(mult, [100, 110, 130, 200, 200, 200]);
+        // 5 × 1.1 = 5.5 rounds up to 6; 15 × 1.3 = 19.5 to 20; 10 × 1.3
+        // is 13 exactly; the cap holds at ×2.
+        assert_eq!(t.marked_eat_points(1, 0), 5);
+        assert_eq!(t.marked_eat_points(1, 1), 6);
+        assert_eq!(t.marked_eat_points(3, 3), 20);
+        assert_eq!(t.marked_eat_points(2, 3), 13);
+        assert_eq!(t.marked_eat_points(1, 2), 6);
+        assert_eq!(t.marked_eat_points(4, 25), 40);
+        // The step and the cap come from the tuning.
+        let mut tuned = Tuning::default();
+        tuned.marks.bonus_step = 0.25;
+        tuned.marks.bonus_max = 1.5;
+        assert_eq!(tuned.validate(), Ok(()));
+        let mult: Vec<u64> = [0, 1, 2, 3].map(|n| tuned.mark_multiplier(n)).into();
+        assert_eq!(mult, [100, 125, 150, 150]);
+        assert_eq!(tuned.marked_eat_points(1, 1), 6, "6.25 rounds down");
         assert_eq!(t.max_snarks(1), 1);
         assert_eq!(t.max_snarks(12), 5);
         assert!((t.spawn_gap(4) - 5.6).abs() < 1e-4);
@@ -1061,6 +1124,13 @@ mod tests {
             |t| t.timings.intermission_every = 0,
             "timings.intermission_every",
         );
+        fails(|t| t.marks.bonus_step = 0.0, "marks.bonus_step");
+        fails(|t| t.marks.bonus_step = 1.5, "marks.bonus_step");
+        fails(|t| t.marks.bonus_step = 0.125, "marks.bonus_step");
+        fails(|t| t.marks.bonus_step = f64::NAN, "marks.bonus_step");
+        fails(|t| t.marks.bonus_max = 0.9, "marks.bonus_max");
+        fails(|t| t.marks.bonus_max = 11.0, "marks.bonus_max");
+        fails(|t| t.marks.bonus_max = 1.555, "marks.bonus_max");
         fails(|t| t.walls.from_level = 1, "walls.from_level");
         fails(|t| t.walls.density_first = -0.1, "walls.density_first");
         fails(|t| t.walls.density_max = 0.5, "walls.density_max");

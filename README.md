@@ -73,6 +73,8 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 
 **Meet the Snarks**, on the main menu after "How to play", is a field guide to everything that moves on the board. Every kind of Snark walks an empty board, one of them wearing each extra trick's badge, with the Reviver floating by, the Helper's friend wandering about and the power-ups on a shelf along the bottom. Steer the magnifying glass over one with the arrows and press Enter to read its field notes: how fast it moves, when it first turns up, what it can learn and how to beat it, all from the game's own numbers. Esc closes the notes, and again goes back to the menu.
 
+Cross out the wrong answers with X and every right answer you eat scores more: each cross on a wrong number adds ×0.1 to a multiplier, up to ×2, shown beside the score as `×1.3 (3 ✗)`. The count is honest: a cross on a right answer adds nothing, so five crosses on the board over `(3 ✗)` mean two of them are on right answers.
+
 "Difficulty" in Settings picks Normal, Hard or Extra hard. Hard gives the Snarks their extra tricks sooner and brings the Reviver, which un-eats numbers; on Extra hard the tricks come sooner still, and a wrong answer hatches into a Snark a few seconds after you step off it. The mode screen shows the difficulty, and each high score says which one it was played on.
 
 Every Snark makes a small sound of its own as it steps, so you can hear one coming. "Music", "Ambience" and "Effects" in Settings turn the tunes, the quiet wind, footsteps and creaks between them, and the sound effects (the steps among them) on or off one by one; M and N do the music and the effects during play. With the music off and the ambience on, the ambience still plays between where the tunes would be.
