@@ -48,6 +48,8 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | `--mute` | No sound at all |
 | `--dump-sfx <dir>` | Write every sound effect and music loop as a WAV file, then exit |
 
+Hints are on by default: stand still for a few seconds and the Nommer may peek at a right answer nearby. Turn them off with "Hints" in Settings.
+
 Settings are saved in `~/.config/nomnum/config.toml` and high scores in `~/.local/share/nomnum/scores.json`.
 
 ## Develop

@@ -1,4 +1,5 @@
-//! Settings: colour depth, theme, smooth edges, volume and sound device.
+//! Settings: colour depth, theme, smooth edges, hints, volume and sound
+//! device.
 //! The app saves each change as soon as it is made.
 
 use ratatui::buffer::Buffer;
@@ -15,15 +16,17 @@ pub enum Row {
     Color,
     Theme,
     Smooth,
+    Hints,
     Volume,
     Sound,
     Back,
 }
 
-pub const ROWS: [Row; 6] = [
+pub const ROWS: [Row; 7] = [
     Row::Color,
     Row::Theme,
     Row::Smooth,
+    Row::Hints,
     Row::Volume,
     Row::Sound,
     Row::Back,
@@ -34,6 +37,7 @@ fn row_label(r: Row) -> &'static str {
         Row::Color => "Colours",
         Row::Theme => "Look",
         Row::Smooth => "Smooth edges",
+        Row::Hints => "Hints",
         Row::Volume => "Volume",
         Row::Sound => "Sound",
         Row::Back => "Back",
@@ -104,6 +108,7 @@ pub fn adjust(cfg: &mut Config, row: Row, delta: i32, devices: &[String]) -> boo
         Row::Color => cfg.color = cycle(&ColorSetting::ALL, cfg.color, delta),
         Row::Theme => cfg.theme = cycle(&[Theme::Color, Theme::Green], cfg.theme, delta),
         Row::Smooth => cfg.smooth = !cfg.smooth,
+        Row::Hints => cfg.hints = !cfg.hints,
         Row::Volume => {
             let steps = (cfg.volume * 10.0).round() as i32 + delta.signum();
             cfg.volume = steps.clamp(0, 10) as f32 / 10.0;
@@ -117,6 +122,10 @@ pub fn adjust(cfg: &mut Config, row: Row, delta: i32, devices: &[String]) -> boo
         Row::Back => {}
     }
     *cfg != before
+}
+
+fn on_off(on: bool) -> String {
+    if on { "On" } else { "Off" }.to_string()
 }
 
 fn volume_bar(volume: f32) -> String {
@@ -158,7 +167,8 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
         let value = match r {
             Row::Color => color_label(cfg.color).to_string(),
             Row::Theme => theme_label(cfg.theme).to_string(),
-            Row::Smooth => if cfg.smooth { "On" } else { "Off" }.to_string(),
+            Row::Smooth => on_off(cfg.smooth),
+            Row::Hints => on_off(cfg.hints),
             Row::Volume => volume_bar(cfg.volume),
             Row::Sound => {
                 let options = sound_options(view.devices);
@@ -223,7 +233,7 @@ mod tests {
         };
         let devices = devices();
         let view = SettingsView {
-            selected: 3,
+            selected: 4,
             config: &cfg,
             devices: &devices,
             message: None,
@@ -234,6 +244,7 @@ mod tests {
             "Automatic",
             "Colour",
             "Smooth edges",
+            "Hints",
             "■■■■■□□□□□  50%",
             "USB Headset",
         ] {
@@ -276,6 +287,12 @@ mod tests {
         assert!(!cfg.smooth);
         assert!(adjust(&mut cfg, Row::Smooth, -1, &d));
         assert!(cfg.smooth);
+
+        assert!(cfg.hints);
+        assert!(adjust(&mut cfg, Row::Hints, 1, &d));
+        assert!(!cfg.hints);
+        assert!(adjust(&mut cfg, Row::Hints, -1, &d));
+        assert!(cfg.hints);
 
         cfg.volume = 0.95;
         assert!(adjust(&mut cfg, Row::Volume, 1, &d));

@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 mod board;
+mod hints;
 mod rules;
 mod snark;
 #[cfg(test)]
@@ -20,6 +21,7 @@ use rand::seq::IndexedRandom;
 use rand::{RngExt, SeedableRng};
 
 use board::Board;
+use hints::Gaze;
 use snark::Snark;
 
 /// Which kind of rule the levels draw from.
@@ -193,6 +195,9 @@ pub struct GameConfig {
     /// Every game-rule number: scoring, lives, board generation, Snarks,
     /// difficulty and timings.
     pub tuning: Tuning,
+    /// Hint mode: the Nommer, left standing still, may peek at a nearby
+    /// right answer (see [`Game::nommer_gaze`]).
+    pub hints: bool,
 }
 
 /// The whole game state.
@@ -212,6 +217,7 @@ pub struct Game {
     nommer: Motion,
     nommer_secs: f32,
     chomp_secs: f32,
+    gaze: Gaze,
     snarks: Vec<Snark>,
     warnings: Vec<Warning>,
     /// Seconds until the next spawn attempt.
@@ -241,6 +247,7 @@ impl Game {
         );
         let lives = cfg.tuning.lives.start;
         let next_life_at = cfg.tuning.lives.points_per_extra;
+        let gaze = Gaze::new(cfg.seed, &cfg.tuning);
         let mut game = Game {
             cfg,
             rng,
@@ -255,6 +262,7 @@ impl Game {
             nommer: still(Pos::default()),
             nommer_secs: 0.0,
             chomp_secs: 0.0,
+            gaze,
             snarks: Vec::new(),
             warnings: Vec::new(),
             spawn_secs: 0.0,
@@ -368,6 +376,15 @@ impl Game {
     pub fn nommer_chomping(&self) -> bool {
         self.chomp_secs > 0.0
     }
+    /// Hint mode: which way the Nommer's eyes look, toward the nearest
+    /// right answer within reach once it has stood still for a while.
+    /// `None` is straight ahead; always `None` with hints off.
+    pub fn nommer_gaze(&self) -> Option<Dir> {
+        if !self.cfg.hints {
+            return None;
+        }
+        self.gaze.dir(self.nommer_pos())
+    }
     pub fn snarks(&self) -> Vec<SnarkView> {
         self.snarks.iter().map(Snark::view).collect()
     }
@@ -396,6 +413,7 @@ impl Game {
         self.nommer = still(centre);
         self.nommer_secs = 0.0;
         self.chomp_secs = 0.0;
+        self.gaze.restart(&self.cfg.tuning);
         self.snarks.clear();
         self.warnings.clear();
         self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
@@ -434,6 +452,8 @@ impl Game {
     }
 
     fn move_nommer(&mut self, dir: Dir) {
+        // Even a move blocked at the edge makes the Nommer look ahead.
+        self.gaze.restart(&self.cfg.tuning);
         let from = self.nommer_pos();
         let to = from.step(dir);
         if !self.board.in_bounds(to) {
@@ -457,6 +477,7 @@ impl Game {
             return;
         };
         self.chomp_secs = self.cfg.tuning.timings.chomp_secs;
+        self.gaze.restart(&self.cfg.tuning);
         if slot.cell.correct {
             self.board.take(pos);
             self.events.push(GameEvent::CorrectEat);
@@ -504,6 +525,11 @@ impl Game {
         if self.spawn_secs <= 0.0 {
             self.try_spawn();
             self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
+        }
+        // Last, so the gaze sees any value a Scrambler changed this frame.
+        if self.cfg.hints && self.nommer.progress >= 1.0 {
+            let at = self.nommer_pos();
+            self.gaze.tick(dt, at, &self.board, &self.cfg.tuning);
         }
     }
 

@@ -12,10 +12,10 @@
     Snarks sneak in from the edges. A flashing mark shows where one is
     coming. If a Snark touches you, you lose a life. Keep away!
     Every 1,000 points earns you an extra life.
+    Stand still and the Nommer may peek at a right answer nearby.
 
     Arrows, WASD or hjkl move   Space/Enter eat
     P pause   M sound on/off   Q back to the menu
-
 
 
 

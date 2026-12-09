@@ -6,6 +6,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::board::{Board, Slot, correct_count};
+use super::hints;
 use super::rules::{self, Op, Value, is_prime};
 use super::snark::Snark;
 use super::*;
@@ -23,6 +24,7 @@ fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
         grid_w: 6,
         grid_h: 5,
         tuning: Tuning::default(),
+        hints: true,
     }
 }
 
@@ -804,6 +806,193 @@ fn spawning_happens_in_play() {
     assert!(warned);
 }
 
+// ---- hints ----
+
+/// A PRIMES game in play with the Nommer at (2, 2) and only `correct`
+/// cells fitting the rule; every other cell holds 4.
+fn hint_game(correct: &[Pos]) -> Game {
+    let mut g = playing(Mode::Primes, 1, 40);
+    put_nommer(&mut g, Pos { x: 2, y: 2 });
+    for (p, _) in cells(&g) {
+        let v = if correct.contains(&p) { 7 } else { 4 };
+        g.board.set(p, Slot::new(&Rule::Primes, Value::Num(v)));
+    }
+    g
+}
+
+/// Runs until just past the current wait.
+fn wait_out(g: &mut Game) {
+    let left = g.gaze.delay - g.gaze.still_secs;
+    run(g, left + 0.05);
+}
+
+#[test]
+fn hint_delay_is_two_to_five_seconds() {
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for seed in 0..400 {
+        let mut g = Game::new(cfg(Mode::Primes, 1, seed));
+        for _ in 0..5 {
+            let d = g.gaze.delay;
+            assert!((2.0..=5.0).contains(&d), "seed {seed}: {d}");
+            (lo, hi) = (lo.min(d), hi.max(d));
+            g.gaze.restart(&T);
+        }
+    }
+    // Spread over the whole range, not stuck at one value.
+    assert!(lo < 2.1 && hi > 4.9, "{lo}..{hi}");
+}
+
+#[test]
+fn gaze_comes_after_the_delay() {
+    let mut g = hint_game(&[Pos { x: 4, y: 2 }]);
+    let delay = g.gaze.delay;
+    run(&mut g, delay - 0.1);
+    assert_eq!(g.nommer_gaze(), None);
+    run(&mut g, 0.15);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn every_move_resets_the_gaze() {
+    let mut g = hint_game(&[Pos { x: 2, y: 4 }]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Down));
+    let before = g.gaze.delay;
+    g.handle(Action::Move(Dir::Left));
+    assert_eq!(g.nommer_gaze(), None);
+    assert_eq!(g.gaze.still_secs, 0.0);
+    // The new wait is drawn afresh, and counts only once the slide ends.
+    assert_ne!(g.gaze.delay, before);
+    run(&mut g, 0.08);
+    assert_eq!(g.gaze.still_secs, 0.0);
+    run(&mut g, 0.05);
+    assert!(g.gaze.still_secs > 0.0);
+
+    // A move blocked at the edge resets it too.
+    put_nommer(&mut g, Pos { x: 0, y: 4 });
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+    g.handle(Action::Move(Dir::Left));
+    assert_eq!(g.nommer().to, Pos { x: 0, y: 4 }, "blocked");
+    assert_eq!(g.nommer_gaze(), None);
+    assert_eq!(g.gaze.still_secs, 0.0);
+}
+
+#[test]
+fn eating_resets_the_gaze() {
+    let target = Pos { x: 3, y: 2 };
+    let mut g = hint_game(&[Pos { x: 2, y: 2 }, target]);
+    wait_out(&mut g);
+    assert_eq!(
+        g.nommer_gaze(),
+        Some(Dir::Down),
+        "standing on a right answer"
+    );
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::CorrectEat]);
+    assert_eq!(g.nommer_gaze(), None);
+    // The next peek goes to the cell that is left.
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn gaze_only_reaches_three_moves() {
+    // (5, 3) is 4 moves away; (5, 2) is 3.
+    let mut g = hint_game(&[Pos { x: 5, y: 3 }]);
+    wait_out(&mut g);
+    run(&mut g, 3.0);
+    assert_eq!(g.nommer_gaze(), None);
+    let mut g = hint_game(&[Pos { x: 5, y: 2 }]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn gaze_looks_along_the_farther_axis() {
+    let at = Pos { x: 2, y: 2 };
+    let look = |dx, dy| {
+        hints::look(
+            at,
+            Pos {
+                x: 2 + dx,
+                y: 2 + dy,
+            },
+        )
+    };
+    assert_eq!(look(0, 0), Dir::Down);
+    assert_eq!(look(2, 1), Dir::Right);
+    assert_eq!(look(-1, -3), Dir::Up);
+    assert_eq!(look(0, 2), Dir::Down);
+    assert_eq!(look(-2, 0), Dir::Left);
+    // A true diagonal looks sideways.
+    assert_eq!(look(1, 1), Dir::Right);
+    assert_eq!(look(-1, -1), Dir::Left);
+}
+
+#[test]
+fn a_tie_keeps_the_current_target() {
+    let (left, right) = (Pos { x: 1, y: 2 }, Pos { x: 3, y: 2 });
+    let mut g = hint_game(&[right]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+    // A cell just as near turns correct (as a Scrambler might make it):
+    // the eyes stay where they are.
+    g.board.set(left, Slot::new(&Rule::Primes, Value::Num(7)));
+    run(&mut g, 0.5);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+    // The target turns wrong: the eyes move to the one left.
+    g.board.set(right, Slot::new(&Rule::Primes, Value::Num(4)));
+    run(&mut g, 0.05);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Left));
+    // None left in reach: straight ahead again.
+    g.board.set(left, Slot::new(&Rule::Primes, Value::Num(4)));
+    run(&mut g, 0.05);
+    assert_eq!(g.nommer_gaze(), None);
+
+    // With no current target, a tie goes to the first in reading order.
+    let (up, down) = (Pos { x: 2, y: 1 }, Pos { x: 2, y: 3 });
+    let mut g = hint_game(&[down, right, up, left]);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Up));
+}
+
+#[test]
+fn a_nearer_answer_wins() {
+    let mut g = hint_game(&[Pos { x: 2, y: 0 }, Pos { x: 3, y: 3 }]);
+    wait_out(&mut g);
+    // Both are 2 moves away: reading order picks (2, 0), above.
+    assert_eq!(g.nommer_gaze(), Some(Dir::Up));
+    let mut g = hint_game(&[Pos { x: 2, y: 0 }, Pos { x: 3, y: 2 }]);
+    wait_out(&mut g);
+    // (3, 2) is 1 move away, nearer than (2, 0).
+    assert_eq!(g.nommer_gaze(), Some(Dir::Right));
+}
+
+#[test]
+fn the_gaze_timer_freezes_outside_playing() {
+    let mut g = hint_game(&[Pos { x: 2, y: 3 }]);
+    let delay = g.gaze.delay;
+    run(&mut g, delay / 2.0);
+    let waited = g.gaze.still_secs;
+    g.handle(Action::TogglePause);
+    run(&mut g, 10.0);
+    assert_eq!(g.gaze.still_secs, waited);
+    g.handle(Action::TogglePause);
+    assert_eq!(g.nommer_gaze(), None);
+    wait_out(&mut g);
+    assert_eq!(g.nommer_gaze(), Some(Dir::Down));
+}
+
+#[test]
+fn hints_off_never_gaze() {
+    let mut g = hint_game(&[Pos { x: 2, y: 2 }, Pos { x: 3, y: 2 }]);
+    g.cfg.hints = false;
+    run(&mut g, 12.0);
+    assert_eq!(g.nommer_gaze(), None);
+    assert_eq!(g.gaze.still_secs, 0.0, "the timer does not run");
+}
+
 // ---- determinism ----
 
 /// FNV-1a over bytes: a digest that stays the same across Rust versions,
@@ -946,20 +1135,31 @@ const DIGESTS: [u64; 6] = [
     0x7015_f21c_1b59_62f3,
 ];
 
-fn digests() -> Vec<u64> {
+fn digests(hints: bool) -> Vec<u64> {
     DIGEST_GAMES
         .into_iter()
         .map(|(mode, level, seed, pace, bot)| {
-            state_digest(&mut Game::new(cfg(mode, level, seed)), 3600, pace, bot)
+            let mut g = Game::new(GameConfig {
+                hints,
+                ..cfg(mode, level, seed)
+            });
+            state_digest(&mut g, 3600, pace, bot)
         })
         .collect()
 }
 
 /// A fixed seed with scripted input gives the digest it gave before the
 /// numbers moved: the same boards, values, Snark moves and timings.
+/// Hints are on here: their random stream is separate from the game's.
 #[test]
 fn fixed_seed_digest_is_unchanged() {
-    let digests = digests();
+    let digests = digests(true);
     println!("digests: {digests:#018x?}");
     assert_eq!(digests, DIGESTS);
+}
+
+/// With hints off the same games give the same digests too.
+#[test]
+fn hints_off_keeps_the_digest() {
+    assert_eq!(digests(false), DIGESTS);
 }

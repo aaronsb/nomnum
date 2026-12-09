@@ -17,7 +17,7 @@ use super::packer::SEXTANTS;
 use super::palette::{ColorDepth, Palette, Theme};
 use super::scene::{Scene, SceneWidget};
 use super::sprites::SNARK_KINDS;
-use crate::game::{Motion, Pos, SnarkKind, SnarkView};
+use crate::game::{Dir, Motion, Pos, SnarkKind, SnarkView};
 
 fn rgb(c: Color) -> (u8, u8, u8) {
     match c {
@@ -188,6 +188,21 @@ fn preview() {
         s.time = t;
         s.chomping = chomp;
         show_scene(name, &s, &palette);
+    }
+    // Hint mode: the Nommer at rest on a labelled cell, looking ahead and
+    // each way, then blinking while it looks up.
+    for (name, gaze, t) in [
+        ("ahead", None, 0.5),
+        ("up", Some(Dir::Up), 0.5),
+        ("down", Some(Dir::Down), 0.5),
+        ("left", Some(Dir::Left), 0.5),
+        ("right", Some(Dir::Right), 0.5),
+        ("blink", Some(Dir::Up), 0.05),
+    ] {
+        let mut s = Scene::new(1, 1);
+        s.set_label(0, 0, Some("13"));
+        (s.time, s.gaze) = (t, gaze);
+        show_scene(&format!("gaze_{name}"), &s, &palette);
     }
     for kind in SNARK_KINDS {
         let mut s = Scene::new(2, 1);

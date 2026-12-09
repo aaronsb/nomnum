@@ -50,6 +50,7 @@ pub struct Tuning {
     pub difficulty: Difficulty,
     pub timings: Timings,
     pub music: Music,
+    pub hints: Hints,
 }
 
 /// Points.
@@ -408,6 +409,27 @@ pub struct Music {
 impl Default for Music {
     fn default() -> Self {
         Music { hurry_at: 3 }
+    }
+}
+
+/// Hint mode: the Nommer peeks at a nearby right answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hints {
+    /// Farthest a correct cell may be for the Nommer to peek at it, in
+    /// moves (Manhattan distance; its own cell is 0).
+    pub radius: u32,
+    /// Seconds the Nommer must stand still before it peeks, drawn
+    /// uniformly each time the wait restarts.
+    pub delay_secs: Span<f32>,
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Hints {
+            radius: 3,
+            delay_secs: Span::new(2.0, 5.0),
+        }
     }
 }
 

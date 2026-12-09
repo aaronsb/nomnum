@@ -40,6 +40,8 @@ Example explanations:
 
 **Levels and lives.** Clearing a level scores a bonus of 25 × level. Every third level ends with a short intermission. Start with 3 lives, earn one more every 1,000 points, hold at most 6.
 
+**Hints.** On by default ("Hints" in Settings, `hints` in the config file). While playing, when a correct cell lies within 3 moves of the Nommer (Manhattan distance; its own cell counts as 0) and the Nommer has stood still for a random 2–5 s, its eyes look toward the nearest such cell: left, right, up or down, along the axis where the cell is farther, sideways on a true diagonal, and down at a correct cell it stands on. On a tie the eyes keep their current cell if it is still among the nearest, else take the first in reading order. Any move, even one blocked at the edge, and any eat make it look ahead again and restart the wait with a new random length; the wait freezes outside play. If the cell it looks at is eaten or scrambled, it looks at the next nearest, or ahead if none is in reach. The wait is drawn from a random stream of its own, seeded from the game seed, so hints never change the boards or the Snarks. The radius and the wait's range are in `nomnum-tuning`.
+
 ## Snarks
 
 Snarks enter from the board's edges; one touch costs a life. A new type joins at each of the first four levels.
@@ -81,7 +83,7 @@ A cell holding three or more colours loses detail; sprites keep at most two colo
 
 **Resizing during play.** A low-frequency check re-reads the terminal size. Smaller than launch: pause and ask for the window to be restored. Larger: keep playing, show a notice. The board keeps its launch layout either way.
 
-**Sprites and motion.** Sprites are small bitmaps at sextant resolution, stored as text art in the source (`..##..` rows with a palette key). Nommer: idle plus two chomp frames. Each Snark: two walk frames. Game logic stays on the grid; rendering interpolates sprites between cells over 100 ms for the Nommer and over each Snark's step time. Sprites cross label rows while moving; the pixels win for those frames. Render at 30 fps; ratatui only writes changed cells.
+**Sprites and motion.** Sprites are small bitmaps at sextant resolution, stored as text art in the source (`..##..` rows with a palette key). Nommer: idle plus two chomp frames. For hints, the art shows the eyes looking ahead and the code names each frame's eye whites; the four looks are made from that by moving the pupils one pixel inside the whites (sideways they slide to the side they look toward, down they sink behind the lower lid). The whites, the outline and its smoothing marks stay put, and the gaze shows only while the Nommer rests. Each Snark: two walk frames. Game logic stays on the grid; rendering interpolates sprites between cells over 100 ms for the Nommer and over each Snark's step time. Sprites cross label rows while moving; the pixels win for those frames. Render at 30 fps; ratatui only writes changed cells.
 
 **Colour.** Default palette: 16 colours in the spirit of 1980s home-computer low-res palettes. 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, otherwise nearest of the 256 xterm colours, otherwise 16 ANSI colours. An optional green-screen theme draws everything in shades of phosphor green.
 
@@ -138,7 +140,7 @@ Screens: startup check (sextant test + audio device pick), title (animated sexta
 | N | Sound effects on or off |
 | Q, Esc | Quit to the menu (asks to confirm) |
 
-Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
+Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `smooth = true|false`, `hints = true|false`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
 
 Flags: `--mode`, `--level`, `--seed` (repeatable boards), `--mute`, `--dump-sfx <dir>`.
 

@@ -58,7 +58,7 @@ pub fn draw() -> Framebuffer {
     }
 
     // The Nommer, aligned to whole cells, at rest.
-    fb.blit(sprites::nommer(NommerFrame::Idle), 46, 4, true);
+    fb.blit(sprites::nommer(NommerFrame::Idle, None), 46, 4, true);
     fb
 }
 

@@ -12,6 +12,11 @@
 //! cell that holds only body and board. The rows are raw strings so a `\`
 //! takes one column.
 //!
+//! The Nommer's eyes can look up, down, left or right (hint mode). Its art
+//! shows the eyes looking ahead; [`NOMMER_EYES`] says where the eye whites
+//! are, and the other looks are made from that at start-up by moving the
+//! pupils inside the whites (see [`look`]).
+//!
 //! The art keeps at most two colours per terminal cell when the sprite
 //! rests in a grid cell (see `rest_cells_hold_two_colours` below): the
 //! sprite's rows 2–4 and 5–7 fill whole terminal rows, and rows 0–1 share
@@ -22,7 +27,7 @@ use std::sync::LazyLock;
 
 use super::mosaic::hint;
 use super::palette::idx;
-use crate::game::SnarkKind;
+use crate::game::{Dir, SnarkKind};
 
 /// The framebuffer value a sprite uses for "draw nothing here".
 pub const TRANSPARENT: u8 = 255;
@@ -126,6 +131,19 @@ const NOMMER_ART: [[&str; SPRITE_H]; 4] = [
         r"##kkrrrrkk##",
         r".\########/.",
     ],
+];
+
+/// A rectangle of sprite pixels: x, y, width, height.
+pub type Region = (usize, usize, usize, usize);
+
+/// The eye whites of each Nommer frame. The blink has its eyes shut and
+/// the wide chomp has them pushed up with no pupils, so those two look
+/// the same whatever the gaze.
+pub const NOMMER_EYES: [&[Region]; 4] = [
+    &[(2, 2, 2, 3), (8, 2, 2, 3)], // idle
+    &[],                           // blink
+    &[(2, 2, 2, 3), (8, 2, 2, 3)], // chomp 1
+    &[],                           // chomp 2
 ];
 
 #[rustfmt::skip]
@@ -246,8 +264,63 @@ pub fn snark_color(kind: SnarkKind) -> u8 {
     }
 }
 
-static NOMMER: LazyLock<[Sprite; 4]> =
-    LazyLock::new(|| NOMMER_ART.map(|art| Sprite::parse(&art, NOMMER_COLOR)));
+/// The gazes a Nommer frame is drawn with, in the order they are stored.
+const GAZES: [Option<Dir>; 5] = [
+    None,
+    Some(Dir::Up),
+    Some(Dir::Down),
+    Some(Dir::Left),
+    Some(Dir::Right),
+];
+
+/// Every Nommer frame, each with every gaze.
+static NOMMER: LazyLock<[[Sprite; 5]; 4]> = LazyLock::new(|| {
+    std::array::from_fn(|f| {
+        let ahead = Sprite::parse(&NOMMER_ART[f], NOMMER_COLOR);
+        GAZES.map(|gaze| match gaze {
+            Some(dir) => look(&ahead, NOMMER_EYES[f], dir),
+            None => ahead.clone(),
+        })
+    })
+});
+
+/// The sprite with the pupils inside each of `eyes` moved one pixel
+/// toward `dir`; the whites stay put. Sideways, a pupil slides to the side
+/// of its eye it looks toward and stays whole. Up, it rises one pixel.
+/// Down, it sinks one pixel behind the lower lid, so only its top shows.
+/// Every pixel outside the eyes, and every smoothing mark, is unchanged.
+pub fn look(ahead: &Sprite, eyes: &[Region], dir: Dir) -> Sprite {
+    let (dx, dy): (i32, i32) = match dir {
+        Dir::Up => (0, -1),
+        Dir::Down => (0, 1),
+        Dir::Left => (-1, 0),
+        Dir::Right => (1, 0),
+    };
+    let mut s = ahead.clone();
+    for &(ex, ey, ew, eh) in eyes {
+        let pupil: Vec<(usize, usize)> = (ey..ey + eh)
+            .flat_map(|y| (ex..ex + ew).map(move |x| (x, y)))
+            .filter(|&(x, y)| ahead.px[y * ahead.w + x] == idx::BLACK)
+            .collect();
+        let (Some(left), Some(right)) = (
+            pupil.iter().map(|p| p.0).min(),
+            pupil.iter().map(|p| p.0).max(),
+        ) else {
+            continue;
+        };
+        let dx = dx.clamp(ex as i32 - left as i32, (ex + ew - 1) as i32 - right as i32);
+        for y in ey..ey + eh {
+            s.px[y * s.w + ex..y * s.w + ex + ew].fill(idx::WHITE);
+        }
+        for (x, y) in pupil {
+            let (x, y) = ((x as i32 + dx) as usize, y as i32 + dy);
+            if (ey as i32..(ey + eh) as i32).contains(&y) {
+                s.px[y as usize * s.w + x] = idx::BLACK;
+            }
+        }
+    }
+    s
+}
 
 static SNARKS: LazyLock<[[Sprite; 2]; 4]> = LazyLock::new(|| {
     std::array::from_fn(|k| {
@@ -256,8 +329,10 @@ static SNARKS: LazyLock<[[Sprite; 2]; 4]> = LazyLock::new(|| {
     })
 });
 
-pub fn nommer(frame: NommerFrame) -> &'static Sprite {
-    &NOMMER[frame as usize]
+/// A Nommer frame with its eyes looking toward `gaze`, or ahead.
+pub fn nommer(frame: NommerFrame, gaze: Option<Dir>) -> &'static Sprite {
+    let g = GAZES.iter().position(|g| *g == gaze).unwrap_or(0);
+    &NOMMER[frame as usize][g]
 }
 
 /// A Snark's walk frame; `frame` is 0 or 1 (odd values read as 1).
@@ -279,7 +354,9 @@ mod tests {
             NommerFrame::Chomp1,
             NommerFrame::Chomp2,
         ] {
-            v.push((format!("nommer {f:?}"), nommer(f)));
+            for gaze in GAZES {
+                v.push((format!("nommer {f:?} {gaze:?}"), nommer(f, gaze)));
+            }
         }
         for kind in SNARK_KINDS {
             for frame in 0..2 {

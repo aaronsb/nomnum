@@ -482,6 +482,7 @@ impl App {
             grid_w: layout.grid_w,
             grid_h: layout.grid_h,
             tuning: Tuning::default(),
+            hints: self.config.hints,
         });
         Screen::Play(Box::new(Play {
             game,
@@ -734,7 +735,7 @@ impl App {
                     }
                 }
                 Row::Sound => self.start_audio(),
-                Row::Smooth | Row::Back => {}
+                Row::Smooth | Row::Hints | Row::Back => {}
             }
             self.save_config();
         }

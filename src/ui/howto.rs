@@ -54,6 +54,9 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
             "coming. If a Snark touches you, you lose a life. Keep away!",
         )),
         Line::from(t("Every 1,000 points earns you an extra life.")),
+        Line::from(t(
+            "Stand still and the Nommer may peek at a right answer nearby.",
+        )),
         Line::raw(""),
         Line::from(vec![
             key("Arrows"),
@@ -100,7 +103,7 @@ mod tests {
     fn how_to_play() {
         let st = UiStyle::new(Theme::Color);
         let text = draw(80, 24, |area, buf| render(area, buf, &st));
-        for needle in ["Nommer", "rule", "Snarks", "Space", "WASD", "pause"] {
+        for needle in ["Nommer", "rule", "Snarks", "Space", "WASD", "pause", "peek"] {
             assert!(text.contains(needle), "{needle}\n{text}");
         }
         assert_snapshot("howto", &text);

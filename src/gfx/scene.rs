@@ -43,6 +43,9 @@ pub struct Scene {
     pub nommer: Motion,
     /// Mouth animation after an eat.
     pub chomping: bool,
+    /// Hint mode: which way the Nommer's eyes look; `None` is ahead. Shown
+    /// only while it rests.
+    pub gaze: Option<Dir>,
     pub snarks: Vec<SnarkView>,
     pub warnings: Vec<Warning>,
     /// Seconds since launch: warning flashes and idle blinks.
@@ -63,6 +66,7 @@ impl Scene {
                 progress: 1.0,
             },
             chomping: false,
+            gaze: None,
             snarks: Vec::new(),
             warnings: Vec::new(),
             time: 0.0,
@@ -81,6 +85,7 @@ impl Scene {
         }
         scene.nommer = game.nommer();
         scene.chomping = game.nommer_chomping();
+        scene.gaze = game.nommer_gaze();
         scene.snarks = game.snarks();
         scene.warnings = game.warnings();
         scene.time = time;
@@ -155,8 +160,9 @@ impl Scene {
             fb.blit(sprites::snark(s.kind, s.frame), x, y, at_rest(s.motion));
         }
         let (x, y) = sprite_pos(self.nommer);
-        let frame = sprites::nommer(self.nommer_frame());
-        fb.blit(frame, x, y, at_rest(self.nommer));
+        let rest = at_rest(self.nommer);
+        let gaze = self.gaze.filter(|_| rest);
+        fb.blit(sprites::nommer(self.nommer_frame(), gaze), x, y, rest);
     }
 }
 
@@ -532,6 +538,93 @@ pub(crate) mod tests {
         assert_eq!(mosaics(&render(&s)), []);
         s.nommer.progress = 0.5;
         assert_eq!(mosaics(&render(&s)), []);
+    }
+
+    /// The black pixels inside the Nommer's eye whites, in sprite
+    /// coordinates, when it rests in cell (0, 0).
+    fn pupils(fb: &Framebuffer) -> Vec<(i32, i32)> {
+        let (ox, oy) = SPRITE_REST;
+        let mut v = Vec::new();
+        for &(ex, ey, ew, eh) in sprites::NOMMER_EYES[0] {
+            for y in ey as i32..(ey + eh) as i32 {
+                for x in ex as i32..(ex + ew) as i32 {
+                    match fb.get(ox + x, oy + y) {
+                        Some(idx::BLACK) => v.push((x, y)),
+                        Some(idx::WHITE) => {}
+                        other => panic!("eye pixel ({x}, {y}) is {other:?}"),
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    fn in_an_eye(fb_x: i32, fb_y: i32) -> bool {
+        let (x, y) = (fb_x - SPRITE_REST.0, fb_y - SPRITE_REST.1);
+        sprites::NOMMER_EYES[0].iter().any(|&(ex, ey, ew, eh)| {
+            (ex as i32..(ex + ew) as i32).contains(&x) && (ey as i32..(ey + eh) as i32).contains(&y)
+        })
+    }
+
+    /// Each gaze moves the pupils to the expected pixels, inside eye
+    /// whites that stay put; everything else, smoothing marks included,
+    /// draws as it does looking ahead.
+    #[test]
+    fn gaze_moves_only_the_pupils() {
+        let cases = [
+            (None, vec![(3, 3), (3, 4), (8, 3), (8, 4)]),
+            (Some(Dir::Up), vec![(3, 2), (3, 3), (8, 2), (8, 3)]),
+            (Some(Dir::Down), vec![(3, 4), (8, 4)]),
+            (Some(Dir::Left), vec![(2, 3), (2, 4), (8, 3), (8, 4)]),
+            (Some(Dir::Right), vec![(3, 3), (3, 4), (9, 3), (9, 4)]),
+        ];
+        let mut s = Scene::new(1, 1);
+        s.time = 0.5; // idle frame
+        let ahead = s.draw();
+        let ahead_mosaics = mosaics(&render(&s));
+        for (gaze, want) in cases {
+            s.gaze = gaze;
+            let fb = s.draw();
+            assert_eq!(pupils(&fb), want, "{gaze:?}");
+            for y in 0..fb.height() as i32 {
+                for x in 0..fb.width() as i32 {
+                    assert_eq!(
+                        fb.hint(x, y),
+                        ahead.hint(x, y),
+                        "{gaze:?} mark at ({x}, {y})"
+                    );
+                    if !in_an_eye(x, y) {
+                        assert_eq!(fb.get(x, y), ahead.get(x, y), "{gaze:?} at ({x}, {y})");
+                    }
+                }
+            }
+            assert_eq!(mosaics(&render(&s)), ahead_mosaics, "{gaze:?}");
+        }
+    }
+
+    /// The gaze shows only at rest, and frames without pupils (the blink,
+    /// the wide chomp) draw the same whatever it is; the half chomp moves
+    /// its pupils like the idle face.
+    #[test]
+    fn gaze_shows_at_rest_on_frames_with_pupils() {
+        let mut s = Scene::new(2, 1);
+        s.nommer = Motion {
+            from: Pos { x: 0, y: 0 },
+            to: Pos { x: 1, y: 0 },
+            progress: 0.5,
+        };
+        s.time = 0.5;
+        let ahead = s.draw();
+        s.gaze = Some(Dir::Left);
+        assert_eq!(s.draw(), ahead, "moving: eyes ahead");
+
+        let mut s = Scene::new(1, 1);
+        for (t, chomp, moves) in [(0.05, false, false), (0.0, true, false), (0.1, true, true)] {
+            (s.time, s.chomping, s.gaze) = (t, chomp, None);
+            let ahead = s.draw();
+            s.gaze = Some(Dir::Up);
+            assert_eq!(s.draw() != ahead, moves, "t={t} chomp={chomp}");
+        }
     }
 
     /// Eyes, mouths and feet are never smoothed: at rest, every smoothed
