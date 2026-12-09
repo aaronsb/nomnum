@@ -468,6 +468,17 @@ fn validate_catches_a_broken_recipe() {
         errs.iter().any(|e| e.contains("brackets_and_braces")),
         "{errs:?}"
     );
+    // A ×1 table makes every number a right answer, and its near-misses
+    // underflow: a multiples range must start at 2.
+    let mut t = Tuning::default();
+    t.multiples.n_low_first = 1;
+    t.multiples.n_spread = 1;
+    let errs = t.validate().unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("multiples range starts below 2")),
+        "{errs:?}"
+    );
 }
 
 // ---- bare numbers ----
@@ -517,6 +528,11 @@ fn bare_near_misses_from_the_design() {
     };
     let near = made(Builder::MultipleNear, Rule::MultiplesOf(7), 1);
     assert!(near.contains(&27) && near.contains(&44), "{near:?}");
+    // Nothing smaller than the table itself: 5 can't pass for a 7.
+    for n in 2..=12 {
+        let near = made(Builder::MultipleNear, Rule::MultiplesOf(n), 1);
+        assert!(near.iter().all(|x| *x > n), "×{n}: {near:?}");
+    }
     assert!(made(Builder::MultipleOtherTable, Rule::MultiplesOf(7), 3).contains(&48));
     assert!(made(Builder::FactorOfNeighbour, Rule::FactorsOf(36), 3).contains(&8));
     assert!(made(Builder::FactorMultiple, Rule::FactorsOf(36), 1).contains(&24));

@@ -331,7 +331,9 @@ fn factors_boards_show_different_factors() {
             let board = Board::generate(&rule, level, 6, 5, &T, &mut rng);
             let times = right_answers(&board);
             assert!(times.len() >= 6, "{t}: {times:?}");
-            assert!(times.values().all(|n| *n <= 2), "{t}: {times:?}");
+            // On a 6×5 board no factor repeats: 1 joins the deck when the
+            // target's other factors fall short of the board's minimum.
+            assert!(times.values().all(|n| *n == 1), "{t}: {times:?}");
             assert!(times.get(&1).copied().unwrap_or(0) <= 1, "{t}: {times:?}");
             assert!(!times.contains_key(&t), "{t}: {times:?}");
             assert!(times.keys().any(|x| *x >= 10), "{t}: {times:?}");
@@ -1540,9 +1542,9 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// below held across that change, so only the boards moved. Before that
 /// they were recorded when boards moved to a random stream of their own.
 const DIGESTS: [u64; 6] = [
-    0x71ce_1604_479f_cdb4,
+    0x9ac4_d56f_88a6_fe6a,
     0xcc35_ac2c_1d9a_673c,
-    0x8e37_54cb_423f_9f15,
+    0x3be2_a05f_0e16_f2c7,
     0x318b_baef_9780_96d9,
     0xadf1_fb29_fd2a_95e3,
     0xc366_9826_40da_7a5a,

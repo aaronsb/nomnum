@@ -114,6 +114,19 @@ impl<'a> Dealer<'a> {
         self.deck.as_ref().map(|d| d.answers.len())
     }
 
+    /// For a board that needs `needed` right cells: when a Factors deck
+    /// has fewer distinct answers, 1 joins it (once), so a target with few
+    /// factors fills the minimum without repeating one.
+    pub fn stretch_to(&mut self, needed: usize) {
+        if let (Rule::FactorsOf(_), Some(deck)) = (self.ask.rule, self.deck.as_mut())
+            && deck.answers.len() < needed
+            && !deck.answers.contains(&1)
+        {
+            deck.answers.push(1);
+            deck.once = Some(1);
+        }
+    }
+
     /// Notes a value already on the board, so the dealer avoids repeating
     /// it where it can.
     pub fn seen(&mut self, v: &Value) {

@@ -61,6 +61,7 @@ impl Board {
         let n = (w * h) as usize;
         let mut dealer = Dealer::new(rule, level, tuning, rng);
         let mut count = correct_count(n, tuning, rng);
+        dealer.stretch_to(tuning.min_correct(n));
         if let Some(distinct) = dealer.distinct_correct() {
             count = count.min(distinct.max(tuning.min_correct(n)));
         }

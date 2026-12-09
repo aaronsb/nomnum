@@ -656,6 +656,11 @@ impl Tuning {
                     lo >= 1 && lo <= hi,
                     &format!("multiples range is empty at level {level}"),
                 );
+                need(
+                    &mut bad,
+                    self.multiples_range(level).0 >= 2,
+                    &format!("multiples range starts below 2 at level {level}"),
+                );
                 let (lo, hi) = self.factors_range(level);
                 need(
                     &mut bad,

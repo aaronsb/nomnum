@@ -47,10 +47,11 @@ fn misses(b: Builder, ask: &Ask) -> Vec<u32> {
             let top = ask.tuning.multiples.max_multiplier;
             let in_range = move |x: &u32| *x > 0 && *x <= n * top + 2 && !x.is_multiple_of(n);
             match b {
-                // 27 by 28, 44 by 42.
+                // 27 by 28, 44 by 42; never below the table itself, where
+                // a number can't pass for one of its multiples.
                 Builder::MultipleNear => (1..=top)
                     .flat_map(|k| [n * k - 2, n * k - 1, n * k + 1, n * k + 2])
-                    .filter(|x| in_range(x) && *x > 1)
+                    .filter(|x| in_range(x) && *x > n)
                     .collect(),
                 // 48 in the 7s: a multiple from the next table over, or
                 // any other if the neighbours have none.
