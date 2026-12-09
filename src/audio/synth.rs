@@ -1,6 +1,8 @@
 //! Oscillators and the voice pool. Everything here is allocation-free so
 //! it can run inside the audio callback.
 
+use super::music::{MUSIC_GAIN, Music, MusicCmd};
+
 /// Sample rate used for offline rendering and WAV dumps.
 pub const RENDER_RATE: u32 = 44_100;
 /// Number of simultaneous voices.
@@ -92,15 +94,73 @@ fn triangle(phase: f32) -> f32 {
     4.0 * (phase - 0.5).abs() - 1.0
 }
 
+/// Phase accumulator and waveform generator shared by effect and music
+/// voices.
+#[derive(Clone, Copy)]
+pub struct Osc {
+    phase: f32,
+    noise: u32,
+    noise_val: f32,
+    fresh: bool,
+}
+
+impl Osc {
+    pub const NEW: Osc = Osc {
+        phase: 0.0,
+        noise: 0x1234_5678,
+        noise_val: 0.0,
+        fresh: true,
+    };
+
+    /// Restart at phase zero; the noise generator state carries on.
+    pub fn restart(&mut self) {
+        self.phase = 0.0;
+        self.fresh = true;
+    }
+
+    pub fn sample(&mut self, wave: Wave, f: f32, duty: f32, sr: f32) -> f32 {
+        let dt = (f / sr).min(0.5);
+        self.phase += dt;
+        let wrapped = self.phase >= 1.0;
+        if wrapped {
+            self.phase -= 1.0;
+        }
+        let p = self.phase;
+        let v = match wave {
+            Wave::Square => pulse(p, dt, 0.5, true),
+            Wave::Pulse => pulse(p, dt, duty.clamp(0.05, 0.95), true),
+            Wave::Saw => saw(p, dt),
+            Wave::Triangle => triangle(p),
+            Wave::Noise => {
+                if wrapped || self.fresh {
+                    self.noise ^= self.noise << 13;
+                    self.noise ^= self.noise >> 17;
+                    self.noise ^= self.noise << 5;
+                    self.noise_val = (self.noise as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                }
+                self.noise_val
+            }
+        };
+        self.fresh = false;
+        v
+    }
+}
+
+/// Click guard gain for sample `pos` of a note `len` samples long.
+pub fn guard_gain(pos: u32, len: u32, sr: f32) -> f32 {
+    let ramp = (RAMP_SECS * sr).min(len as f32 * 0.5).max(1.0);
+    ((pos as f32 + 1.0) / ramp)
+        .min((len - pos) as f32 / ramp)
+        .min(1.0)
+}
+
 #[derive(Clone, Copy)]
 struct Voice {
     track: Option<Track>,
     step: usize,
     pos: u32,
     step_len: u32,
-    phase: f32,
-    noise: u32,
-    noise_val: f32,
+    osc: Osc,
     age: u32,
 }
 
@@ -110,9 +170,7 @@ impl Voice {
         step: 0,
         pos: 0,
         step_len: 0,
-        phase: 0.0,
-        noise: 0x1234_5678,
-        noise_val: 0.0,
+        osc: Osc::NEW,
         age: 0,
     };
 
@@ -121,7 +179,7 @@ impl Voice {
         self.step = 0;
         self.pos = 0;
         self.age = 0;
-        self.phase = 0.0;
+        self.osc.restart();
         self.step_len = Self::len(&track.steps[0], sr);
     }
 
@@ -147,38 +205,13 @@ impl Voice {
         let step = track.steps[self.step];
         let frac = self.pos as f32 / self.step_len as f32;
         let f = step.f0 + (step.f1 - step.f0) * frac;
-        let ramp = (RAMP_SECS * sr).min(self.step_len as f32 * 0.5).max(1.0);
-        let gain = ((self.pos as f32 + 1.0) / ramp)
-            .min((self.step_len - self.pos) as f32 / ramp)
-            .min(1.0);
+        let gain = guard_gain(self.pos, self.step_len, sr);
         self.pos += 1;
         self.age += 1;
         if f <= 0.0 {
             return 0.0;
         }
-        let dt = (f / sr).min(0.5);
-        self.phase += dt;
-        let wrapped = self.phase >= 1.0;
-        if wrapped {
-            self.phase -= 1.0;
-        }
-        let p = self.phase;
-        let v = match step.wave {
-            Wave::Square => pulse(p, dt, 0.5, true),
-            Wave::Pulse => pulse(p, dt, step.duty.clamp(0.05, 0.95), true),
-            Wave::Saw => saw(p, dt),
-            Wave::Triangle => triangle(p),
-            Wave::Noise => {
-                if wrapped || self.age == 1 {
-                    self.noise ^= self.noise << 13;
-                    self.noise ^= self.noise >> 17;
-                    self.noise ^= self.noise << 5;
-                    self.noise_val = (self.noise as f32 / u32::MAX as f32) * 2.0 - 1.0;
-                }
-                self.noise_val
-            }
-        };
-        v * track.level * gain
+        self.osc.sample(step.wave, f, step.duty, sr) * track.level * gain
     }
 }
 
@@ -196,8 +229,12 @@ fn soft_clip(x: f32) -> f32 {
 pub struct Synth {
     voices: [Voice; VOICES],
     sample_rate: f32,
+    music: Music,
     pub volume: f32,
+    /// Master mute: silences everything.
     pub muted: bool,
+    pub music_muted: bool,
+    pub sfx_muted: bool,
 }
 
 impl Synth {
@@ -205,13 +242,23 @@ impl Synth {
         Synth {
             voices: [Voice::IDLE; VOICES],
             sample_rate: sample_rate as f32,
+            music: Music::new(sample_rate),
             volume: 1.0,
             muted: false,
+            music_muted: false,
+            sfx_muted: false,
         }
+    }
+
+    pub fn music_command(&mut self, cmd: MusicCmd) {
+        self.music.command(cmd);
     }
 
     /// Start every track of an effect, stealing the oldest voices if full.
     pub fn trigger(&mut self, sfx: super::Sfx) {
+        if self.sfx_muted {
+            return;
+        }
         for track in super::sfx::tracks(sfx) {
             if track.steps.is_empty() {
                 continue;
@@ -234,11 +281,15 @@ impl Synth {
         for v in &mut self.voices {
             sum += v.next(self.sample_rate);
         }
+        // The sequencer always advances so it stays in time when muted.
+        let music = self.music.next_sample() * MUSIC_GAIN;
         if self.muted {
-            0.0
-        } else {
-            soft_clip(sum * self.volume.clamp(0.0, 1.0))
+            return 0.0;
         }
+        if !self.music_muted {
+            sum += music;
+        }
+        soft_clip(sum * self.volume.clamp(0.0, 1.0))
     }
 }
 

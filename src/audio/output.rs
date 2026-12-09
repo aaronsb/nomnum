@@ -8,7 +8,23 @@ use cpal::{Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::Sfx;
+use super::music::MusicCmd;
 use super::synth::Synth;
+
+/// What travels over the queue to the callback.
+#[derive(Clone, Copy, Debug)]
+pub enum Event {
+    Sfx(Sfx),
+    Music(MusicCmd),
+}
+
+/// Flags the callback reads each buffer.
+pub struct Flags {
+    pub volume: AtomicU32,
+    pub muted: AtomicBool,
+    pub music_muted: AtomicBool,
+    pub sfx_muted: AtomicBool,
+}
 
 const QUEUE: usize = 64;
 
@@ -86,13 +102,18 @@ pub fn list_devices() -> Vec<String> {
 
 pub struct Output {
     pub stream: Stream,
-    pub tx: Producer<Sfx>,
-    pub volume: Arc<AtomicU32>,
-    pub muted: Arc<AtomicBool>,
+    pub tx: Producer<Event>,
+    pub flags: Arc<Flags>,
     pub name: String,
 }
 
-pub fn open(device: Option<&str>, volume: f32, muted: bool) -> Option<Output> {
+pub fn open(
+    device: Option<&str>,
+    volume: f32,
+    muted: bool,
+    music_muted: bool,
+    sfx_muted: bool,
+) -> Option<Output> {
     let _q = QuietStderr::new();
     let host = cpal::default_host();
     let dev = device
@@ -101,20 +122,23 @@ pub fn open(device: Option<&str>, volume: f32, muted: bool) -> Option<Output> {
     let name = device_name(&dev);
     let (config, format) = pick_config(&dev)?;
 
-    let (tx, rx) = RingBuffer::<Sfx>::new(QUEUE);
-    let vol = Arc::new(AtomicU32::new(volume.to_bits()));
-    let mute = Arc::new(AtomicBool::new(muted));
+    let (tx, rx) = RingBuffer::<Event>::new(QUEUE);
+    let flags = Arc::new(Flags {
+        volume: AtomicU32::new(volume.to_bits()),
+        muted: AtomicBool::new(muted),
+        music_muted: AtomicBool::new(music_muted),
+        sfx_muted: AtomicBool::new(sfx_muted),
+    });
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(&dev, config, rx, &vol, &mute)?,
-        SampleFormat::I16 => build::<i16>(&dev, config, rx, &vol, &mute)?,
+        SampleFormat::F32 => build::<f32>(&dev, config, rx, &flags)?,
+        SampleFormat::I16 => build::<i16>(&dev, config, rx, &flags)?,
         _ => return None,
     };
     stream.play().ok()?;
     Some(Output {
         stream,
         tx,
-        volume: vol,
-        muted: mute,
+        flags,
         name,
     })
 }
@@ -147,25 +171,30 @@ fn pick_config(dev: &Device) -> Option<(StreamConfig, SampleFormat)> {
 fn build<T>(
     dev: &Device,
     config: StreamConfig,
-    mut rx: Consumer<Sfx>,
-    vol: &Arc<AtomicU32>,
-    mute: &Arc<AtomicBool>,
+    mut rx: Consumer<Event>,
+    flags: &Arc<Flags>,
 ) -> Option<Stream>
 where
     T: SizedSample + FromSample<f32>,
 {
     let channels = (config.channels as usize).max(1);
     let mut synth = Synth::new(config.sample_rate);
-    let vol = Arc::clone(vol);
-    let mute = Arc::clone(mute);
+    let flags = Arc::clone(flags);
     dev.build_output_stream(
         config,
         move |data: &mut [T], _| {
-            synth.volume = f32::from_bits(vol.load(Ordering::Relaxed));
-            synth.muted = mute.load(Ordering::Relaxed);
-            while let Ok(sfx) = rx.pop() {
-                if !synth.muted {
-                    synth.trigger(sfx);
+            synth.volume = f32::from_bits(flags.volume.load(Ordering::Relaxed));
+            synth.muted = flags.muted.load(Ordering::Relaxed);
+            synth.music_muted = flags.music_muted.load(Ordering::Relaxed);
+            synth.sfx_muted = flags.sfx_muted.load(Ordering::Relaxed);
+            while let Ok(ev) = rx.pop() {
+                match ev {
+                    Event::Sfx(sfx) => {
+                        if !synth.muted {
+                            synth.trigger(sfx);
+                        }
+                    }
+                    Event::Music(cmd) => synth.music_command(cmd),
                 }
             }
             for frame in data.chunks_mut(channels) {
