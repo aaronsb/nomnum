@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::Span;
+
 /// Builder names a Multiples recipe may use.
 pub const MULTIPLES_BUILDERS: [&str; 3] = ["multiple_near", "multiple_other_table", "multiple_any"];
 /// Builder names a Factors recipe may use.
@@ -29,6 +31,25 @@ pub const EQUALS_BUILDERS: [&str; 10] = [
     "squares_halves",
 ];
 
+/// Builder names an Addition recipe may use.
+pub const ADDITION_BUILDERS: [&str; 5] = [
+    "add_facts",
+    "make_ten",
+    "near_doubles",
+    "add_ones",
+    "add_tens",
+];
+/// Builder names a Subtraction recipe may use.
+pub const SUBTRACTION_BUILDERS: [&str; 4] = ["sub_facts", "subtract_to", "sub_ones", "sub_tens"];
+/// Builder names a Multiplication recipe may use.
+pub const MULTIPLICATION_BUILDERS: [&str; 3] = ["times_table", "times_fact", "times_big"];
+/// Builder names a Division recipe may use.
+pub const DIVISION_BUILDERS: [&str; 3] = ["divide_table", "division_fact", "divide_big"];
+
+/// Largest table in Multiplication and Division, and the most a table is
+/// multiplied by: the twelve times table.
+pub const MAX_TABLE: u32 = 12;
+
 /// Which builders make each mode's cells, level by level. The
 /// `nomnum-builders` crate implements every builder name.
 ///
@@ -47,6 +68,14 @@ pub struct Recipes {
     pub factors: Vec<Stage>,
     pub primes: Vec<Stage>,
     pub equals: Vec<Stage>,
+    /// The operation modes: a target, and cells that each use one
+    /// operation only. Their difficulty grows with each stage's targets
+    /// (`answers`, or for Multiplication `tables` times 2 to `times_max`)
+    /// and tables as much as with its builders.
+    pub addition: Vec<Stage>,
+    pub subtraction: Vec<Stage>,
+    pub multiplication: Vec<Stage>,
+    pub division: Vec<Stage>,
 }
 
 /// A recipe from one level on.
@@ -66,6 +95,20 @@ pub struct Stage {
     pub targets: Vec<(u32, u32)>,
     /// Weight of a rule number not listed in `targets`.
     pub other_targets: u32,
+    /// Addition, Subtraction and Division: the range a board's target is
+    /// drawn from (the sum, the difference, the quotient). Unused
+    /// elsewhere: a Multiplication target is a table times 2 to
+    /// `times_max`.
+    pub answers: Option<Span<u32>>,
+    /// Multiplication and Division: the times tables in play, as (table,
+    /// weight) pairs, each from 2 to [`MAX_TABLE`]. A Multiplication
+    /// target is a table drawn by weight times 2 to `times_max`; a table
+    /// fact multiplies by one of them, or divides by one. Unused
+    /// elsewhere.
+    pub tables: Vec<(u32, u32)>,
+    /// Multiplication and Division: the most a table is multiplied by,
+    /// and so the largest quotient of a table fact.
+    pub times_max: u32,
 }
 
 impl Default for Stage {
@@ -76,6 +119,9 @@ impl Default for Stage {
             builders: BTreeMap::new(),
             targets: Vec::new(),
             other_targets: 1,
+            answers: None,
+            tables: Vec::new(),
+            times_max: 10,
         }
     }
 }
@@ -97,6 +143,27 @@ impl Stage {
         Stage {
             targets: targets.to_vec(),
             other_targets,
+            ..self
+        }
+    }
+
+    /// The stage at `tier` with `builders` and their weights, keeping
+    /// its tables.
+    fn with_builders(self, tier: u8, builders: &[(&str, u32)]) -> Stage {
+        Stage::new(self.from_level, tier, builders).with_tables(&self.tables, self.times_max)
+    }
+
+    fn with_answers(self, min: u32, max: u32) -> Stage {
+        Stage {
+            answers: Some(Span::new(min, max)),
+            ..self
+        }
+    }
+
+    fn with_tables(self, tables: &[(u32, u32)], times_max: u32) -> Stage {
+        Stage {
+            tables: tables.to_vec(),
+            times_max,
             ..self
         }
     }
@@ -236,8 +303,165 @@ impl Default for Recipes {
                     ],
                 ),
             ],
+            addition: addition(),
+            subtraction: subtraction(),
+            multiplication: multiplication(),
+            division: division(),
         }
     }
+}
+
+/// Addition: small facts and make-ten, then sums that cross a ten, then
+/// two digits plus one, then two digits plus two.
+fn addition() -> Vec<Stage> {
+    vec![
+        Stage::new(
+            1,
+            1,
+            &[("add_facts", 3), ("make_ten", 2), ("near_doubles", 2)],
+        )
+        .with_answers(8, 14),
+        Stage::new(
+            3,
+            2,
+            &[("make_ten", 4), ("add_facts", 2), ("near_doubles", 1)],
+        )
+        .with_answers(11, 16),
+        Stage::new(
+            5,
+            3,
+            &[("add_ones", 4), ("make_ten", 2), ("near_doubles", 1)],
+        )
+        .with_answers(25, 70),
+        Stage::new(
+            8,
+            4,
+            &[
+                ("add_tens", 4),
+                ("add_ones", 2),
+                ("make_ten", 1),
+                ("near_doubles", 1),
+            ],
+        )
+        .with_answers(40, 99),
+        Stage::new(
+            11,
+            4,
+            &[("add_tens", 4), ("add_ones", 1), ("near_doubles", 1)],
+        )
+        .with_answers(60, 150),
+    ]
+}
+
+/// Subtraction: facts within 20, then borrowing, then two digits take
+/// away one or two. Subtract-to-target (`30−6`) joins with borrowing,
+/// since it takes away from as high as 22.
+fn subtraction() -> Vec<Stage> {
+    vec![
+        Stage::new(1, 1, &[("sub_facts", 1)]).with_answers(2, 10),
+        Stage::new(
+            3,
+            2,
+            &[("sub_ones", 4), ("sub_facts", 2), ("subtract_to", 2)],
+        )
+        .with_answers(5, 30),
+        Stage::new(
+            5,
+            3,
+            &[("sub_tens", 4), ("sub_ones", 2), ("subtract_to", 1)],
+        )
+        .with_answers(10, 60),
+        Stage::new(
+            8,
+            4,
+            &[("sub_tens", 4), ("sub_ones", 1), ("subtract_to", 1)],
+        )
+        .with_answers(15, 85),
+    ]
+}
+
+/// The tables 2 to [`MAX_TABLE`] that weigh more than 0 by `w`.
+fn tables(w: impl Fn(u32) -> u32) -> Vec<(u32, u32)> {
+    (2..=MAX_TABLE)
+        .map(|n| (n, w(n)))
+        .filter(|(_, w)| *w > 0)
+        .collect()
+}
+
+/// The times tables by stage, shared by Multiplication and Division: ×2
+/// ×3 ×4 ×5 ×10, then ×6 ×9 and ×11 join, then every table to ×11, then
+/// ×12. Each stage weighs its newest tables most. The stages have no
+/// builders yet.
+fn table_stages() -> [Stage; 4] {
+    let at = |from_level, w: fn(u32) -> u32, times_max| {
+        Stage::new(from_level, 1, &[]).with_tables(&tables(w), times_max)
+    };
+    [
+        at(1, |n| u32::from([2, 3, 4, 5, 10].contains(&n)), 10),
+        at(
+            3,
+            |n| match n {
+                6 | 9 | 11 => 3,
+                2..=5 | 10 => 1,
+                _ => 0,
+            },
+            10,
+        ),
+        at(
+            5,
+            |n| match n {
+                7 | 8 => 3,
+                6 | 9 | 11 => 2,
+                2..=5 | 10 => 1,
+                _ => 0,
+            },
+            10,
+        ),
+        at(
+            8,
+            |n| match n {
+                12 => 3,
+                11 | 6..=9 => 2,
+                _ => 1,
+            },
+            MAX_TABLE,
+        ),
+    ]
+}
+
+/// Multiplication: table facts as the tables grow, then a two-digit
+/// number times a one-digit one. The Equals times fact, which runs to
+/// ×12, joins with the ×11 and ×12 tables.
+fn multiplication() -> Vec<Stage> {
+    let [a, b, c, d] = table_stages();
+    vec![
+        a.with_builders(1, &[("times_table", 1)]),
+        b.with_builders(2, &[("times_table", 1)]),
+        c.with_builders(3, &[("times_table", 1)]),
+        d.with_builders(
+            4,
+            &[("times_table", 3), ("times_big", 3), ("times_fact", 1)],
+        ),
+    ]
+}
+
+/// Division: the inverse facts, growing as Multiplication's tables do,
+/// then a two-digit answer.
+fn division() -> Vec<Stage> {
+    let [a, b, c, d] = table_stages();
+    vec![
+        a.with_builders(1, &[("divide_table", 1)])
+            .with_answers(2, 10),
+        b.with_builders(2, &[("divide_table", 1)])
+            .with_answers(2, 10),
+        c.with_builders(3, &[("divide_table", 3), ("division_fact", 1)])
+            .with_answers(2, 10),
+        d.with_builders(
+            4,
+            &[("divide_big", 3), ("divide_table", 2), ("division_fact", 1)],
+        )
+        .with_answers(10, 25),
+    ]
 }
 
 impl Recipes {
@@ -261,10 +485,25 @@ impl Recipes {
         ]
     }
 
+    /// The operation modes' stages with the builder names each may use,
+    /// for checks.
+    pub fn operations(&self) -> [(&'static str, &[Stage], &'static [&'static str]); 4] {
+        [
+            ("addition", &self.addition, &ADDITION_BUILDERS),
+            ("subtraction", &self.subtraction, &SUBTRACTION_BUILDERS),
+            (
+                "multiplication",
+                &self.multiplication,
+                &MULTIPLICATION_BUILDERS,
+            ),
+            ("division", &self.division, &DIVISION_BUILDERS),
+        ]
+    }
+
     /// Every reason the recipes can't be played; empty if none.
     pub(crate) fn problems(&self) -> Vec<String> {
         let mut bad = Vec::new();
-        for (mode, stages, known) in self.modes() {
+        for (mode, stages, known) in self.modes().into_iter().chain(self.operations()) {
             if stages.is_empty() {
                 bad.push(format!("recipes.{mode} is empty"));
                 continue;
@@ -301,6 +540,39 @@ impl Recipes {
                 }
             }
         }
+        for (mode, stages, _) in self.operations() {
+            for s in stages {
+                operation_problems(mode, s, &mut bad);
+            }
+        }
         bad
+    }
+}
+
+/// What an operation mode's stage needs to draw a target: answers from 2
+/// up, low to high (Addition, Subtraction, Division), and tables from 2
+/// to [`MAX_TABLE`], some weighing more than 0, with a `times_max` from 2
+/// to it (Multiplication, Division).
+fn operation_problems(mode: &str, s: &Stage, bad: &mut Vec<String>) {
+    let at = format!("recipes.{mode} from level {}", s.from_level);
+    if mode != "multiplication" {
+        match s.answers {
+            None => bad.push(format!("{at}: needs answers")),
+            Some(a) if a.min < 2 || a.min > a.max => {
+                bad.push(format!("{at}: answers must run from 2 up, low to high"));
+            }
+            Some(_) => {}
+        }
+    }
+    if mode == "multiplication" || mode == "division" {
+        if s.tables.iter().all(|(_, w)| *w == 0) {
+            bad.push(format!("{at}: every table weighs 0"));
+        }
+        if s.tables.iter().any(|(n, _)| !(2..=MAX_TABLE).contains(n)) {
+            bad.push(format!("{at}: tables must run from 2 to {MAX_TABLE}"));
+        }
+        if !(2..=MAX_TABLE).contains(&s.times_max) {
+            bad.push(format!("{at}: times_max must be from 2 to {MAX_TABLE}"));
+        }
     }
 }

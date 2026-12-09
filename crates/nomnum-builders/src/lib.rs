@@ -12,14 +12,17 @@
 //! board's cells one at a time, falling back to another builder of the
 //! recipe when one can't reach the target.
 //!
-//! Equals cells are [`Expr`] trees. Multiples, Factors and Primes cells
-//! stay bare numbers, since an expression would give the answer away.
+//! Equals cells are [`Expr`] trees, and so are the cells of the
+//! operation modes (Addition, Subtraction, Multiplication, Division),
+//! each with one operation only. Multiples, Factors and Primes cells stay
+//! bare numbers, since an expression would give the answer away.
 
 mod dealer;
 mod equals;
 mod expr;
 mod gate;
 mod numbers;
+mod ops;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +33,7 @@ pub use dealer::Dealer;
 pub use equals::equals_target;
 pub use expr::{Expr, MAX_LABEL, Op};
 pub use gate::{GateProblem, LADDER_STEPS, gate_problem};
+pub use ops::{kind_op, operation_target};
 
 /// The PRIMES badge as text: P, as the board draws it in pixels.
 pub const PRIME_BADGE: char = 'P';
@@ -41,27 +45,34 @@ pub enum Rule {
     FactorsOf(u32),
     Primes,
     Equals(i64),
+    /// An operation mode: expressions worth the target that use the one
+    /// operation, `7+5` for ADD TO MAKE 12.
+    Using(Op, i64),
 }
 
 impl Rule {
-    /// The rule line shown above the board, e.g. "MULTIPLES OF 7".
+    /// The rule line shown above the board, e.g. "MULTIPLES OF 7" or
+    /// "TAKE AWAY TO MAKE 7".
     pub fn title(&self) -> String {
         match self {
             Rule::MultiplesOf(n) => format!("MULTIPLES OF {n}"),
             Rule::FactorsOf(t) => format!("FACTORS OF {t}"),
             Rule::Primes => "PRIMES".to_string(),
             Rule::Equals(t) => format!("EQUALS {t}"),
+            Rule::Using(op, t) => format!("{} TO MAKE {t}", op_verb(*op)),
         }
     }
 
     /// The rule's badge, as text: "×7", "÷36", "=12", and "P" for
-    /// PRIMES, whose badge on a board is a P drawn in pixels.
+    /// PRIMES, whose badge on a board is a P drawn in pixels; an
+    /// operation mode's is its sign and target, "+12" or "−7".
     pub fn badge(&self) -> String {
         match self {
             Rule::MultiplesOf(n) => format!("×{n}"),
             Rule::FactorsOf(t) => format!("÷{t}"),
             Rule::Primes => PRIME_BADGE.to_string(),
             Rule::Equals(t) => format!("={t}"),
+            Rule::Using(op, t) => format!("{}{t}", op.symbol()),
         }
     }
 
@@ -72,16 +83,18 @@ impl Rule {
             Rule::FactorsOf(_) => RuleKind::Factors,
             Rule::Primes => RuleKind::Primes,
             Rule::Equals(_) => RuleKind::Equals,
+            Rule::Using(op, _) => ops::op_kind(*op),
         }
     }
 
-    /// Whether `v` fits the rule.
+    /// Whether `v` fits the rule. An operation mode's cell fits by its
+    /// value, as an Equals cell does; its builders use its operation.
     pub fn fits(&self, v: &Value) -> bool {
         match (self, v) {
             (Rule::MultiplesOf(n), Value::Num(x)) => *x > 0 && x % n == 0,
             (Rule::FactorsOf(t), Value::Num(x)) => *x > 0 && t % x == 0,
             (Rule::Primes, Value::Num(x)) => is_prime(*x),
-            (Rule::Equals(t), Value::Expr(e)) => e.eval() == Some(*t),
+            (Rule::Equals(t) | Rule::Using(_, t), Value::Expr(e)) => e.eval() == Some(*t),
             _ => false,
         }
     }
@@ -115,7 +128,9 @@ impl Rule {
                 let p = smallest_factor(*x);
                 format!("{x} is not prime: {x} = {p}×{}.", x / p)
             }
-            (Rule::Equals(t), Value::Expr(e)) if e.eval().is_some_and(|r| r != *t) => {
+            (Rule::Equals(t) | Rule::Using(_, t), Value::Expr(e))
+                if e.eval().is_some_and(|r| r != *t) =>
+            {
                 equals::explain(*t, e)
             }
             _ => format!(
@@ -134,6 +149,7 @@ impl Rule {
             Rule::FactorsOf(_) => &r.factors,
             Rule::Primes => &r.primes,
             Rule::Equals(_) => &r.equals,
+            Rule::Using(op, _) => ops::stages(*op, tuning),
         }
     }
 
@@ -216,10 +232,30 @@ pub enum Builder {
     PrimeEven,
     /// Primes: 1.
     PrimeOne,
+    /// Addition: two numbers from 2 to 10, `7+5`.
+    AddFacts,
+    /// Addition: two digits and one, `34+7`, crossing a ten or not.
+    AddOnes,
+    /// Addition: two digits and two, `47+38`, carrying or not.
+    AddTens,
+    /// Subtraction: within 20, `13−5`.
+    SubFacts,
+    /// Subtraction: two digits take away one, `43−7`, borrowing or not.
+    SubOnes,
+    /// Subtraction: two digits take away two, `72−38`, borrowing or not.
+    SubTens,
+    /// Multiplication: a table of the level times 2 up, `4×6`.
+    TimesTable,
+    /// Multiplication: two digits times one, `13×4`.
+    TimesBig,
+    /// Division: a table fact turned round, `42÷7`.
+    DivideTable,
+    /// Division: a two-digit answer, `84÷4`.
+    DivideBig,
 }
 
 impl Builder {
-    pub const ALL: [Builder; 20] = [
+    pub const ALL: [Builder; 30] = [
         Builder::MakeTen,
         Builder::NearDoubles,
         Builder::SubtractTo,
@@ -240,6 +276,16 @@ impl Builder {
         Builder::PrimeSquare,
         Builder::PrimeEven,
         Builder::PrimeOne,
+        Builder::AddFacts,
+        Builder::AddOnes,
+        Builder::AddTens,
+        Builder::SubFacts,
+        Builder::SubOnes,
+        Builder::SubTens,
+        Builder::TimesTable,
+        Builder::TimesBig,
+        Builder::DivideTable,
+        Builder::DivideBig,
     ];
 
     /// The name recipes use.
@@ -265,6 +311,16 @@ impl Builder {
             Builder::PrimeSquare => "prime_square",
             Builder::PrimeEven => "prime_even",
             Builder::PrimeOne => "prime_one",
+            Builder::AddFacts => "add_facts",
+            Builder::AddOnes => "add_ones",
+            Builder::AddTens => "add_tens",
+            Builder::SubFacts => "sub_facts",
+            Builder::SubOnes => "sub_ones",
+            Builder::SubTens => "sub_tens",
+            Builder::TimesTable => "times_table",
+            Builder::TimesBig => "times_big",
+            Builder::DivideTable => "divide_table",
+            Builder::DivideBig => "divide_big",
         }
     }
 
@@ -277,6 +333,13 @@ impl Builder {
         equals::FORMS.iter().any(|(b, _)| *b == self)
     }
 
+    /// The operation it uses in an operation mode, if it serves one: its
+    /// own (`add_facts`, `times_table`) or, for the Equals builders that
+    /// make one operation only, that one.
+    pub fn op(self) -> Option<Op> {
+        ops::op_of(self)
+    }
+
     /// A right answer for the rule, or `None` if this builder can't reach
     /// the target (or doesn't serve the rule's mode).
     pub fn correct<R: Rng + ?Sized>(self, ask: &Ask, rng: &mut R) -> Option<Value> {
@@ -285,7 +348,11 @@ impl Builder {
                 Value::Expr(equals::build(self, t, ask.tier, ask.tuning, rng)?.0)
             }
             Rule::Equals(_) => return None,
-            _ if self.is_equals() => return None,
+            Rule::Using(op, t) => {
+                let ctx = ops::Ctx::new(op, ask.level, ask.tuning);
+                Value::Expr(ops::build(self, t, &ctx, rng)?.0)
+            }
+            _ if self.is_equals() || self.op().is_some() => return None,
             _ => Value::Num(numbers::right(ask, rng)?),
         };
         Some(v).filter(|v| ask.rule.fits(v))
@@ -299,10 +366,25 @@ impl Builder {
                 Value::Expr(equals::distractor(self, t, ask.tier, ask.tuning, rng)?)
             }
             Rule::Equals(_) => return None,
-            _ if self.is_equals() => return None,
+            Rule::Using(op, t) => {
+                let ctx = ops::Ctx::new(op, ask.level, ask.tuning);
+                Value::Expr(ops::distractor(self, t, &ctx, rng)?)
+            }
+            _ if self.is_equals() || self.op().is_some() => return None,
             _ => Value::Num(numbers::wrong(self, ask, rng)?),
         };
         Some(v).filter(|v| !ask.rule.fits(v) && v.label().chars().count() <= MAX_LABEL)
+    }
+}
+
+/// What an operation mode's rule line asks: "ADD", "TAKE AWAY",
+/// "MULTIPLY" or "DIVIDE" (to make the target).
+pub fn op_verb(op: Op) -> &'static str {
+    match op {
+        Op::Add => "ADD",
+        Op::Sub => "TAKE AWAY",
+        Op::Mul => "MULTIPLY",
+        Op::Div => "DIVIDE",
     }
 }
 

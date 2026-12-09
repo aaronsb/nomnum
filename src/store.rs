@@ -607,6 +607,42 @@ mod tests {
         );
     }
 
+    /// Each operation mode keeps a table of its own, under its own name,
+    /// beside the others; a file from before them loads as it was, with
+    /// their tables empty.
+    #[test]
+    fn operation_modes_keep_their_own_tables() {
+        let mut scores = Scores::default();
+        scores.insert(Mode::Addition, entry("Ad", 40));
+        scores.insert(Mode::Subtraction, entry("Su", 30));
+        scores.insert(Mode::Multiplication, entry("Mu", 20));
+        scores.insert(Mode::Division, entry("Di", 10));
+        scores.insert(Mode::Equals, entry("Eq", 50));
+        let text = scores.to_json();
+        for key in ["addition", "subtraction", "multiplication", "division"] {
+            assert!(text.contains(&format!("\"{key}\"")), "{key}: {text}");
+        }
+        let back = Scores::parse(&text);
+        assert_eq!(back, scores);
+        assert_eq!(back.top(Mode::Multiplication)[0].name, "Mu");
+        assert_eq!(back.top(Mode::Division)[0].name, "Di");
+
+        let old = Scores::parse(
+            r#"{"equals": [{"name":"Old","score":90,"level":3,"date":"2026-01-02"}],
+                "mixed": [{"name":"Mix","score":70,"level":2,"date":"2026-01-04","difficulty":"hard"}]}"#,
+        );
+        assert_eq!(old.top(Mode::Equals)[0].name, "Old");
+        assert_eq!(old.top(Mode::Mixed)[0].name, "Mix");
+        for mode in [
+            Mode::Addition,
+            Mode::Subtraction,
+            Mode::Multiplication,
+            Mode::Division,
+        ] {
+            assert!(old.top(mode).is_empty(), "{mode:?}");
+        }
+    }
+
     #[test]
     fn bad_scores_file_gives_empty_table() {
         let dir = temp_dir("badscores");

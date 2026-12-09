@@ -4,13 +4,17 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use nomnum_tuning::{
-    EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS, PRIMES_BUILDERS, Recipes, Tuning,
+    ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS,
+    MULTIPLICATION_BUILDERS, PRIMES_BUILDERS, Recipes, SUBTRACTION_BUILDERS, Tuning,
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::equals::{self, Slip};
 use crate::*;
+
+/// The operation modes: one operation a board, near misses, growth.
+mod operations;
 
 static T: LazyLock<Tuning> = LazyLock::new(Tuning::default);
 
@@ -340,6 +344,10 @@ fn recipe_names_are_the_builders() {
         .chain(&MULTIPLES_BUILDERS)
         .chain(&FACTORS_BUILDERS)
         .chain(&PRIMES_BUILDERS)
+        .chain(&ADDITION_BUILDERS)
+        .chain(&SUBTRACTION_BUILDERS)
+        .chain(&MULTIPLICATION_BUILDERS)
+        .chain(&DIVISION_BUILDERS)
         .copied()
         .collect();
     assert_eq!(all, listed);
@@ -351,6 +359,21 @@ fn recipe_names_are_the_builders() {
             .map(|b| b.name())
             .collect()
     );
+    // Each operation mode's names are the builders that serve its
+    // operation, reused Equals ones among them.
+    for (op, list) in [
+        (Op::Add, &ADDITION_BUILDERS[..]),
+        (Op::Sub, &SUBTRACTION_BUILDERS),
+        (Op::Mul, &MULTIPLICATION_BUILDERS),
+        (Op::Div, &DIVISION_BUILDERS),
+    ] {
+        let serving: BTreeSet<&str> = Builder::ALL
+            .iter()
+            .filter(|b| b.op() == Some(op))
+            .map(|b| b.name())
+            .collect();
+        assert_eq!(serving, list.iter().copied().collect(), "{op:?}");
+    }
     for b in Builder::ALL {
         assert_eq!(Builder::from_name(b.name()), Some(b));
     }
@@ -359,8 +382,10 @@ fn recipe_names_are_the_builders() {
 /// Every builder appears in its mode's recipe at some level.
 #[test]
 fn every_builder_is_reachable_at_some_level() {
+    let recipes = T.recipes.modes().into_iter().chain(T.recipes.operations());
+    let recipes: Vec<_> = recipes.collect();
     for b in Builder::ALL {
-        let found = T.recipes.modes().into_iter().any(|(_, stages, _)| {
+        let found = recipes.iter().any(|(_, stages, _)| {
             stages
                 .iter()
                 .any(|s| s.builders.get(b.name()).is_some_and(|w| *w > 0))

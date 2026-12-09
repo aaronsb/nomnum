@@ -2,7 +2,7 @@
 //! Snark catches. What fits a rule, why a value misses it and how cells
 //! are built live in the `nomnum-builders` crate.
 
-use nomnum_builders::{Value, equals_target, pick_weighted};
+use nomnum_builders::{Op, Value, equals_target, operation_target, pick_weighted};
 use nomnum_tuning::{RuleKind, Tuning};
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt};
@@ -119,7 +119,17 @@ fn rule_up_to(kind: RuleKind, level: u32, max: u32, tuning: &Tuning, rng: &mut S
         ),
         RuleKind::Primes => Rule::Primes,
         RuleKind::Equals => Rule::Equals(equals_target(level, tuning, rng)),
+        RuleKind::Addition => operation(Op::Add, level, tuning, rng),
+        RuleKind::Subtraction => operation(Op::Sub, level, tuning, rng),
+        RuleKind::Multiplication => operation(Op::Mul, level, tuning, rng),
+        RuleKind::Division => operation(Op::Div, level, tuning, rng),
     }
+}
+
+/// An operation mode's rule for `level`: a target its recipe's builders
+/// can reach with `op` alone.
+fn operation(op: Op, level: u32, tuning: &Tuning, rng: &mut StdRng) -> Rule {
+    Rule::Using(op, operation_target(op, level, tuning, rng))
 }
 
 /// What the box says after a wrong eat of `value`, which misses `rule`.

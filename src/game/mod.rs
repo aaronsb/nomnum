@@ -50,15 +50,27 @@ pub enum Mode {
     Primes,
     Equals,
     Mixed,
+    /// The operation modes: a target, and cells that each use one
+    /// operation, `7+5` for ADD TO MAKE 12.
+    Addition,
+    Subtraction,
+    Multiplication,
+    Division,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 5] = [
+    /// Every mode, in menu order: the rule modes and Mixed, then the
+    /// operation modes.
+    pub const ALL: [Mode; 9] = [
         Mode::Multiples,
         Mode::Factors,
         Mode::Primes,
         Mode::Equals,
         Mode::Mixed,
+        Mode::Addition,
+        Mode::Subtraction,
+        Mode::Multiplication,
+        Mode::Division,
     ];
 
     /// Display name, e.g. "Multiples".
@@ -69,6 +81,10 @@ impl Mode {
             Mode::Primes => "Primes",
             Mode::Equals => "Equals",
             Mode::Mixed => "Mixed",
+            Mode::Addition => "Addition",
+            Mode::Subtraction => "Subtraction",
+            Mode::Multiplication => "Multiplication",
+            Mode::Division => "Division",
         }
     }
 
@@ -81,7 +97,17 @@ impl Mode {
             Mode::Primes => Some(RuleKind::Primes),
             Mode::Equals => Some(RuleKind::Equals),
             Mode::Mixed => None,
+            Mode::Addition => Some(RuleKind::Addition),
+            Mode::Subtraction => Some(RuleKind::Subtraction),
+            Mode::Multiplication => Some(RuleKind::Multiplication),
+            Mode::Division => Some(RuleKind::Division),
         }
+    }
+
+    /// Whether it is an operation mode, whose cells each use one
+    /// operation.
+    pub fn is_operation(self) -> bool {
+        self.kind().and_then(nomnum_builders::kind_op).is_some()
     }
 }
 

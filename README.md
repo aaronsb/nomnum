@@ -8,6 +8,8 @@ The GIF is nomnum playing itself with `--autoplay`, recorded by `tools/record_gi
 
 Quick mental math, but it's an arcade game! Hunt down every multiple of 7, every factor of 36, every prime, or every sum that makes 24, while the Snarks close in. Watch out for the tricky ones: 27 looks a lot like a multiple of 7, and 19+5 almost makes 25. Eat a wrong one and the game stops to show you why, so every slip teaches you something.
 
+To practise one operation at a time, pick Addition, Subtraction, Multiplication or Division: every number on the board is a sum (or a take-away, a times fact, a share), and you eat the ones that make the target. They start with small facts and the 2, 3, 4, 5 and 10 times tables, and work up to two-digit numbers and the 12 times table.
+
 Every level brings something new: twisting maze walls, gates that open only when you solve their puzzle, power-ups hidden in secret pockets, and Snarks that learn to leap, chase and scramble the numbers. There's a ghostly Reviver that brings eaten numbers back, a bonus dash when you clear the board, and chiptune music that speeds up as the last answers run out. It's all drawn in chunky pixel art, right in your terminal.
 
 ## Install on Arch
@@ -62,7 +64,7 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 
 | Flag | Effect |
 |---|---|
-| `--mode <multiples\|factors\|primes\|equals\|mixed>` | Skip the menu and start this mode |
+| `--mode <mode>` | Skip the menu and start this mode: `multiples`, `factors`, `primes`, `equals`, `mixed`, `addition`, `subtraction`, `multiplication` or `division` |
 | `--level <n>` | Start at level n |
 | `--seed <n>` | The same boards every time |
 | `--mute` | No sound at all |

@@ -1,4 +1,6 @@
-//! Mode select: each mode with a one-line description.
+//! Mode select: each mode with a one-line description, in two groups,
+//! the rule modes and the operation modes, and an example of the chosen
+//! one's rule under them.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -15,6 +17,10 @@ pub fn description(mode: Mode) -> &'static str {
         Mode::Primes => "Eat the numbers with exactly two factors",
         Mode::Equals => "Find the sums that make the target",
         Mode::Mixed => "Every number wears its own rule as a badge",
+        Mode::Addition => "Only +: add to make the target",
+        Mode::Subtraction => "Only −: take away to make the target",
+        Mode::Multiplication => "Only ×: multiply to make the target",
+        Mode::Division => "Only ÷: divide to make the target",
     }
 }
 
@@ -26,8 +32,25 @@ pub fn example(mode: Mode) -> &'static str {
         Mode::Primes => "PRIMES: 2, 13, 29",
         Mode::Equals => "EQUALS 12: 7+5, 3×4, 36÷3",
         Mode::Mixed => "×7 14 is right, ÷36 14 is wrong, P 13 is right",
+        Mode::Addition => "ADD TO MAKE 12: 7+5, 9+3, 4+8",
+        Mode::Subtraction => "TAKE AWAY TO MAKE 7: 15−8, 12−5, 10−3",
+        Mode::Multiplication => "MULTIPLY TO MAKE 24: 3×8, 4×6, 2×12",
+        Mode::Division => "DIVIDE TO MAKE 6: 30÷5, 42÷7, 12÷2",
     }
 }
+
+/// The heading over each group of modes.
+fn heading(operation: bool) -> &'static str {
+    if operation {
+        "One operation"
+    } else {
+        "Number rules"
+    }
+}
+
+/// Columns before a description: the marker, the widest name
+/// ("Multiplication") and the gap after it.
+const NAME_COLS: usize = 20;
 
 /// What the mode screen shows besides the modes.
 pub struct ModesView {
@@ -56,7 +79,19 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &ModesView, st: &UiStyle) {
     centered_lines(row(area, 2), buf, vec![Line::from(about)]);
 
     let mut lines = Vec::new();
+    let mut group = None;
     for (i, mode) in Mode::ALL.into_iter().enumerate() {
+        if group != Some(mode.is_operation()) {
+            if group.is_some() {
+                lines.push(Line::raw(""));
+            }
+            group = Some(mode.is_operation());
+            // In line with the names, past the marker.
+            lines.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(heading(mode.is_operation()), st.accent),
+            ]));
+        }
         let (marker, name_style) = if i == view.selected {
             ("▶ ", st.selected)
         } else {
@@ -64,14 +99,16 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &ModesView, st: &UiStyle) {
         };
         lines.push(Line::from(vec![
             Span::styled(marker, st.title),
-            Span::styled(format!(" {:<9} ", mode.name()), name_style),
+            Span::styled(format!(" {:<14} ", mode.name()), name_style),
             Span::styled(format!("  {}", description(mode)), st.text),
         ]));
+    }
+    if let Some(&mode) = Mode::ALL.get(view.selected) {
+        lines.push(Line::raw(""));
         lines.push(Line::from(vec![
-            Span::raw(format!("{:15}", "")),
+            Span::raw(format!("{:NAME_COLS$}", "")),
             Span::styled(example(mode), st.dim),
         ]));
-        lines.push(Line::raw(""));
     }
     let list = centered(area, 66, lines.len() as u16);
     let list = Rect {
@@ -112,6 +149,34 @@ mod tests {
         assert!(text.contains("Difficulty: Normal"), "{text}");
         assert!(!text.contains("starting at level"));
         assert_snapshot("modes", &text);
+    }
+
+    /// The nine modes fit an 80×24 screen in two groups, with the chosen
+    /// mode's example under them and the key hints on the last row; each
+    /// choice shows its own example and no other.
+    #[test]
+    fn every_choice_fits_and_shows_its_example() {
+        use unicode_width::UnicodeWidthStr;
+        let st = UiStyle::new(Theme::Color);
+        for (i, mode) in Mode::ALL.into_iter().enumerate() {
+            let v = view(i, 1, Challenge::Normal);
+            let text = draw(80, 24, |area, buf| render(area, buf, &v, &st));
+            let rows: Vec<&str> = text.lines().collect();
+            assert_eq!(rows.len(), 24, "{text}");
+            assert!(rows.iter().all(|r| r.width() <= 80), "{text}");
+            assert!(rows[23].contains("Enter play"), "{text}");
+            assert!(text.contains(&format!("▶  {}", mode.name())), "{text}");
+            for other in Mode::ALL {
+                let shown = text.contains(example(other));
+                assert_eq!(shown, other == mode, "{mode:?} selected, {other:?}\n{text}");
+            }
+            // The headings come before their groups.
+            let at = |s: &str| rows.iter().position(|r| r.contains(s)).unwrap();
+            assert!(at("Number rules") < at("Multiples"), "{text}");
+            assert!(at("Mixed") < at("One operation"), "{text}");
+            assert!(at("One operation") < at("Addition"), "{text}");
+            assert!(at("Division") < at(example(mode)), "{text}");
+        }
     }
 
     #[test]

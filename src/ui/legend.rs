@@ -8,6 +8,7 @@
 //! (`×7 MULTIPLES · ÷36 FACTORS · P PRIMES · =24 EQUALS`), then the badges
 //! alone. At 80 columns four kinds take the shorter form.
 
+use nomnum_builders::op_verb;
 use ratatui::text::{Line, Span};
 
 use super::UiStyle;
@@ -37,6 +38,7 @@ fn name(rule: &Rule, form: Form) -> Option<String> {
         (Form::Short, Rule::FactorsOf(_)) => Some("FACTORS".into()),
         (Form::Short, Rule::Primes) => Some("PRIMES".into()),
         (Form::Short, Rule::Equals(_)) => Some("EQUALS".into()),
+        (Form::Short, Rule::Using(op, _)) => Some(op_verb(*op).into()),
     }
 }
 
@@ -173,6 +175,39 @@ mod tests {
             text(&WIDEST, LINE_AT_80),
             "×12 MULTIPLES · ÷96 FACTORS · P PRIMES · =60 EQUALS"
         );
+    }
+
+    /// An operation mode's rule line names its operation after a badge of
+    /// its sign and target, in full at its widest target, within the
+    /// 60-column line and one column a character.
+    #[test]
+    fn operation_rules_read_in_full() {
+        use nomnum_builders::Op;
+        assert_eq!(text(&[Rule::Using(Op::Add, 12)], 60), "+12 ADD TO MAKE 12");
+        assert_eq!(
+            text(&[Rule::Using(Op::Sub, 7)], 60),
+            "−7 TAKE AWAY TO MAKE 7"
+        );
+        assert_eq!(
+            text(&[Rule::Using(Op::Mul, 24)], 60),
+            "×24 MULTIPLY TO MAKE 24"
+        );
+        assert_eq!(text(&[Rule::Using(Op::Div, 6)], 60), "÷6 DIVIDE TO MAKE 6");
+        // The largest target any default stage can draw: a sum of 150,
+        // a product of 144.
+        for rule in [
+            Rule::Using(Op::Add, 150),
+            Rule::Using(Op::Sub, 85),
+            Rule::Using(Op::Mul, 144),
+            Rule::Using(Op::Div, 25),
+        ] {
+            let t = text(&[rule], LINE_AT_80);
+            assert!(t.width() <= LINE_AT_80, "{t:?}");
+            assert_eq!(t.chars().count(), t.width(), "{t:?}");
+            assert_eq!(t, format!("{} {}", rule.badge(), rule.title()));
+        }
+        // On a narrow line the name goes before the number.
+        assert_eq!(text(&[Rule::Using(Op::Sub, 85)], 13), "−85 TAKE AWAY");
     }
 
     #[test]

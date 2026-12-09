@@ -2,12 +2,12 @@
                                    High scores
 
                  Multiples   Factors   Primes   Equals   Mixed
+               Addition   Subtraction   Multiplication   Division
 
                Name             Score  Level  Difficulty  Date
 
            1.  Robin             1250      6  Extra hard  2026-12-01
            2.  Sam                340      2  Normal      2026-12-08
-
 
 
 

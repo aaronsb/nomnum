@@ -37,6 +37,9 @@ pub(super) mod gates;
 /// Footsteps: what each step on the board notes for its sound.
 mod footsteps;
 
+/// The operation modes: one operation a board, explanations, levels.
+mod operations;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.
@@ -477,6 +480,16 @@ fn sample_boards() {
             )
             .collect();
         println!("  {}", titles.join(" "));
+    }
+    for (m, mode) in Mode::ALL
+        .into_iter()
+        .filter(|m| m.is_operation())
+        .enumerate()
+    {
+        println!("{} (* marks a right answer)", mode.name());
+        for (i, level) in [1, 4, 8, 12].into_iter().enumerate() {
+            print(mode, level, 500 + 10 * m as u64 + i as u64);
+        }
     }
 }
 
@@ -1695,7 +1708,7 @@ fn reviver_part(g: &Game) -> String {
 
 /// The seeded games the digest plays: mode, start level, seed, frames
 /// per move, the scripted player and the difficulty.
-const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 9] = [
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 10] = [
     (Mode::Mixed, 3, 2024, 12, Script::Seek, Challenge::Normal),
     (Mode::Equals, 4, 99, 12, Script::Seek, Challenge::Normal),
     (Mode::Multiples, 1, 7, 12, Script::Seek, Challenge::Normal),
@@ -1712,9 +1725,18 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 9] = [
         Challenge::ExtraHard,
     ),
     (Mode::Multiples, 4, 2, 12, Script::Gates, Challenge::Normal),
+    (Mode::Addition, 3, 41, 12, Script::Seek, Challenge::Normal),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. Seven were recorded
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. The tenth, an Addition
+/// game from level 3, was added with the operation modes; the other nine
+/// kept their digests, since the operation modes leave the other modes'
+/// rules, boards and random streams as they were. The tenth was recorded
+/// again when a carry slip went one way only (+ ten over, − ten under)
+/// and a target became the first draw with enough right answers instead
+/// of the best of eight, which moves the Addition board and its random
+/// stream; the first nine and every board-blind digest stayed as they
+/// were. Seven were recorded
 /// again when gates, pockets, power-ups and the bonus dash came at level
 /// 4 (`gates.from_level`): every game that plays level 4 or above moved,
 /// since a pocket's walls and shut gates turn the bots and the Snarks,
@@ -1767,7 +1789,7 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 9] = [
 /// all six came out as before, so the walls alone moved them. Before that
 /// they were recorded when the problem builders took over board
 /// generation.
-const DIGESTS: [u64; 9] = [
+const DIGESTS: [u64; 10] = [
     0xe738_4683_d0fb_c532,
     0x6d7d_7ec0_5dfe_7603,
     0x3be2_a05f_0e16_f2c7,
@@ -1777,6 +1799,7 @@ const DIGESTS: [u64; 9] = [
     0xb162_b4df_340a_0f69,
     0x26e5_f2ed_7097_9e7e,
     0x616b_46b5_3e68_2684,
+    0xff51_56e1_beab_011a,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
