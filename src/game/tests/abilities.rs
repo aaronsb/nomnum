@@ -493,7 +493,7 @@ fn a_kind_never_gets_its_own_way_as_an_extra() {
     for kind in SnarkKind::ALL {
         let mut seen = Extras::NONE;
         for _ in 0..200 {
-            let extras = draw_extras(kind, 1, &all, &mut rng);
+            let extras = draw_extras(kind, 1, Challenge::Normal, &all, &mut rng);
             assert!(!extras.is_empty());
             for a in &never(kind) {
                 assert!(!extras.has(*a), "{kind:?} got {a:?}");
@@ -516,7 +516,10 @@ fn extras_follow_the_recipe_for_the_level() {
     for kind in SnarkKind::ALL {
         let (mut a, b) = (StdRng::seed_from_u64(1), StdRng::seed_from_u64(1));
         for level in 1..=5 {
-            assert_eq!(draw_extras(kind, level, &T, &mut a), Extras::NONE);
+            assert_eq!(
+                draw_extras(kind, level, Challenge::Normal, &T, &mut a),
+                Extras::NONE
+            );
         }
         assert!(a == b, "{kind:?}: levels 1 to 5 draw nothing");
     }
@@ -525,7 +528,7 @@ fn extras_follow_the_recipe_for_the_level() {
         let stage = Tuning::ability_stage(&T.abilities.normal, level).unwrap();
         let mut with = 0;
         for _ in 0..300 {
-            let extras = draw_extras(SnarkKind::Drifter, level, &T, &mut rng);
+            let extras = draw_extras(SnarkKind::Drifter, level, Challenge::Normal, &T, &mut rng);
             for e in extras.iter() {
                 assert!(stage.abilities.contains(&e), "level {level}: {e:?}");
             }
@@ -554,11 +557,14 @@ fn extras_follow_the_recipe_for_the_level() {
         ];
     });
     assert_eq!(
-        draw_extras(SnarkKind::Hopper, 1, &early, &mut rng),
+        draw_extras(SnarkKind::Hopper, 1, Challenge::Normal, &early, &mut rng),
         Extras::NONE
     );
     let jumper = Extras::NONE.with(Ability::Jumper);
-    assert_eq!(draw_extras(SnarkKind::Hopper, 2, &early, &mut rng), jumper);
+    assert_eq!(
+        draw_extras(SnarkKind::Hopper, 2, Challenge::Normal, &early, &mut rng),
+        jumper
+    );
 }
 
 /// In play, the Snarks that step in carry their level's extras: none on

@@ -484,7 +484,14 @@ mod tests {
             };
             let title = |sel, b: &mut Buffer| title::render(area, b, sel, logo(), &st);
             let titles = menu_wallpaper(area, title::MENU.len(), title, &[title::logo_area(area)]);
-            let modes = |sel, b: &mut Buffer| modes::render(area, b, sel, 1, &st);
+            let modes = |selected, b: &mut Buffer| {
+                let view = modes::ModesView {
+                    selected,
+                    start_level: 1,
+                    difficulty: crate::game::Challenge::Normal,
+                };
+                modes::render(area, b, &view, &st)
+            };
             let modes = menu_wallpaper(area, 5, modes, &[]);
             for screens in [titles, modes] {
                 assert!(!screens[0].is_empty(), "{w}×{h}");

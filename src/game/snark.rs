@@ -1,7 +1,7 @@
 //! Snarks: where each kind steps next, and the extra abilities that
 //! change a step.
 
-use nomnum_tuning::Tuning;
+use nomnum_tuning::{Challenge, Tuning};
 use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
@@ -85,15 +85,18 @@ impl SnarkKind {
 }
 
 /// The extras a `kind` entering at `level` gets, from the level's stage
-/// in the ability table. Draws from `rng` only where the stage offers the
-/// kind an extra it can take, so a level with none plays as before.
+/// in the `difficulty`'s ability table. Draws from `rng` only where the
+/// stage offers the kind an extra it can take, so a level with none plays
+/// as before.
 pub(crate) fn draw_extras(
     kind: SnarkKind,
     level: u32,
+    difficulty: Challenge,
     tuning: &Tuning,
     rng: &mut StdRng,
 ) -> Extras {
-    let Some(stage) = Tuning::ability_stage(&tuning.abilities.normal, level) else {
+    let table = tuning.abilities.table(difficulty);
+    let Some(stage) = Tuning::ability_stage(table, level) else {
         return Extras::NONE;
     };
     let pool: Vec<Ability> = stage
@@ -184,6 +187,28 @@ impl Snark {
             moves_left,
             turned: false,
             leaving: false,
+        }
+    }
+
+    /// A Snark hatched from the number at `cell`: it stands there, facing
+    /// `heading`, with no extras, and takes its first step after a step's
+    /// time.
+    pub(crate) fn hatch(
+        kind: SnarkKind,
+        cell: Pos,
+        heading: Dir,
+        base_step: f32,
+        tuning: &Tuning,
+        rng: &mut StdRng,
+    ) -> Snark {
+        let snark = Snark::enter(kind, cell, heading.opposite(), base_step, tuning, rng);
+        Snark {
+            motion: Motion {
+                from: cell,
+                to: cell,
+                progress: 1.0,
+            },
+            ..snark
         }
     }
 

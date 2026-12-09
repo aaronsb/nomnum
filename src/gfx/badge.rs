@@ -343,6 +343,7 @@ mod tests {
                 grid_h: 5,
                 tuning: nomnum_tuning::Tuning::default(),
                 hints: false,
+                difficulty: crate::game::Challenge::Normal,
             });
             g.handle(Action::Continue);
             g

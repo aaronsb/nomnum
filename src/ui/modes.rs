@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use super::{UiStyle, centered, centered_lines, clear, hint_line, row};
-use crate::game::Mode;
+use crate::game::{Challenge, Mode};
 
 pub fn description(mode: Mode) -> &'static str {
     match mode {
@@ -29,28 +29,35 @@ pub fn example(mode: Mode) -> &'static str {
     }
 }
 
-/// `start_level` is shown when it is above 1 (from `--level`).
-pub fn render(area: Rect, buf: &mut Buffer, selected: usize, start_level: u32, st: &UiStyle) {
+/// What the mode screen shows besides the modes.
+pub struct ModesView {
+    pub selected: usize,
+    /// Shown when it is above 1 (from `--level`).
+    pub start_level: u32,
+    /// The difficulty the game will be played on, from Settings.
+    pub difficulty: Challenge,
+}
+
+pub fn render(area: Rect, buf: &mut Buffer, view: &ModesView, st: &UiStyle) {
     clear(area, buf, st);
     centered_lines(
         row(area, 1),
         buf,
         vec![Line::styled("Pick a game", st.title)],
     );
-    if start_level > 1 {
-        centered_lines(
-            row(area, 2),
-            buf,
-            vec![Line::styled(
-                format!("Starting at level {start_level}"),
-                st.dim,
-            )],
-        );
+    let mut about = vec![
+        Span::styled("Difficulty: ", st.dim),
+        Span::styled(view.difficulty.name(), st.accent),
+    ];
+    if view.start_level > 1 {
+        let start = format!("  ·  starting at level {}", view.start_level);
+        about.push(Span::styled(start, st.dim));
     }
+    centered_lines(row(area, 2), buf, vec![Line::from(about)]);
 
     let mut lines = Vec::new();
     for (i, mode) in Mode::ALL.into_iter().enumerate() {
-        let (marker, name_style) = if i == selected {
+        let (marker, name_style) = if i == view.selected {
             ("▶ ", st.selected)
         } else {
             ("  ", st.text)
@@ -84,23 +91,46 @@ mod tests {
     use crate::gfx::Theme;
     use crate::ui::snapshot::{assert_snapshot, render as draw};
 
+    fn view(selected: usize, start_level: u32, difficulty: Challenge) -> ModesView {
+        ModesView {
+            selected,
+            start_level,
+            difficulty,
+        }
+    }
+
     #[test]
     fn lists_every_mode() {
         let st = UiStyle::new(Theme::Color);
-        let text = draw(80, 24, |area, buf| render(area, buf, 3, 1, &st));
+        let v = view(3, 1, Challenge::Normal);
+        let text = draw(80, 24, |area, buf| render(area, buf, &v, &st));
         for mode in Mode::ALL {
             assert!(text.contains(mode.name()), "{}", mode.name());
             assert!(text.contains(description(mode)), "{}", mode.name());
         }
         assert!(text.contains("▶  Equals"), "{text}");
-        assert!(!text.contains("Starting at level"));
+        assert!(text.contains("Difficulty: Normal"), "{text}");
+        assert!(!text.contains("starting at level"));
         assert_snapshot("modes", &text);
     }
 
     #[test]
     fn shows_start_level() {
         let st = UiStyle::new(Theme::Color);
-        let text = draw(80, 24, |area, buf| render(area, buf, 0, 4, &st));
-        assert!(text.contains("Starting at level 4"), "{text}");
+        let v = view(0, 4, Challenge::Normal);
+        let text = draw(80, 24, |area, buf| render(area, buf, &v, &st));
+        assert!(text.contains("starting at level 4"), "{text}");
+    }
+
+    /// The difficulty from Settings shows before a game starts.
+    #[test]
+    fn shows_the_difficulty() {
+        let st = UiStyle::new(Theme::Color);
+        for d in Challenge::ALL {
+            let v = view(0, 3, d);
+            let text = draw(80, 24, |area, buf| render(area, buf, &v, &st));
+            let want = format!("Difficulty: {}  ·  starting at level 3", d.name());
+            assert!(text.contains(&want), "{text}");
+        }
     }
 }

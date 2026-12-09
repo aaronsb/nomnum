@@ -1,5 +1,5 @@
-//! Settings: colour depth, theme, smooth edges, hints, board size, volume
-//! and sound device.
+//! Settings: difficulty, colour depth, theme, smooth edges, hints, board
+//! size, volume and sound device.
 //! The app saves each change as soon as it is made.
 
 use ratatui::buffer::Buffer;
@@ -8,12 +8,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use super::{UiStyle, centered, centered_lines, clear, hint_line, row};
+use crate::game::Challenge;
 use crate::gfx::{BoardSize, Theme};
 use crate::store::{ColorSetting, Config};
 use nomnum_tuning::Tuning;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    Difficulty,
     Color,
     Theme,
     Smooth,
@@ -24,7 +26,8 @@ pub enum Row {
     Back,
 }
 
-pub const ROWS: [Row; 8] = [
+pub const ROWS: [Row; 9] = [
+    Row::Difficulty,
     Row::Color,
     Row::Theme,
     Row::Smooth,
@@ -37,6 +40,7 @@ pub const ROWS: [Row; 8] = [
 
 fn row_label(r: Row) -> &'static str {
     match r {
+        Row::Difficulty => "Difficulty",
         Row::Color => "Colours",
         Row::Theme => "Look",
         Row::Smooth => "Smooth edges",
@@ -69,6 +73,15 @@ fn board_label(b: BoardSize) -> String {
 
 /// Said under the list while the board size is selected.
 pub const BOARD_NOTE: &str = "The board size applies from the next game.";
+
+/// Said under the list while the difficulty is selected: what it changes.
+pub fn difficulty_note(d: Challenge) -> &'static str {
+    match d {
+        Challenge::Normal => "Snarks learn extra tricks from level 6.",
+        Challenge::Hard => "Snark tricks come sooner, and the Reviver comes.",
+        Challenge::ExtraHard => "As Hard, trickier still, and wrong answers hatch Snarks!",
+    }
+}
 
 fn theme_label(t: Theme) -> &'static str {
     match t {
@@ -122,6 +135,7 @@ fn cycle<T: Copy + PartialEq>(all: &[T], current: T, delta: i32) -> T {
 pub fn adjust(cfg: &mut Config, row: Row, delta: i32, devices: &[String]) -> bool {
     let before = cfg.clone();
     match row {
+        Row::Difficulty => cfg.difficulty = cycle(&Challenge::ALL, cfg.difficulty, delta),
         Row::Color => cfg.color = cycle(&ColorSetting::ALL, cfg.color, delta),
         Row::Theme => cfg.theme = cycle(&[Theme::Color, Theme::Green], cfg.theme, delta),
         Row::Smooth => cfg.smooth = !cfg.smooth,
@@ -185,6 +199,7 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
     let mut lines = Vec::new();
     for (i, r) in ROWS.into_iter().enumerate() {
         let value = match r {
+            Row::Difficulty => cfg.difficulty.name().to_string(),
             Row::Color => color_label(cfg.color).to_string(),
             Row::Theme => theme_label(cfg.theme).to_string(),
             Row::Smooth => on_off(cfg.smooth),
@@ -217,18 +232,29 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &SettingsView, st: &UiStyle) {
         lines.push(Line::from(spans));
         lines.push(Line::raw(""));
     }
-    if ROWS.get(view.selected) == Some(&Row::Board) {
-        lines.push(Line::styled(format!("  {BOARD_NOTE}"), st.dim));
+    let mut notes = Vec::new();
+    match ROWS.get(view.selected) {
+        Some(Row::Board) => notes.push(Line::styled(format!("  {BOARD_NOTE}"), st.dim)),
+        Some(Row::Difficulty) => {
+            let note = difficulty_note(cfg.difficulty);
+            notes.push(Line::styled(format!("  {note}"), st.dim));
+        }
+        _ => {}
     }
     if view.devices.is_empty() {
-        lines.push(Line::styled("  No sound devices were found.", st.dim));
+        notes.push(Line::styled("  No sound devices were found.", st.dim));
     }
     if let Some(msg) = view.message {
-        lines.push(Line::styled(format!("  {msg}"), st.bad));
+        notes.push(Line::styled(format!("  {msg}"), st.bad));
     }
+    // Three notes take the gap under Back, so they clear the key hints.
+    if notes.len() >= 3 {
+        lines.pop();
+    }
+    lines.extend(notes);
     let body = centered(area, 64, lines.len() as u16);
     let body = Rect {
-        y: area.y + 4,
+        y: area.y + 3,
         ..body
     }
     .intersection(area);
@@ -257,13 +283,16 @@ mod tests {
         };
         let devices = devices();
         let view = SettingsView {
-            selected: 4,
+            selected: 0,
             config: &cfg,
             devices: &devices,
             message: None,
         };
         let text = draw(80, 24, |area, buf| render(area, buf, &view, &st));
         for needle in [
+            "Difficulty",
+            "Normal",
+            difficulty_note(Challenge::Normal),
             "Colours",
             "Automatic",
             "Colour",
@@ -287,7 +316,7 @@ mod tests {
             ..Config::default()
         };
         let view = SettingsView {
-            selected: 0,
+            selected: 1,
             config: &cfg,
             devices: &[],
             message: None,
@@ -298,6 +327,39 @@ mod tests {
             !text.contains(BOARD_NOTE),
             "the note shows with the row selected"
         );
+        let board = ROWS.iter().position(|r| *r == Row::Board).unwrap();
+        let view = SettingsView {
+            selected: board,
+            ..view
+        };
+        let text = draw(80, 24, |area, buf| render(area, buf, &view, &st));
+        assert!(text.contains(BOARD_NOTE), "{text}");
+    }
+
+    /// Each difficulty shows by name and says what it changes; the notes
+    /// fit the list's width.
+    #[test]
+    fn difficulties_say_what_they_do() {
+        let st = UiStyle::new(Theme::Color);
+        for d in Challenge::ALL {
+            let cfg = Config {
+                difficulty: d,
+                ..Config::default()
+            };
+            let view = SettingsView {
+                selected: 0,
+                config: &cfg,
+                devices: &[],
+                message: Some("Could not save settings"),
+            };
+            let text = draw(80, 24, |area, buf| render(area, buf, &view, &st));
+            assert!(text.contains(&format!("◀ {} ▶", d.name())), "{text}");
+            assert!(text.contains(difficulty_note(d)), "{text}");
+            // Every note and the error still clear the key hints.
+            let lines: Vec<&str> = text.lines().collect();
+            assert!(lines[22].contains("Could not save settings"), "{text}");
+            assert!(difficulty_note(d).chars().count() <= 62);
+        }
     }
 
     #[test]
@@ -320,6 +382,17 @@ mod tests {
     fn adjusting_values() {
         let d = devices();
         let mut cfg = Config::default();
+        assert_eq!(cfg.difficulty, Challenge::Normal);
+        assert!(adjust(&mut cfg, Row::Difficulty, 1, &d));
+        assert_eq!(cfg.difficulty, Challenge::Hard);
+        assert!(adjust(&mut cfg, Row::Difficulty, 1, &d));
+        assert_eq!(cfg.difficulty, Challenge::ExtraHard);
+        assert!(adjust(&mut cfg, Row::Difficulty, 1, &d));
+        assert_eq!(cfg.difficulty, Challenge::Normal);
+        assert!(adjust(&mut cfg, Row::Difficulty, -1, &d));
+        assert_eq!(cfg.difficulty, Challenge::ExtraHard);
+        cfg.difficulty = Challenge::Normal;
+
         assert!(adjust(&mut cfg, Row::Color, 1, &d));
         assert_eq!(cfg.color, ColorSetting::TrueColor);
         adjust(&mut cfg, Row::Color, -1, &d);

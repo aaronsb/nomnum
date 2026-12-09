@@ -25,6 +25,9 @@ mod abilities;
 /// The Reviver: when it comes, where it flies, what it restores.
 mod reviver;
 
+/// Difficulty: ability tables, the Reviver by difficulty, and hatching.
+mod difficulty;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.
@@ -39,12 +42,21 @@ fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
         grid_h: 5,
         tuning: Tuning::default(),
         hints: true,
+        difficulty: Challenge::Normal,
     }
 }
 
 /// A game past its level intro, with no Snark due for a long while.
 fn playing(mode: Mode, level: u32, seed: u64) -> Game {
-    let mut g = Game::new(cfg(mode, level, seed));
+    playing_on(Challenge::Normal, mode, level, seed)
+}
+
+/// [`playing`] on `difficulty`.
+fn playing_on(difficulty: Challenge, mode: Mode, level: u32, seed: u64) -> Game {
+    let mut g = Game::new(GameConfig {
+        difficulty,
+        ..cfg(mode, level, seed)
+    });
     g.handle(Action::Continue);
     assert_eq!(g.phase(), &Phase::Playing);
     g.spawn_secs = 1e9;
@@ -1625,25 +1637,7 @@ fn bot_move(g: &Game, bot: Bot) -> Option<Dir> {
 fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     for i in 0..ticks {
-        if i % pace == 0
-            && let Some(dir) = bot_move(g, bot)
-        {
-            g.handle(Action::Move(dir));
-        }
-        if i % pace == pace / 2 {
-            // Eat what fits, and one wrong value early on.
-            let here = g.nommer().to;
-            if g.cell(here).is_some_and(|c| c.correct) || i == 306 {
-                g.handle(Action::Eat);
-            }
-        }
-        if i == 700 || i == 760 {
-            g.handle(Action::TogglePause);
-        }
-        g.tick(FRAME);
-        if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
-            g.handle(Action::Continue);
-        }
+        scripted_frame(g, i, pace, bot);
         let labels: Vec<Option<String>> = grid_cells(g)
             .into_iter()
             .map(|p| {
@@ -1656,7 +1650,7 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
         let rules: Vec<String> = g.rules().iter().map(Rule::title).collect();
         let events = g.take_events();
         let line = format!(
-            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}{}\n",
+            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}{}{}\n",
             g.phase(),
             g.level(),
             g.score(),
@@ -1669,10 +1663,47 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
             g.snarks(),
             g.warnings(),
             reviver_part(g),
+            hatch_part(g),
         );
         fnv1a(&mut hash, line.as_bytes());
     }
     hash
+}
+
+/// Frame `i` of [`state_digest`]'s script: the bot's move every `pace`
+/// frames, an eat of what fits half way between, one wrong eat early on,
+/// a pause, then the tick, and Continue past every box.
+fn scripted_frame(g: &mut Game, i: usize, pace: usize, bot: Bot) {
+    if i.is_multiple_of(pace)
+        && let Some(dir) = bot_move(g, bot)
+    {
+        g.handle(Action::Move(dir));
+    }
+    if i % pace == pace / 2 {
+        // Eat what fits, and one wrong value early on.
+        let here = g.nommer().to;
+        if g.cell(here).is_some_and(|c| c.correct) || i == 306 {
+            g.handle(Action::Eat);
+        }
+    }
+    if i == 700 || i == 760 {
+        g.handle(Action::TogglePause);
+    }
+    g.tick(FRAME);
+    if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
+        g.handle(Action::Continue);
+    }
+}
+
+/// The armed cells for a digest line, when there are any (Extra hard):
+/// nothing otherwise, so a game on Normal or Hard hashes as it did
+/// before hatching.
+fn hatch_part(g: &Game) -> String {
+    if g.hatches.is_empty() {
+        String::new()
+    } else {
+        format!("|{:?}", g.hatches)
+    }
 }
 
 /// The Reviver for a digest line, when one is flying (its position to
@@ -1687,17 +1718,29 @@ fn reviver_part(g: &Game) -> String {
 }
 
 /// The seeded games the digest plays: mode, start level, seed, frames
-/// per move and the scripted player.
-const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
-    (Mode::Mixed, 3, 2024, 12, Bot::Seek),
-    (Mode::Equals, 4, 99, 12, Bot::Seek),
-    (Mode::Multiples, 1, 7, 12, Bot::Seek),
-    (Mode::Primes, 5, 31, 50, Bot::Seek),
-    (Mode::Primes, 4, 5, 20, Bot::Dodge),
-    (Mode::Factors, 8, 11, 20, Bot::Dodge),
+/// per move, the scripted player and the difficulty.
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot, Challenge); 8] = [
+    (Mode::Mixed, 3, 2024, 12, Bot::Seek, Challenge::Normal),
+    (Mode::Equals, 4, 99, 12, Bot::Seek, Challenge::Normal),
+    (Mode::Multiples, 1, 7, 12, Bot::Seek, Challenge::Normal),
+    (Mode::Primes, 5, 31, 50, Bot::Seek, Challenge::Normal),
+    (Mode::Primes, 4, 5, 20, Bot::Dodge, Challenge::Normal),
+    (Mode::Factors, 8, 11, 20, Bot::Dodge, Challenge::Normal),
+    (Mode::Factors, 8, 11, 20, Bot::Dodge, Challenge::Hard),
+    (Mode::Multiples, 3, 5, 12, Bot::Seek, Challenge::ExtraHard),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. Three were recorded
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. Two were recorded again
+/// when the difficulty setting came and the Reviver left Normal: the
+/// Equals game (levels 4 to 12) and the Factors level 8 game, the two
+/// Normal games that reach level 7, where the Reviver's clock used to
+/// draw from the Snark stream. With the Reviver tuned back onto Normal
+/// (`reviver.from_difficulty`) both came out as before, and so did the
+/// Factors game on Hard with Normal's ability table. That Hard game and
+/// the Extra hard Multiples game, whose wrong eat at frame 306 arms a
+/// cell that hatches, were added then; the digest line ends with the
+/// armed cells while there are any, and with nothing otherwise. Before
+/// that, three were recorded
 /// again when Snarks took extra abilities from level 6 and the Reviver
 /// came from level 7: the Equals game (levels 4 to 12) and the Factors
 /// game (level 8), which meet both, and the Primes level 5 game, which
@@ -1708,7 +1751,10 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// the Reviver tuned past every level played all six came out as before.
 /// The Factors game was recorded again when the Reviver's position went
 /// into the line to three decimals instead of raw floats (libm may differ
-/// in the last bit); the other five did not move.
+/// in the last bit); the other five did not move. The Hard Factors game
+/// was recorded again when the Reviver's position went to three decimals
+/// and a Jumper's leap began to catch the Nommer on the cell it jumps over;
+/// the Normal Factors game, with no Reviver, kept its digest.
 /// The Mixed game was recorded again when Mixed boards took a badge on every cell, three or
 /// four kinds of rule a board instead of one rule a level; its digest now
 /// also sees each cell's badge and every rule on the board. The five games
@@ -1722,21 +1768,24 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// all six came out as before, so the walls alone moved them. Before that
 /// they were recorded when the problem builders took over board
 /// generation.
-const DIGESTS: [u64; 6] = [
+const DIGESTS: [u64; 8] = [
     0x24cc_8bd4_b46b_5917,
-    0xe890_4c76_ea63_d7c7,
+    0xd921_8dc5_dab7_3170,
     0x3be2_a05f_0e16_f2c7,
     0x090a_9451_d487_38c9,
     0xe6e2_8357_2455_a7f9,
-    0xcb3d_2668_479f_b2f9,
+    0xcc87_f2d8_f19a_1684,
+    0xf7e7_af93_e93b_0826,
+    0x12f4_72ac_990c_fdbc,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
     DIGEST_GAMES
         .into_iter()
-        .map(|(mode, level, seed, pace, bot)| {
+        .map(|(mode, level, seed, pace, bot, difficulty)| {
             let mut g = Game::new(GameConfig {
                 hints,
+                difficulty,
                 ..cfg(mode, level, seed)
             });
             state_digest(&mut g, 3600, pace, bot)
@@ -1811,7 +1860,12 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
     (Mode::Mixed, 5, 2024),
 ];
 
-/// Digests of [`BLIND_GAMES`]. The Factors level 8 game and the Equals
+/// Digests of [`BLIND_GAMES`], all on Normal. The Factors level 8 game
+/// was recorded again when the Reviver left Normal; it came out as
+/// before with the Reviver tuned back onto Normal. The Equals level 6
+/// game never reaches level 7 and kept its digest. The blind player never
+/// eats, so it never arms a cell to hatch. Before that, the Factors level
+/// 8 game and the Equals
 /// level 6 game were recorded again when Snarks took extra abilities from
 /// level 6 and the Reviver came from level 7 (the Equals game meets the
 /// extras only); the three that stay below level 6 kept theirs, and with
@@ -1823,7 +1877,7 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
 /// stream of their own.
 const BLIND_DIGESTS: [u64; 5] = [
     0x12ed_1c13_8bff_5da2,
-    0x2f4d_a5a0_9942_d6ef,
+    0x8a4f_3265_f429_3171,
     0x9ef2_f28b_d4f1_d3a2,
     0x284e_7473_a591_02f8,
     0x7c31_4c1d_92d7_b2c4,

@@ -477,6 +477,7 @@ mod tests {
             grid_h: LAYOUT.grid_h,
             tuning: nomnum_tuning::Tuning::default(),
             hints: true,
+            difficulty: crate::game::Challenge::Normal,
         });
         game.handle(Action::Continue); // past the level intro
         let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
@@ -550,6 +551,7 @@ mod tests {
                 grid_h: LAYOUT.grid_h,
                 tuning: nomnum_tuning::Tuning::default(),
                 hints: false,
+                difficulty: crate::game::Challenge::Normal,
             });
             assert_eq!(game.phase(), &Phase::LevelIntro);
             let mut buf = Buffer::empty(area);
@@ -761,6 +763,7 @@ mod tests {
             grid_h: LAYOUT.grid_h,
             tuning: nomnum_tuning::Tuning::default(),
             hints: true,
+            difficulty: crate::game::Challenge::Normal,
         });
         let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
         let st = UiStyle::new(Theme::Color);
