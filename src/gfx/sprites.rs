@@ -2,7 +2,8 @@
 //! cells), drawn to sit in a grid cell's sprite space.
 //!
 //! Key: `.` transparent, `#` the sprite's body colour, `w` white,
-//! `k` black, `r` red.
+//! `k` black, `r` red, and for the power-ups and the Helper's friend
+//! `b` light blue, `g` light grey, `y` yellow and `p` pink.
 //!
 //! Smoothing marks: `/` and `\` are body pixels too, and mark a diagonal
 //! edge of the outline that may be drawn with a smooth mosaic glyph while
@@ -27,7 +28,7 @@ use std::sync::LazyLock;
 
 use super::mosaic::hint;
 use super::palette::idx;
-use crate::game::{Dir, SnarkKind};
+use crate::game::{Dir, PowerUp, SnarkKind};
 
 /// The framebuffer value a sprite uses for "draw nothing here".
 pub const TRANSPARENT: u8 = 255;
@@ -62,6 +63,10 @@ impl Sprite {
                     'w' => (idx::WHITE, 0),
                     'k' => (idx::BLACK, 0),
                     'r' => (idx::RED, 0),
+                    'b' => (idx::LIGHT_BLUE, 0),
+                    'g' => (idx::GREY2, 0),
+                    'y' => (idx::YELLOW, 0),
+                    'p' => (idx::PINK, 0),
                     other => panic!("unknown sprite key {other:?}"),
                 };
                 px.push(c);
@@ -318,6 +323,93 @@ const REVIVER_ART: [&str; SPRITE_H] = [
     r"#.##.##.##.#",
 ];
 
+/// Each power-up as it waits in a cell: a small icon in the lower two
+/// terminal rows of the sprite space (its top two rows are empty), each
+/// a colour of its own so no two read alike. A Helper also wears its
+/// badge, the number its friend eats, as text (see the scene).
+#[rustfmt::skip]
+const POWER_UP_ART: [[&str; SPRITE_H]; 5] = [
+    [ // Freeze: a snowflake
+        r"............",
+        r"............",
+        r"..b..bb..b..",
+        r"...b.bb.b...",
+        r".bbbbbbbbbb.",
+        r".bbbbbbbbbb.",
+        r"...b.bb.b...",
+        r"..b..bb..b..",
+    ],
+    [ // Shield: grey, with a gold band
+        r"............",
+        r"............",
+        r".gggyyyyggg.",
+        r".ggyyyyyygg.",
+        r".gggyyyyggg.",
+        r"..gggggggg..",
+        r"...gggggg...",
+        r".....gg.....",
+    ],
+    [ // Peek: an open eye
+        r"............",
+        r"............",
+        r"..wwwwwwww..",
+        r".wwwkkkkwww.",
+        r"wwwwkkkkwwww",
+        r".wwwwwwwwww.",
+        r"..wwwwwwww..",
+        r"............",
+    ],
+    [ // Heart, with a glint
+        r"............",
+        r"............",
+        r"..rrr..rrr..",
+        r".rrwrrrrrrr.",
+        r".rrrrrrrrrr.",
+        r"..rrrrrrrr..",
+        r"....rrrr....",
+        r".....rr.....",
+    ],
+    [ // Helper: a pink smiling face
+        r"............",
+        r"............",
+        r"..pppppppp..",
+        r".ppkppppkpp.",
+        r".pppppppppp.",
+        r".pppppppppp.",
+        r".ppkkkkkkpp.",
+        r"..pppppppp..",
+    ],
+];
+
+/// The friendly Snark a Helper brings: a pink blob with big white eyes
+/// looking in, its feet stepping as it walks.
+#[rustfmt::skip]
+const FRIEND_ART: [[&str; SPRITE_H]; 2] = [
+    [
+        r"..pppppppp..",
+        r"..pppppppp..",
+        r"ppwwppppwwpp",
+        r"ppwkppppkwpp",
+        r"ppwwppppwwpp",
+        r"pppppppppppp",
+        r".pppppppppp.",
+        r".pp..pp..pp.",
+    ],
+    [
+        r"..pppppppp..",
+        r"..pppppppp..",
+        r"ppwwppppwwpp",
+        r"ppwkppppkwpp",
+        r"ppwwppppwwpp",
+        r"pppppppppppp",
+        r".pppppppppp.",
+        r"pp..pppp..pp",
+    ],
+];
+
+/// The friendly Snark's colour, and its badge's.
+pub const FRIEND_COLOR: u8 = idx::PINK;
+
 pub const SNARK_KINDS: [SnarkKind; 4] = [
     SnarkKind::Drifter,
     SnarkKind::Hopper,
@@ -440,6 +532,23 @@ pub fn snark_crouch(kind: SnarkKind) -> &'static Sprite {
     &CROUCHES[kind_index(kind)]
 }
 
+static POWER_UPS: LazyLock<[Sprite; 5]> =
+    LazyLock::new(|| POWER_UP_ART.map(|art| Sprite::parse(&art, idx::WHITE)));
+
+static FRIENDS: LazyLock<[Sprite; 2]> =
+    LazyLock::new(|| FRIEND_ART.map(|art| Sprite::parse(&art, FRIEND_COLOR)));
+
+/// A power-up waiting in its cell.
+pub fn power_up(kind: PowerUp) -> &'static Sprite {
+    let i = PowerUp::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+    &POWER_UPS[i]
+}
+
+/// The Helper's friend; `frame` is 0 or 1 (odd values read as 1).
+pub fn friend(frame: u8) -> &'static Sprite {
+    &FRIENDS[(frame & 1) as usize]
+}
+
 /// The Reviver's shape: every pixel that is not transparent inverts.
 pub fn reviver() -> &'static Sprite {
     &REVIVER
@@ -468,6 +577,12 @@ mod tests {
                 v.push((format!("{kind:?} {frame}"), snark(kind, frame)));
             }
             v.push((format!("{kind:?} crouching"), snark_crouch(kind)));
+        }
+        for kind in PowerUp::ALL {
+            v.push((format!("{kind:?}"), power_up(kind)));
+        }
+        for frame in 0..2 {
+            v.push((format!("friend {frame}"), friend(frame)));
         }
         v
     }
