@@ -49,6 +49,8 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 | `--mute` | No sound at all |
 | `--dump-sfx <dir>` | Write every sound effect and tune as a WAV file, plus 30 s of the ambience and 3 minutes of one level's music, then exit |
 
+"Difficulty" in Settings picks Normal, Hard or Extra hard. Hard gives the Snarks their extra tricks sooner and brings the Reviver, which un-eats numbers; on Extra hard the tricks come sooner still, and a wrong answer hatches into a Snark a few seconds after you step off it. The mode screen shows the difficulty, and each high score says which one it was played on.
+
 Hints are on by default: stand still for a few seconds and the Nommer may peek at a right answer nearby. Turn them off with "Hints" in Settings.
 
 The board is 6×5 cells on any terminal. "Board size: Large" in Settings fills a big window instead, for much longer levels; it applies from the next game.
