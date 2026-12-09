@@ -960,7 +960,6 @@ fn scrambling_away_the_last_correct_cell_clears_the_level() {
         let mut g = playing_without_gates(Mode::Primes, 4, seed);
         put_nommer(&mut g, Pos { x: 5, y: 4 });
         // Leave a single correct cell, where the Scrambler starts.
-
         for (p, s) in cells(&g) {
             if s.cell.correct {
                 g.board.take(p);

@@ -122,7 +122,6 @@ pub fn route_action(phase: &Phase, action: Action) -> Option<Action> {
         (Phase::Gate, Action::Back) => Some(Action::Back),
         (Phase::BonusDash, Action::Move(d)) => Some(Action::Move(d)),
         (Phase::BonusDash, _) => None,
-
         (Phase::Paused, Action::TogglePause | Action::Continue) => Some(Action::TogglePause),
         (Phase::Paused, _) => None,
         (Phase::GameOver, _) => None,

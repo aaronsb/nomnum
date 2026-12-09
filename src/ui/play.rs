@@ -400,7 +400,6 @@ fn render_overlay(
         Overlay::Gate(gate) => render_gate_box(board, buf, gate, st),
         Overlay::LevelClear => {
             let inner = popup(board, buf, 40, 8, "", st);
-
             let mut lines = big_lines("CLEAR!", st.good);
             lines.push(Line::raw(""));
             lines.push(Line::styled(

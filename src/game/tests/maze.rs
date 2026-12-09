@@ -128,7 +128,6 @@ fn walls_leave_the_cells_as_they_were() {
             tuning: no_gates(),
             ..cfg(Mode::Mixed, 5, seed)
         });
-
         let b = Game::new(GameConfig {
             tuning: no_walls.clone(),
             ..cfg(Mode::Mixed, 5, seed)

@@ -1507,7 +1507,6 @@ impl Game {
                 && self.warnings.iter().all(|w| w.cell != *cell)
                 && !walls.cut_off(*cell)
         });
-
         let Some(&(cell, edge)) = entries.choose(&mut self.rng) else {
             return;
         };
