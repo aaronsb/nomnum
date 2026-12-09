@@ -837,6 +837,8 @@ mod tests {
             (GameEvent::ExtraLife, Some(Sfx::ExtraLife)),
             (GameEvent::Intermission, Some(Sfx::Intermission)),
             (GameEvent::GameOver, None),
+            (GameEvent::Marked, Some(Sfx::Move)),
+            (GameEvent::Unmarked, Some(Sfx::Move)),
         ];
         for (event, sfx) in cases {
             assert_eq!(sfx_for(event), sfx, "{event:?}");
