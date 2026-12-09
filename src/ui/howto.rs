@@ -78,7 +78,7 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
         )),
         Line::from(vec![
             Span::styled("Gates", st.title),
-            t(" (level 4 on) hold a problem: answer it, then grab the power-up!"),
+            t(" hold a problem: answer it to open the gate; some hide a power-up."),
         ]),
         Line::from(t("Every 1,000 points earns you an extra life.")),
         Line::from(t(

@@ -15,7 +15,7 @@
     coming. If a Snark touches you, you lose a life. Keep away!
     Badges: ^ leaps  ! chases  ~ changes numbers  ? wanders  ↺ un-eats one
     Walls block you and the Snarks (from level 2). Go round them.
-    Gates (level 4 on) hold a problem: answer it, then grab the power-up!
+    Gates hold a problem: answer it to open the gate; some hide a power-up.
     Every 1,000 points earns you an extra life.
     Stand still and the Nommer may peek at a right answer nearby.
 
