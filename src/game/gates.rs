@@ -26,7 +26,7 @@ use rand::seq::{IndexedRandom, SliceRandom};
 use super::board::Board;
 use super::snark::DIRS;
 use super::walls::Edge;
-use super::{Dir, Motion, Pos};
+use super::{Dir, Game, GameEvent, Motion, Phase, Pos, centre};
 
 /// Mixed into the game seed for the gate stream: where gates, pockets and
 /// power-ups go.
@@ -275,4 +275,61 @@ fn main_part_whole(board: &Board, main: Pos, pocket: &[bool]) -> bool {
         .iter()
         .zip(pocket)
         .all(|(d, in_pocket)| d.is_some() != *in_pocket)
+}
+
+impl Game {
+    /// The Nommer bumped shut gate `i`: up comes its box, the answers in
+    /// a fresh order.
+    pub(super) fn knock(&mut self, i: usize) {
+        let mut order = self.gates[i].problem.choices.clone();
+        order.shuffle(&mut self.gate_play);
+        self.gate_box = Some(GateBox {
+            gate: i,
+            order,
+            secs: 0.0,
+        });
+        self.phase = Phase::Gate;
+        self.events.push(GameEvent::GateKnock);
+    }
+
+    /// Enter in the gate box: the answer showing is taken. Right, and the
+    /// gate opens for the rest of the level. Wrong, and a box says why;
+    /// the gate's next problem is a step up the ladder with more answers
+    /// to cycle through, or after the last try it seals. No life is lost.
+    pub(super) fn answer_gate(&mut self) {
+        let Some(b) = self.gate_box.take() else {
+            self.phase = Phase::Playing;
+            return;
+        };
+        let tuning = &self.cfg.tuning;
+        let picked = b.order[b.showing(tuning.gates.cycle_secs)];
+        let gate = &mut self.gates[b.gate];
+        if picked == gate.problem.answer {
+            gate.state = GateState::Open;
+            self.board.walls.set_shut(gate.edge, false);
+            self.board.walls.find_cut_off(centre(&self.board));
+            self.events.push(GameEvent::GateOpened);
+            self.phase = Phase::Playing;
+            return;
+        }
+        let why = gate.problem.explain(picked);
+        gate.wrong += 1;
+        let left = tuning.gates.tries.saturating_sub(gate.wrong);
+        let text = if left == 0 {
+            gate.state = GateState::Sealed;
+            self.events.push(GameEvent::GateSealed);
+            format!("{why} The gate is sealed for this level.")
+        } else {
+            gate.problem = gate_problem(
+                gate.wrong,
+                tuning.gate_choices(gate.wrong),
+                &tuning.gates.ladder,
+                &mut self.gate_play,
+            );
+            self.events.push(GameEvent::GateMissed);
+            let tries = if left == 1 { "try" } else { "tries" };
+            format!("{why} The gate's next problem is harder. {left} {tries} left.")
+        };
+        self.phase = Phase::Explaining(text);
+    }
 }
