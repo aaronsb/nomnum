@@ -11,6 +11,7 @@ mod bot;
 mod gates;
 mod hatch;
 mod hints;
+mod menagerie;
 mod power_ups;
 mod reviver;
 mod rules;
@@ -173,6 +174,8 @@ pub use bot::Bot;
 /// The power-ups' effects in play, and whether a gate is shut, open or
 /// sealed.
 pub use gates::{Effects, GateState};
+/// The Meet the Snarks screen's board: every creature, and the glass.
+pub use menagerie::{HELPER_BADGE, Menagerie, PACE_LEVEL, Specimen};
 
 /// The extra abilities one Snark carries: none, or some of [`Ability::ALL`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

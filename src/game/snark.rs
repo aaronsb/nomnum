@@ -212,6 +212,13 @@ impl Snark {
         }
     }
 
+    /// Turns it to face back the way it came, so a Drifter goes straight
+    /// on the other way: in the Meet the Snarks pen it bounces off the
+    /// edge instead of leaving the board.
+    pub(crate) fn turn_around(&mut self) {
+        self.heading = self.heading.opposite();
+    }
+
     /// The same Snark with `extras`.
     pub(crate) fn with_extras(self, extras: Extras) -> Snark {
         Snark { extras, ..self }
