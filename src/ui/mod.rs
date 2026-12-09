@@ -6,6 +6,7 @@
 //! same at every colour depth; the board and sprites use `gfx::Palette`.
 
 pub mod attract;
+pub mod bestiary;
 pub mod bigtext;
 pub mod howto;
 pub mod keys;

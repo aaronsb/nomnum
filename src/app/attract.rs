@@ -145,6 +145,7 @@ impl App {
                     | Screen::Settings { .. }
                     | Screen::HighScores { .. }
                     | Screen::HowTo
+                    | Screen::Bestiary(_)
             )
     }
 

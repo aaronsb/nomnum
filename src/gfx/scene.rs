@@ -32,6 +32,9 @@
 //! [`INVERT`], and a label or badge under it swaps its colours; it always
 //! wears the [`REVIVER_GLYPH`] badge.
 //!
+//! On the Meet the Snarks screen a magnifying glass ([`Lens`]) sits over
+//! everything, the cell it focuses magnified inside its rim.
+//!
 //! The board, its grid lines, its ghost and its walls take the colours of
 //! the scene's board scheme ([`super::scheme`]), one per level; everything
 //! else keeps its colour.
@@ -162,6 +165,8 @@ pub struct Scene {
     pub time: f32,
     /// The board's colour scheme, from the level ([`scheme::for_level`]).
     pub scheme: u8,
+    /// The Meet the Snarks screen's magnifying glass; never in play.
+    pub lens: Option<Lens>,
 }
 
 impl Scene {
@@ -194,6 +199,7 @@ impl Scene {
             reviver: None,
             time: 0.0,
             scheme: 0,
+            lens: None,
         }
     }
 
@@ -314,6 +320,7 @@ impl Scene {
         let mut fb = self.draw_board();
         self.draw_sprites(&mut fb);
         self.draw_reviver(&mut fb);
+        self.draw_lens(&mut fb);
         fb
     }
 
@@ -400,6 +407,20 @@ impl Scene {
 }
 
 impl Scene {
+    /// The magnifying glass, over everything, the Reviver included. Its
+    /// rim smooths only while it rests, as a sprite's outline does.
+    fn draw_lens(&self, fb: &mut Framebuffer) {
+        if let Some(lens) = &self.lens {
+            lens.draw(fb, at_rest(lens.motion));
+        }
+    }
+
+    /// Whether the magnifying glass covers terminal cell `at` of the
+    /// board, so a badge or marker there would sit on the glass.
+    fn under_lens(&self, at: (u16, u16)) -> bool {
+        self.lens.as_ref().is_some_and(|l| l.covers(at))
+    }
+
     /// The Reviver, over everything else: each pixel of its shape takes
     /// the [`INVERT`] colour of the pixel under it, and loses any
     /// smoothing hint.
@@ -571,6 +592,7 @@ impl Widget for SceneWidget<'_> {
         scene.draw_sprites(&mut sprites);
         let mut fb = sprites.clone();
         scene.draw_reviver(&mut fb);
+        scene.draw_lens(&mut fb);
         packer::pack(&fb, &palette, area, buf, Some(BOARD), self.smooth);
 
         let area = area.intersection(buf.area);
@@ -631,6 +653,9 @@ impl Widget for SceneWidget<'_> {
                 GateState::Sealed => ('x', GATE_SEALED_INK, GATE_SEALED),
                 GateState::Open => continue,
             };
+            if scene.under_lens(gate_mark_cell(gate)) {
+                continue;
+            }
             let (fg, bg) = (palette.color(fg), palette.color(bg));
             text.mark(buf, gate_mark_cell(gate), ch, fg, bg);
         }
@@ -647,7 +672,10 @@ impl Widget for SceneWidget<'_> {
                 let right = p.cell.x as u16 * CELL_COLS + 7;
                 let row = p.cell.y as u16 * CELL_ROWS + 1;
                 for (i, ch) in digits.chars().rev().enumerate() {
-                    text.badge(buf, (right - i as u16, row), ch, ink, pink);
+                    let at = (right - i as u16, row);
+                    if !scene.under_lens(at) {
+                        text.badge(buf, at, ch, ink, pink);
+                    }
                 }
             }
         }
@@ -655,7 +683,9 @@ impl Widget for SceneWidget<'_> {
         for h in &scene.helpers {
             if let Some((col, row)) = snark_badge_cell(sprite_pos(h.motion), false, size) {
                 for (i, ch) in h.left.to_string().chars().rev().enumerate() {
-                    if let Some(col) = col.checked_sub(i as u16) {
+                    if let Some(col) = col.checked_sub(i as u16)
+                        && !scene.under_lens((col, row))
+                    {
                         text.badge(buf, (col, row), ch, ink, pink);
                     }
                 }
@@ -664,6 +694,7 @@ impl Widget for SceneWidget<'_> {
         for s in &scene.snarks {
             if let Some(ability) = s.extras.badge()
                 && let Some(at) = snark_badge_cell(sprite_pos(s.motion), s.crouching, size)
+                && !scene.under_lens(at)
             {
                 let bg = palette.color(sprites::snark_color(s.kind));
                 let fg = palette.color(SNARK_BADGE_INK);
@@ -672,9 +703,21 @@ impl Widget for SceneWidget<'_> {
         }
         if let Some(r) = scene.reviver
             && let Some(at) = snark_badge_cell(reviver_pos(r), false, size)
+            && !scene.under_lens(at)
         {
             let (fg, bg) = (REVIVER_BADGE_INK, REVIVER_BADGE_BG);
             text.badge(buf, at, REVIVER_GLYPH, palette.color(fg), palette.color(bg));
+        }
+        // The badge of what the glass focuses, hung on its rim.
+        if let Some(lens) = &scene.lens
+            && let Some(tag) = &lens.tag
+        {
+            let len = tag.text.chars().count();
+            let (cx, cy) = lens.tag_cell(scene.size(), len);
+            let (fg, bg) = (palette.color(tag.ink), palette.color(tag.paper));
+            for (i, ch) in tag.text.chars().enumerate() {
+                text.badge(buf, (cx + i as u16, cy), ch, fg, bg);
+            }
         }
     }
 }
@@ -778,8 +821,11 @@ mod abilities;
 
 /// Gates and Peek marks: drawn here, and their tests.
 mod gates;
+/// The Meet the Snarks screen's magnifying glass.
+pub mod lens;
 pub use gates::gate_mark_cell;
 use gates::{draw_gate, draw_peek};
+pub use lens::{Lens, LensTag};
 
 #[cfg(test)]
 pub(crate) mod tests {
