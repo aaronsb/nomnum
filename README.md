@@ -2,7 +2,7 @@
 
 A math arcade game for the Linux terminal: steer the Nommer around a grid, eat every number or sum that fits the rule, and dodge the Snarks.
 
-nomnum turns quick mental arithmetic into a game. Each level shows one rule (multiples of 7, factors of 36, primes, or sums and products equal to 12), and every wrong answer stops play and explains why it was wrong. The board is drawn in sextant pixel glyphs, and the sound comes from a small built-in chiptune synth whose music speeds up when only a few answers are left.
+nomnum turns quick mental arithmetic into a game. Each level shows one rule (multiples of 7, factors of 36, primes, or expressions equal to 24 such as 16+8, (2+4)×4 or ½ of 48), and every wrong answer stops play and explains why it was wrong. The wrong answers are built to tempt: 27 among the multiples of 7, 19+5 when the rule is 34. The board is drawn in sextant pixel glyphs, and the sound comes from a small built-in chiptune synth whose music speeds up when only a few answers are left.
 
 ## Run it locally
 

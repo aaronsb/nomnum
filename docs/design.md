@@ -17,13 +17,26 @@ The board is a grid of cells, each holding a number or an expression. It is 6 co
 
 | Mode | Rule shown | Correct examples | How it gets harder |
 |---|---|---|---|
-| Multiples | MULTIPLES OF 7 | 21, 56 | n runs 2–5 at level 1, up to 12; values up to 12n |
-| Factors | FACTORS OF 36 | 4, 9, 18 | targets start at 12–30 and rise to 100 |
+| Multiples | MULTIPLES OF 7 | 21, 56 | n runs 2–5 at level 1, up to 12; values up to 12n. Tables with a digit tell (2, 5, 10, 11) are warm-ups on levels 1–2 and rare after |
+| Factors | FACTORS OF 36 | 4, 9, 18 | targets with at least 8 divisors, 24–48 at level 1, rising to 100 |
 | Primes | PRIMES | 13, 29 | range 2–29 at level 1, widening to 2–150 |
-| Equals | EQUALS 12 | 7+5, 3×4, 36÷3 | + only at level 1; −, × and ÷ join at levels 2, 3 and 4 |
+| Equals | EQUALS 24 | 16+8, 4×6, (2+4)×4, ½ of 48 | a new tier of expression joins at levels 3, 5 and 7 (see below) |
 | Mixed | rotates through the four, one per level | — | as above |
 
-**Board generation.** About 40% of cells are correct, with at least 7 correct per 30 cells (scale for larger boards). Wrong values come from the same range so they look plausible, such as near-miss expressions in Equals (8+5 when the target is 12). Equals expressions use whole numbers only: no negative results, ÷ only when it divides evenly. Labels must fit in 9 columns. The rule, the board and the values a Scrambler leaves draw from a random stream of their own, seeded from the game seed, so how boards are made never shifts the Snarks.
+**Board generation.** About 40% of cells are correct, with at least 7 correct per 30 cells (scale for larger boards). Problem builders make every cell: a builder takes the target, a difficulty tier and a random stream, and returns a right answer or a wrong one built to tempt, each checked by evaluation before it is used. Equals expressions use whole numbers only: no step below zero, ÷ and ½ only when they come out even. Labels must fit in 9 columns. The rule, the board and the values a Scrambler leaves draw from a random stream of their own, seeded from the game seed, so how boards are made never shifts the Snarks.
+
+**Builders and recipes.** A level's recipe (`recipes` in `nomnum-tuning`) lists the builders its cells come from, with weights, from a given level on; the newest tier weighs most. When a builder can't reach a target (make-ten for 9, say), the cell goes to another builder of the recipe. The Equals builders, with examples for 24:
+
+| Tier, from level | Builders |
+|---|---|
+| 1, level 1 | make-ten `16+8`, near doubles `12+12` `11+13`, subtract-to-target `30−6` |
+| 2, level 3 | compensation `19+5` `33−9` `29−5`, times fact `4×6`, division fact `72÷3` |
+| 3, level 5 | three terms `10+10+4` `30−8+2`, multiply then add `5×4+4`, brackets `(2+4)×4` |
+| 4, level 7 | squares and halves `5²−1` `½ of 48` |
+
+An Equals board always draws from at least two builders, and its target is one that the recipe's heaviest builders can reach. Its wrong answers take a builder's own shape with one slip: an operand off by one or two (`4×7`), a swapped operator (`4+6`), a carry slip (`19+5` shown for 34), or doubling where the label halves or squares (`½ of 12`, `12²` for 24). A wrong answer lands between a third and about twice the target, so it can pass for it; doubling slips are exempt. Level 1 swaps only between + and −.
+
+Multiples, Factors and Primes keep bare numbers, since an expression would give the answer away. Their right answers come from the rule, each distinct one dealt before any repeats: a Factors board leaves out 1 and the target (1 joins now and then, once), and a rule with fewer distinct answers than the board's share gets fewer right cells, down to the minimum, rather than repeats. Their builders are the tempting wrong answers: for MULTIPLES OF 7, 27 next to 28, 44 next to 42, or 48 from the 6s and 8s; for FACTORS OF 36, 8 (a factor of 32) or 24 (a multiple of the factors 4 and 6); for PRIMES, odd composites such as 21, 27, 51 and 91, squares of primes such as 49, even numbers, and 1. The recipes also weight the rule's number: the Multiples table, and Factors targets, where ones whose factors run to 5s and 10s (40, 60, 100) weigh less than ones like 36, 42, 48 and 72.
 
 **Moving and eating.** Each key press moves the Nommer one cell (no wrap at edges). Space or Enter eats the cell it sits on. Eating an empty cell does nothing.
 
@@ -39,6 +52,8 @@ Example explanations:
 - 1 is not prime: a prime has exactly two factors, 1 and itself.
 - 9 is not prime: 9 = 3×3.
 - 8+5 = 13, not 12.
+- (2+4)×4 = 24, not 20.
+- ½ of 12 = 6, not 24. Half of 12 is 6; doubling it gives 24.
 
 **Levels and lives.** Clearing a level scores a bonus of 25 × level. Every third level ends with a short intermission. Start with 3 lives, earn one more every 1,000 points, hold at most 6.
 
@@ -114,16 +129,19 @@ Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycl
 
 ## Architecture
 
-Single binary, in a Cargo workspace with one library crate beside it. Input and game logic share the main thread with the renderer; sound runs on cpal's callback thread and only reads from the queue.
+Single binary, in a Cargo workspace with two library crates beside it: `nomnum-tuning` holds the numbers and `nomnum-builders` makes the problems. Input and game logic share the main thread with the renderer; sound runs on cpal's callback thread and only reads from the queue.
 
-**Where the numbers live.** Every game-rule number is in the `nomnum-tuning` crate (`crates/nomnum-tuning`): scoring, lives, board generation, each mode's ranges, each Snark kind's behaviour, the difficulty curves, the phase timings and the Hurry threshold. `Tuning::default()` is the game as this document describes it. The formulas that combine those numbers with the level, such as `max_snarks(level)` and `spawn_gap(level)`, are methods on `Tuning`, beside their numbers. The game holds the `Tuning` it was started with (`GameConfig::tuning`) and reads every rule number from it, so `game/` keeps only the logic. Rendering, palette, sound and layout numbers are not game rules and stay with their code. A test plays seeded games with scripted input and compares a digest of the whole state against values recorded before the numbers moved.
+**Where the numbers live.** Every game-rule number is in the `nomnum-tuning` crate (`crates/nomnum-tuning`): scoring, lives, board generation, each mode's ranges, each Snark kind's behaviour, the difficulty curves, the phase timings, the Hurry threshold and the level recipes that say which builders make each level's cells. `Tuning::default()` is the game as this document describes it. The formulas that combine those numbers with the level, such as `max_snarks(level)` and `spawn_gap(level)`, are methods on `Tuning`, beside their numbers. The game holds the `Tuning` it was started with (`GameConfig::tuning`) and reads every rule number from it, so `game/` keeps only the logic. Rendering, palette, sound and layout numbers are not game rules and stay with their code. A test plays seeded games with scripted input and compares a digest of the whole state against recorded values; a second, board-blind digest leaves out the rule and the cells, so a change to how boards are made can show that the Snarks, the Nommer and the score did not move.
+
+**Where the problems come from.** The `nomnum-builders` crate (`crates/nomnum-builders`) is pure code with no terminal or game state. It owns the rule (`Rule`: title, what fits, why a value misses), the cell value (`Value`, a bare number or an `Expr`), the expression tree with its one evaluator and one formatter, the builders, and the `Dealer` that fills a board from a level's recipe. The game asks the dealer for each cell and keeps the grid, the marks and the play.
 
 **Main loop.** Poll input until the next tick. Advance the game in fixed 1/60 s steps. Render at 30 fps.
 
 | Module | Owns |
 |---|---|
-| `crates/nomnum-tuning` | every game-rule number and the formulas over them, in one `Tuning` struct (serde-ready, each field documented in its unit) |
-| `game/` | rules, board generation, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code; reads its numbers from `Tuning`. |
+| `crates/nomnum-tuning` | every game-rule number, the level recipes and the formulas over them, in one `Tuning` struct (serde-ready, each field documented in its unit) |
+| `crates/nomnum-builders` | rules, cell values, expressions, the problem builders and the dealer; property tests over many seeds, targets and levels |
+| `game/` | rule choice per level, the board grid, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code; reads its numbers from `Tuning` and its cells from the builders. |
 | `gfx/` | framebuffer, cell packer, sprites, palette, board widget, sextant test, title logo |
 | `audio/` | oscillators, effect sequencer, cpal output, device list, WAV dump |
 | `ui/` | screens, status line, key mapping |
@@ -151,7 +169,8 @@ Flags: `--mode`, `--level`, `--seed` (repeatable boards), `--mute`, `--dump-sfx 
 
 ## Testing
 
-- Unit tests for each rule mode and board generation, including the minimum correct-cell count.
+- Unit tests for each rule mode and board generation, including the minimum correct-cell count, distinct right answers on bare-number boards, and the pattern-table share.
+- Property tests in `nomnum-builders` over many seeds, targets and levels: every right label is worth its target, no wrong one is, every label fits 9 columns, every step is whole and not negative, each builder writes each of its forms, and the recipes are sound. `cargo test sample_boards -- --ignored --nocapture` prints sample boards to look over.
 - Packer tests: known pixel patterns map to the expected glyph and colours.
 - Screen snapshots with ratatui's `TestBackend`, fixed seed.
 - Audio checked by ear from `--dump-sfx` WAVs; unit tests for sequence lengths and no NaN/clipping.
