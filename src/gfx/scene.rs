@@ -1,0 +1,481 @@
+//! The board as plain data ([`Scene`]) and its renderer ([`SceneWidget`]).
+//!
+//! `BoardWidget` copies what it needs from a `Game` into a `Scene` and
+//! hands it here, so everything below can be tested with hand-built
+//! scenes.
+//!
+//! Each grid cell is `CELL_COLS × CELL_ROWS` terminal cells, 20 × 12
+//! pixels. Grid lines run between cells only (pixel column 0 and pixel
+//! row 0 of every cell but the first); the board's own colour marks its
+//! outer edge. The top three terminal rows of a cell are sprite space, the
+//! bottom row holds the label as text.
+
+use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
+
+use super::framebuffer::Framebuffer;
+use super::packer;
+use super::palette::{Palette, idx};
+use super::sprites::{self, NommerFrame};
+use super::{CELL_COLS, CELL_ROWS};
+use crate::game::{Dir, Game, Motion, Pos, SnarkView, Warning};
+
+/// Pixels per grid cell.
+pub const CELL_PX_W: i32 = CELL_COLS as i32 * 2;
+pub const CELL_PX_H: i32 = CELL_ROWS as i32 * 3;
+/// Where a resting sprite's top-left pixel sits inside its grid cell:
+/// centred, on an even column, just under the grid line.
+pub const SPRITE_REST: (i32, i32) = (4, 1);
+
+pub const BOARD: u8 = idx::DARK_BLUE;
+pub const GRID_LINE: u8 = idx::MEDIUM_BLUE;
+pub const LABEL: u8 = idx::WHITE;
+
+/// Warnings flash at this rate (full on/off cycles per second).
+pub const WARNING_HZ: f32 = 4.0;
+
+/// Everything the board renderer draws, copied out of the game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub grid_w: u16,
+    pub grid_h: u16,
+    /// Row-major, `grid_w × grid_h`; `None` for an eaten cell.
+    pub labels: Vec<Option<String>>,
+    pub nommer: Motion,
+    /// Mouth animation after an eat.
+    pub chomping: bool,
+    pub snarks: Vec<SnarkView>,
+    pub warnings: Vec<Warning>,
+    /// Seconds since launch: warning flashes and idle blinks.
+    pub time: f32,
+}
+
+impl Scene {
+    /// An empty board with the Nommer resting at (0, 0).
+    pub fn new(grid_w: u16, grid_h: u16) -> Scene {
+        let home = Pos { x: 0, y: 0 };
+        Scene {
+            grid_w,
+            grid_h,
+            labels: vec![None; grid_w as usize * grid_h as usize],
+            nommer: Motion {
+                from: home,
+                to: home,
+                progress: 1.0,
+            },
+            chomping: false,
+            snarks: Vec::new(),
+            warnings: Vec::new(),
+            time: 0.0,
+        }
+    }
+
+    pub fn from_game(game: &Game, time: f32) -> Scene {
+        let (grid_w, grid_h) = game.grid_size();
+        let mut scene = Scene::new(grid_w, grid_h);
+        for y in 0..grid_h as i32 {
+            for x in 0..grid_w as i32 {
+                if let Some(cell) = game.cell(Pos { x, y }) {
+                    scene.set_label(x, y, Some(&cell.label));
+                }
+            }
+        }
+        scene.nommer = game.nommer();
+        scene.chomping = game.nommer_chomping();
+        scene.snarks = game.snarks();
+        scene.warnings = game.warnings();
+        scene.time = time;
+        scene
+    }
+
+    fn slot(&self, x: i32, y: i32) -> Option<usize> {
+        let (w, h) = (self.grid_w as i32, self.grid_h as i32);
+        (x >= 0 && y >= 0 && x < w && y < h).then(|| (y * w + x) as usize)
+    }
+
+    pub fn label(&self, x: i32, y: i32) -> Option<&str> {
+        self.slot(x, y).and_then(|i| self.labels[i].as_deref())
+    }
+
+    /// Set or clear one cell's label; ignored off the grid.
+    pub fn set_label(&mut self, x: i32, y: i32, label: Option<&str>) {
+        if let Some(i) = self.slot(x, y) {
+            self.labels[i] = label.map(str::to_owned);
+        }
+    }
+
+    /// Board size in terminal cells.
+    pub fn size(&self) -> (u16, u16) {
+        (self.grid_w * CELL_COLS, self.grid_h * CELL_ROWS)
+    }
+
+    fn nommer_frame(&self) -> NommerFrame {
+        if self.chomping {
+            // Alternate open and wide open at 12 Hz; an eat shows ~2 bites.
+            if (self.time * 12.0).floor() as i64 % 2 == 0 {
+                NommerFrame::Chomp2
+            } else {
+                NommerFrame::Chomp1
+            }
+        } else if self.time.rem_euclid(3.7) < 0.15 {
+            NommerFrame::Blink
+        } else {
+            NommerFrame::Idle
+        }
+    }
+
+    /// Draw the board into a framebuffer of `size()` cells.
+    pub fn draw(&self) -> Framebuffer {
+        let mut fb = self.draw_board();
+        self.draw_sprites(&mut fb);
+        fb
+    }
+
+    /// Board colour and grid lines only.
+    fn draw_board(&self) -> Framebuffer {
+        let (cols, rows) = self.size();
+        let mut fb = Framebuffer::for_cells(cols, rows, BOARD);
+        let (w, h) = (fb.width() as i32, fb.height() as i32);
+        for k in 1..self.grid_w as i32 {
+            fb.fill_rect(k * CELL_PX_W, 0, 1, h, GRID_LINE);
+        }
+        for k in 1..self.grid_h as i32 {
+            fb.fill_rect(0, k * CELL_PX_H, w, 1, GRID_LINE);
+        }
+        fb
+    }
+
+    fn draw_sprites(&self, fb: &mut Framebuffer) {
+        if flash_on(self.time) {
+            for w in &self.warnings {
+                draw_warning(fb, w);
+            }
+        }
+        for s in &self.snarks {
+            let (x, y) = sprite_pos(s.motion);
+            fb.blit(sprites::snark(s.kind, s.frame), x, y);
+        }
+        let (x, y) = sprite_pos(self.nommer);
+        fb.blit(sprites::nommer(self.nommer_frame()), x, y);
+    }
+}
+
+/// Whether flashing warnings are lit at `time`.
+pub fn flash_on(time: f32) -> bool {
+    (time * WARNING_HZ * 2.0).floor() as i64 % 2 == 0
+}
+
+/// The top-left pixel of a sprite following `m`, interpolated between
+/// cells. x snaps to even columns so sprites stay aligned to terminal
+/// cells as they slide sideways.
+pub fn sprite_pos(m: Motion) -> (i32, i32) {
+    let t = m.progress.clamp(0.0, 1.0);
+    let at = |p: Pos| {
+        (
+            (p.x * CELL_PX_W + SPRITE_REST.0) as f32,
+            (p.y * CELL_PX_H + SPRITE_REST.1) as f32,
+        )
+    };
+    let (fx, fy) = at(m.from);
+    let (tx, ty) = at(m.to);
+    let x = fx + (tx - fx) * t;
+    let y = fy + (ty - fy) * t;
+    ((x / 2.0).round() as i32 * 2, y.round() as i32)
+}
+
+/// A triangle just inside the warned cell, on its board-edge side,
+/// pointing into the board, in the Snark's colour.
+fn draw_warning(fb: &mut Framebuffer, w: &Warning) {
+    let c = sprites::snark_color(w.kind);
+    let ox = w.cell.x * CELL_PX_W;
+    let oy = w.cell.y * CELL_PX_H;
+    let mid_x = ox + CELL_PX_W / 2;
+    for i in 0..4 {
+        let hw = 4 - i;
+        match w.edge {
+            // Columns of height 8, 6, 4, 2 down the sprite space.
+            Dir::Left => fb.fill_rect(ox + i, oy + 1 + i, 1, 2 * hw, c),
+            Dir::Right => fb.fill_rect(ox + CELL_PX_W - 1 - i, oy + 1 + i, 1, 2 * hw, c),
+            // Rows of width 8, 6, 4, 2; the bottom one stays above the label.
+            Dir::Up => fb.fill_rect(mid_x - hw, oy + i, 2 * hw, 1, c),
+            Dir::Down => fb.fill_rect(mid_x - hw, oy + 8 - i, 2 * hw, 1, c),
+        }
+    }
+}
+
+/// Renders a [`Scene`]: pixels packed into sextants, then each label as
+/// text in its cell's bottom row wherever no sprite covers it.
+pub struct SceneWidget<'a> {
+    pub scene: &'a Scene,
+    pub palette: &'a Palette,
+}
+
+impl Widget for SceneWidget<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let scene = self.scene;
+        let base = scene.draw_board();
+        let mut fb = base.clone();
+        scene.draw_sprites(&mut fb);
+        packer::pack(&fb, self.palette, area, buf, Some(BOARD));
+
+        let area = area.intersection(buf.area);
+        let fg = self.palette.color(LABEL);
+        let bg = self.palette.color(BOARD);
+        for gy in 0..scene.grid_h {
+            for gx in 0..scene.grid_w {
+                let Some(label) = scene.label(gx as i32, gy as i32) else {
+                    continue;
+                };
+                let row = gy * CELL_ROWS + CELL_ROWS - 1;
+                for (col, ch) in label_columns(label) {
+                    let (cx, cy) = (gx * CELL_COLS + col, row);
+                    if cx >= area.width || cy >= area.height {
+                        continue;
+                    }
+                    let (ux, uy) = (cx as usize, cy as usize);
+                    if fb.cell(ux, uy, 0) != base.cell(ux, uy, 0) {
+                        continue; // a sprite is passing: pixels win
+                    }
+                    if let Some(cell) = buf.cell_mut((area.x + cx, area.y + cy)) {
+                        cell.set_char(ch);
+                        cell.fg = fg;
+                        cell.bg = bg;
+                        cell.modifier = Modifier::BOLD;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A label's characters and their columns inside a grid cell: centred
+/// in columns 1..CELL_COLS, keeping column 0 (the grid line) clear.
+pub fn label_columns(label: &str) -> impl Iterator<Item = (u16, char)> + '_ {
+    let room = CELL_COLS - 1;
+    let len = label.chars().count().min(room as usize) as u16;
+    let start = 1 + (room - len) / 2;
+    label
+        .chars()
+        .take(room as usize)
+        .enumerate()
+        .map(move |(i, ch)| (start + i as u16, ch))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::game::SnarkKind;
+    use crate::gfx::palette::{ColorDepth, Theme};
+    use ratatui::style::Color;
+
+    fn at(x: i32, y: i32) -> Motion {
+        let p = Pos { x, y };
+        Motion {
+            from: p,
+            to: p,
+            progress: 1.0,
+        }
+    }
+
+    /// A 6×5 board with a few labels, the Nommer, every Snark kind and
+    /// warnings on all four edges.
+    pub(crate) fn sample_scene() -> Scene {
+        let mut s = Scene::new(6, 5);
+        let labels = ["21", "7+5", "36÷3", "56", "13", "100÷25", "8", "9×12", "1"];
+        for (i, l) in labels.iter().enumerate() {
+            s.set_label(i as i32 % 6, i as i32 / 6, Some(l));
+        }
+        s.set_label(4, 3, Some("123456789"));
+        s.nommer = at(1, 1);
+        s.snarks = vec![
+            SnarkView {
+                kind: SnarkKind::Drifter,
+                motion: at(3, 2),
+                frame: 0,
+            },
+            SnarkView {
+                kind: SnarkKind::Hopper,
+                motion: at(5, 2),
+                frame: 1,
+            },
+            SnarkView {
+                kind: SnarkKind::Stalker,
+                motion: at(0, 3),
+                frame: 0,
+            },
+            SnarkView {
+                kind: SnarkKind::Scrambler,
+                motion: Motion {
+                    from: Pos { x: 2, y: 3 },
+                    to: Pos { x: 2, y: 4 },
+                    progress: 0.5,
+                },
+                frame: 1,
+            },
+        ];
+        s.warnings = vec![
+            Warning {
+                cell: Pos { x: 0, y: 4 },
+                edge: Dir::Left,
+                kind: SnarkKind::Drifter,
+                remaining: 1.0,
+            },
+            Warning {
+                cell: Pos { x: 5, y: 0 },
+                edge: Dir::Right,
+                kind: SnarkKind::Hopper,
+                remaining: 1.0,
+            },
+            Warning {
+                cell: Pos { x: 3, y: 0 },
+                edge: Dir::Up,
+                kind: SnarkKind::Stalker,
+                remaining: 1.0,
+            },
+            Warning {
+                cell: Pos { x: 5, y: 4 },
+                edge: Dir::Down,
+                kind: SnarkKind::Scrambler,
+                remaining: 1.0,
+            },
+        ];
+        s
+    }
+
+    fn render(scene: &Scene) -> Buffer {
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let (w, h) = scene.size();
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        SceneWidget {
+            scene,
+            palette: &palette,
+        }
+        .render(area, &mut buf);
+        buf
+    }
+
+    fn row_text(buf: &Buffer, y: u16, x0: u16, x1: u16) -> String {
+        (x0..x1).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    #[test]
+    fn labels_sit_centred_in_each_cells_bottom_row() {
+        let buf = render(&sample_scene());
+        // Cell (0,0) "21": columns 1..10, row 3.
+        assert_eq!(row_text(&buf, 3, 1, 10), "   21    ");
+        // Cell (2,0) "36÷3": x 20..30.
+        assert_eq!(row_text(&buf, 3, 21, 30), "  36÷3   ");
+        // Cell (1,1) "9×12" at row 7, under the resting Nommer.
+        assert_eq!(row_text(&buf, 7, 11, 20), "  9×12   ");
+        // A nine-column label fills columns 1..=9.
+        assert_eq!(row_text(&buf, 15, 41, 50), "123456789");
+        let c = &buf[(4, 3)];
+        assert_eq!(c.symbol(), "2");
+        assert_eq!(c.fg, Color::Rgb(255, 255, 255));
+        assert_eq!(
+            c.bg,
+            Palette::new(ColorDepth::TrueColor, Theme::Color).color(BOARD)
+        );
+    }
+
+    #[test]
+    fn eaten_cells_have_no_label() {
+        let buf = render(&sample_scene());
+        // Cell (3,1) was never given a label: its bottom row is board.
+        assert_eq!(row_text(&buf, 7, 31, 40), "         ");
+    }
+
+    #[test]
+    fn a_sprite_crossing_a_label_row_hides_those_characters() {
+        let mut s = Scene::new(6, 5);
+        s.set_label(2, 0, Some("123456789"));
+        // The Nommer half way from (2,0) down to (2,1) covers the label row.
+        s.nommer = Motion {
+            from: Pos { x: 2, y: 0 },
+            to: Pos { x: 2, y: 1 },
+            progress: 0.5,
+        };
+        let buf = render(&s);
+        let text = row_text(&buf, 3, 21, 30);
+        // The sprite spans pixel columns 44..56 = terminal columns 22..28.
+        assert!(text.starts_with('1'), "{text}");
+        assert!(text.ends_with('9'), "{text}");
+        assert!(
+            !text.contains('5'),
+            "label under the sprite should be hidden: {text}"
+        );
+    }
+
+    #[test]
+    fn resting_nommer_is_packed_into_sprite_space() {
+        let buf = render(&sample_scene());
+        // The Nommer rests in cell (1,1): terminal columns 12..18, rows 4..7.
+        let green = Palette::new(ColorDepth::TrueColor, Theme::Color).color(idx::GREEN);
+        let has_green =
+            (12..18).any(|x| (4..7).any(|y| buf[(x, y)].fg == green || buf[(x, y)].bg == green));
+        assert!(has_green);
+    }
+
+    #[test]
+    fn sprite_pos_interpolates_and_snaps_x_to_even() {
+        let m = Motion {
+            from: Pos { x: 0, y: 0 },
+            to: Pos { x: 1, y: 0 },
+            progress: 0.5,
+        };
+        assert_eq!(sprite_pos(m), (14, 1));
+        let m = Motion {
+            from: Pos { x: -1, y: 2 },
+            to: Pos { x: 0, y: 2 },
+            progress: 0.0,
+        };
+        assert_eq!(sprite_pos(m), (-16, 25));
+        assert_eq!(sprite_pos(at(2, 3)), (44, 37));
+    }
+
+    #[test]
+    fn off_board_sprites_clip_without_panicking() {
+        let mut s = Scene::new(6, 5);
+        s.nommer = at(-3, 9);
+        s.snarks = vec![SnarkView {
+            kind: SnarkKind::Drifter,
+            motion: Motion {
+                from: Pos { x: 6, y: 0 },
+                to: Pos { x: 5, y: 0 },
+                progress: 0.3,
+            },
+            frame: 0,
+        }];
+        let buf = render(&s);
+        assert_eq!(buf.area.width, 60);
+    }
+
+    #[test]
+    fn warnings_flash() {
+        let mut s = sample_scene();
+        s.snarks.clear();
+        s.time = 0.0;
+        let on = s.draw();
+        s.time = 0.13;
+        let off = s.draw();
+        // Left-edge marker in cell (0,4): pixel (0, 49).
+        assert_eq!(on.get(0, 49), Some(idx::RED));
+        assert_eq!(off.get(0, 49), Some(BOARD));
+        // Bottom-edge marker stays above the label row.
+        assert_eq!(on.get(110, 56), Some(idx::AQUA));
+        assert_eq!(on.get(110, 57), Some(BOARD));
+    }
+
+    #[test]
+    fn rendering_into_a_smaller_area_clips() {
+        let s = sample_scene();
+        let palette = Palette::new(ColorDepth::Ansi256, Theme::Green);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 10));
+        SceneWidget {
+            scene: &s,
+            palette: &palette,
+        }
+        .render(Rect::new(5, 2, 60, 20), &mut buf);
+        assert_eq!(buf[(0, 0)], ratatui::buffer::Cell::EMPTY);
+    }
+}
