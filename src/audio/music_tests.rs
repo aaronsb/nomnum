@@ -76,19 +76,70 @@ fn tunes_are_well_formed() {
 /// operator approved them, before the director existed.
 #[test]
 fn existing_tunes_unchanged() {
+    // Goldens re-captured when the tune lead was softened (4 dB down, wider
+    // duty, one-pole low-pass): the tunes changed on purpose. Effects, steps,
+    // ambience and the reflect cue are pinned elsewhere and did not move.
     let gold = [
         (
             MusicCmd::Play(Track::Title),
-            "92dd6134decc3356",
-            "f1f4bf8b7054c209",
+            "079c6ccda61f81c0",
+            "b387ea7cb2ebf722",
         ),
-        (MusicCmd::Loop(0), "413c09388000ea62", "42a2a984da116edd"),
-        (MusicCmd::Loop(1), "f2d9e108bae83de4", "e813c4f95e4ea2e2"),
-        (MusicCmd::Loop(2), "5c19bed2e22fb4f1", "046b7adae8691f5f"),
+        (MusicCmd::Loop(0), "a41c4cbd5fdf884b", "db8df63dcc85004d"),
+        (MusicCmd::Loop(1), "a7cb2c26d919305d", "e931fec84e956b0b"),
+        (MusicCmd::Loop(2), "2cf7540bb2388fd1", "554e8caece77eae8"),
     ];
     for (cmd, calm, hurry) in gold {
         assert_eq!(fnv(&music::render(cmd, false, 2)), calm, "{cmd:?} calm");
         assert_eq!(fnv(&music::render(cmd, true, 2)), hurry, "{cmd:?} hurry");
+    }
+}
+
+/// A lead note as the tunes played it before the softening: duty as the
+/// tune writes it, level 0.28, no filter.
+fn old_lead(f: f32, duty: f32, len: u32) -> Vec<f32> {
+    let mut v = music::MVoice::IDLE;
+    v.start(synth::Wave::Pulse, f, f, duty, 0.28, len);
+    (0..len).map(|_| v.next(RENDER_RATE as f32)).collect()
+}
+
+fn new_lead(f: f32, duty: f32, len: u32) -> Vec<f32> {
+    let mut v = music::MVoice::IDLE;
+    v.start_lead(f, duty, len);
+    (0..len).map(|_| v.next(RENDER_RATE as f32)).collect()
+}
+
+fn energy(b: &[f32]) -> f32 {
+    b.iter().map(|x| x * x).sum::<f32>()
+}
+
+/// Energy of the first difference: it weights the highs, which is what
+/// makes a pulse sound harsh.
+fn diff_energy(b: &[f32]) -> f32 {
+    b.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>()
+}
+
+#[test]
+fn the_lead_is_softer_than_it_was() {
+    for duty in [0.125, 0.25, 0.5] {
+        for f in [880.0, 440.0] {
+            let len = RENDER_RATE / 2;
+            let (old, new) = (old_lead(f, duty, len), new_lead(f, duty, len));
+            // Skip the guard ramps at the ends of the note.
+            let (o, n) = (&old[2000..old.len() - 2000], &new[2000..new.len() - 2000]);
+            assert!(
+                peak(n) < peak(o) * 0.75,
+                "duty {duty} f {f}: peak {} vs {}",
+                peak(n),
+                peak(o)
+            );
+            // The share of the energy that is high-frequency, new over old.
+            let share = (diff_energy(n) / energy(n)) / (diff_energy(o) / energy(o));
+            assert!(
+                share < 0.5,
+                "duty {duty} f {f}: high-frequency share {share}"
+            );
+        }
     }
 }
 
