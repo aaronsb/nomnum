@@ -9,7 +9,7 @@ license=('MIT')
 # cpal plays the sound through ALSA (PipeWire and PulseAudio reach it
 # through their ALSA plugins), so libasound is the one library beyond libc
 # and libgcc the binary links.
-depends=('alsa-lib' 'gcc-libs' 'glibc')
+depends=('alsa-lib' 'glibc' 'libgcc')
 makedepends=('cargo' 'git')
 # The release tag is signed with this key. makepkg checks the signature
 # before it builds; import the key once with
@@ -19,7 +19,7 @@ source=("git+https://github.com/aaronsb/${pkgname}.git#tag=v${pkgver}?signed")
 sha256sums=('SKIP')
 # Rust's own build settings are tuned in Cargo.toml; makepkg's LTO flags
 # would only fight them.
-options=('!lto')
+options=('!lto' '!debug')
 
 prepare() {
     cd "${srcdir}/${pkgname}"
