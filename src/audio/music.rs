@@ -65,6 +65,9 @@ pub struct MVoice {
     wobble_depth: f32,
     wobble_hz: f32,
     wobble_phase: f32,
+    /// One-pole low-pass cutoff in Hz; 0 leaves the voice as it was.
+    lp_hz: f32,
+    lp_y: f32,
 }
 
 impl MVoice {
@@ -80,6 +83,8 @@ impl MVoice {
         wobble_depth: 0.0,
         wobble_hz: 0.0,
         wobble_phase: 0.0,
+        lp_hz: 0.0,
+        lp_y: 0.0,
     };
 
     pub fn start(&mut self, wave: Wave, f0: f32, f1: f32, duty: f32, level: f32, len: u32) {
@@ -93,6 +98,16 @@ impl MVoice {
         self.pos = 0;
         self.wobble_depth = 0.0;
         self.wobble_phase = 0.0;
+        self.lp_hz = 0.0;
+        self.lp_y = 0.0;
+    }
+
+    /// Start a tune's lead note: a pulse pulled toward a square, 4 dB
+    /// quieter than it was, through a one-pole low-pass. Allocation-free.
+    pub fn start_lead(&mut self, f: f32, duty: f32, len: u32) {
+        let duty = duty + (0.5 - duty) * LEAD_DUTY_PULL;
+        self.start(Wave::Pulse, f, f, duty, LEAD_LEVEL, len);
+        self.lp_hz = LEAD_LP_HZ;
     }
 
     /// Wobble the pitch of the note just started by `depth` (a fraction)
@@ -119,9 +134,22 @@ impl MVoice {
         }
         let g = guard_gain(self.pos, self.len, sr);
         self.pos += 1;
-        self.osc.sample(self.wave, f, self.duty, sr) * self.level * g
+        let x = self.osc.sample(self.wave, f, self.duty, sr) * self.level * g;
+        if self.lp_hz > 0.0 {
+            let w = self.lp_hz * std::f32::consts::TAU;
+            self.lp_y += (x - self.lp_y) * (w / (sr + w));
+            return self.lp_y;
+        }
+        x
     }
 }
+
+/// The tunes' lead level: 0.28 before, now 4 dB lower (0.28 * 10^(-4/20)).
+const LEAD_LEVEL: f32 = 0.176;
+/// How far a tune's pulse duty moves toward 50% (0 keeps it).
+const LEAD_DUTY_PULL: f32 = 0.6;
+/// The lead's low-pass cutoff, Hz (0 for none).
+const LEAD_LP_HZ: f32 = 3000.0;
 
 pub const LEAD: usize = 0;
 pub const BASS: usize = 1;
@@ -368,7 +396,7 @@ impl Music {
                 if note != 0 {
                     let len = self.samples(len as f32 * 0.9);
                     let f = midi_hz(note);
-                    self.voices[LEAD].start(Wave::Pulse, f, f, l.duty, 0.28, len);
+                    self.voices[LEAD].start_lead(f, l.duty, len);
                 }
                 break;
             }
