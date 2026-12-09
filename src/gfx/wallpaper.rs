@@ -20,6 +20,10 @@
 //!
 //! Symbols sit on a jittered grid of slots from a fixed seed, so the same
 //! area always gets the same wallpaper. No smoothing: plain sextants.
+//!
+//! The grid is laid out for the menus' 80×24 and up. A smaller area (the
+//! too-small screen) gets slots placed across it at the same density
+//! instead.
 
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, style::Modifier, widgets::Widget};
 
@@ -119,10 +123,58 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The slots of a `w × h` area, from the fixed seed: for each slot that
-/// is not left empty, the places it may put its symbol, best first, all
-/// inside the area and the slot. Slot rows are staggered by half a slot.
+/// The smallest area the menus are drawn in. From this size up the
+/// slots are the menu grid; below it, [`small_slots`].
+const MENU_W: u16 = 80;
+const MENU_H: u16 = 24;
+/// Places each slot of a small area tries, anywhere in the area.
+const SMALL_TRIES: u64 = 40;
+
+/// The slots of a `w × h` area: the menu grid from 80×24 up, a layout of
+/// the same density for anything smaller.
 pub fn slots(w: u16, h: u16) -> Vec<Vec<Placement>> {
+    if w >= MENU_W && h >= MENU_H {
+        menu_slots(w, h)
+    } else {
+        small_slots(w, h)
+    }
+}
+
+/// Slots for an area under 80×24, such as the too-small screen. The
+/// menu grid is laid out for 80 columns and mostly falls outside or
+/// under the message here, so instead there is one slot per slot-sized
+/// stretch of area (the menu's density, none skipped), and each slot
+/// tries places anywhere in the area until one is clear.
+fn small_slots(w: u16, h: u16) -> Vec<Vec<Placement>> {
+    let n = (w as u64 * h as u64).div_ceil((SLOT_W * SLOT_H) as u64);
+    (0..n)
+        .filter_map(|i| {
+            let r = mix(SEED ^ mix(i ^ (1 << 48)));
+            let shade = (r >> 8) as usize % 2;
+            let tries: Vec<Placement> = (0..SMALL_TRIES)
+                .filter_map(|k| {
+                    let r = mix(r.wrapping_add(k));
+                    let symbol = (r >> 8) as usize % SYMBOLS.len();
+                    let (sw, sh) = size(symbol);
+                    let (rw, rh) = (w.checked_sub(sw + 2 * EDGE)?, h.checked_sub(sh + 2 * EDGE)?);
+                    Some(Placement {
+                        x: EDGE + (r >> 16) as u16 % (rw + 1),
+                        y: EDGE + (r >> 32) as u16 % (rh + 1),
+                        symbol,
+                        shade,
+                    })
+                })
+                .collect();
+            (!tries.is_empty()).then_some(tries)
+        })
+        .collect()
+}
+
+/// The menu slots of a `w × h` area, from the fixed seed: for each slot
+/// that is not left empty, the places it may put its symbol, best first,
+/// all inside the area and the slot. Slot rows are staggered by half a
+/// slot.
+fn menu_slots(w: u16, h: u16) -> Vec<Vec<Placement>> {
     let mut out = Vec::new();
     for j in 0..h.div_ceil(SLOT_H) {
         let shift = if j % 2 == 1 { SLOT_W / 2 } else { 0 };
@@ -254,9 +306,20 @@ impl Widget for Wallpaper<'_> {
                 (p.x.saturating_sub(MARGIN_X)..x1).all(|x| !taken[y as usize * w + x as usize])
             })
         };
+        // Symbols already drawn, which a later one keeps a cell clear of.
+        // Menu slots never touch, so this only ever trims small areas.
+        let mut drawn: Vec<Placement> = Vec::new();
+        let apart = |p: &Placement, q: &Placement| {
+            let ((pw, ph), (qw, qh)) = (size(p.symbol), size(q.symbol));
+            p.x + pw < q.x || q.x + qw < p.x || p.y + ph < q.y || q.y + qh < p.y
+        };
         for slot in slots(area.width, area.height) {
-            if let Some(p) = slot.iter().find(|p| free(p)) {
+            if let Some(p) = slot
+                .iter()
+                .find(|p| free(p) && drawn.iter().all(|q| apart(p, q)))
+            {
                 draw(p, shades[p.shade], area, buf);
+                drawn.push(*p);
             }
         }
     }
@@ -293,6 +356,8 @@ fn draw(p: &Placement, color: Color, area: Rect, buf: &mut Buffer) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const GOLD_80X24: (usize, u64) = (36, 12215667857827768058);
+    const GOLD_100X32: (usize, u64) = (136, 8728763260200400385);
     use crate::gfx::palette::{ColorDepth, Theme};
     use crate::gfx::{LOGO_H, LOGO_W, Logo};
     use crate::ui::{UiStyle, modes, title};
@@ -517,6 +582,95 @@ mod tests {
                 // The background stays the screen's own.
                 assert_eq!(out[p].bg, buf[p].bg);
             }
+        }
+    }
+
+    /// FNV-1a over the wallpaper cells' positions, glyphs and colours.
+    fn fingerprint(buf: &Buffer, out: &Buffer) -> (usize, u64) {
+        let cells = wallpaper_cells(buf, out);
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for &(x, y) in &cells {
+            let c = &out[(x, y)];
+            let text = format!("{x},{y},{},{:?};", c.symbol(), c.fg);
+            for b in text.bytes() {
+                h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        (cells.len(), h)
+    }
+
+    #[test]
+    fn menu_wallpaper_is_pinned_at_menu_sizes() {
+        // Recorded from the layout before small windows got their own:
+        // areas of 80×24 and up must not change.
+        let palette = truecolor();
+        for ((w, h), want) in [((80, 24), GOLD_80X24), ((100, 32), GOLD_100X32)] {
+            let (buf, logo) = title_screen(w, h, 0, 1.0, &palette);
+            let out = with_wallpaper(&buf, &palette, &[logo]);
+            assert_eq!(fingerprint(&buf, &out), want, "{w}×{h}");
+        }
+    }
+
+    /// The too-small screen for a `w × h` window, with and without the
+    /// wallpaper.
+    fn too_small(w: u16, h: u16) -> (Buffer, Buffer) {
+        let palette = truecolor();
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        let st = UiStyle::new(Theme::Color);
+        crate::ui::startup::render_too_small(area, &mut buf, (80, 24), "(Q quits)", &st);
+        let out = with_wallpaper(&buf, &palette, &[]);
+        (buf, out)
+    }
+
+    /// How many symbols a set of wallpaper cells makes: symbols are never
+    /// adjacent, so each 8-connected group is one.
+    fn symbol_count(cells: &[(u16, u16)]) -> usize {
+        let mut left: Vec<(u16, u16)> = cells.to_vec();
+        let mut n = 0;
+        while let Some(c) = left.pop() {
+            n += 1;
+            let mut stack = vec![c];
+            while let Some((x, y)) = stack.pop() {
+                let (near, far): (Vec<_>, Vec<_>) = left
+                    .iter()
+                    .partition(|&&(a, b)| a.abs_diff(x) <= 1 && b.abs_diff(y) <= 1);
+                stack.extend(near);
+                left = far;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn small_windows_get_a_filled_wallpaper_round_the_message() {
+        // An 80×24 menu carries about a dozen symbols over 1920 cells; a
+        // 50×15 window has 750, and the message takes its middle.
+        let (buf, out) = too_small(50, 15);
+        let drawn = wallpaper_cells(&buf, &out);
+        let n = symbol_count(&drawn);
+        assert!(n >= 4, "{n} symbols at 50×15");
+        for &(x, y) in &drawn {
+            for ny in y.saturating_sub(MARGIN_Y)..=y + MARGIN_Y {
+                for nx in x.saturating_sub(MARGIN_X)..=x + MARGIN_X {
+                    if buf.area.contains((nx, ny).into()) {
+                        assert!(
+                            blank(&buf, nx, ny),
+                            "({x}, {y}) next to text at ({nx}, {ny})"
+                        );
+                    }
+                }
+            }
+        }
+        // And it is the same every time.
+        assert_eq!(out, too_small(50, 15).1);
+    }
+
+    #[test]
+    fn tiny_windows_do_not_panic() {
+        for (w, h) in [(0, 0), (1, 1), (10, 3), (3, 40), (79, 23), (200, 2)] {
+            too_small(w, h);
+            let _ = slots(w, h);
         }
     }
 
