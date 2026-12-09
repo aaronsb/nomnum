@@ -1675,11 +1675,15 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
     hash
 }
 
-/// The Reviver for a digest line, when one is flying: nothing at all
+/// The Reviver for a digest line, when one is flying (its position to
+/// three decimals, so the last bit of a platform's libm cannot move the
+/// digest): nothing at all
 /// otherwise, so a game that never meets one hashes as it did before
 /// there were Revivers.
 fn reviver_part(g: &Game) -> String {
-    g.reviver().map(|r| format!("|{r:?}")).unwrap_or_default()
+    g.reviver()
+        .map(|r| format!("|{:.3},{:.3}", r.x, r.y))
+        .unwrap_or_default()
 }
 
 /// The seeded games the digest plays: mode, start level, seed, frames
@@ -1702,6 +1706,9 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// stay below level 6 (Mixed from 3, Multiples from 1, Primes from 4)
 /// kept theirs, and with the ability table cut to its level-1 stage and
 /// the Reviver tuned past every level played all six came out as before.
+/// The Factors game was recorded again when the Reviver's position went
+/// into the line to three decimals instead of raw floats (libm may differ
+/// in the last bit); the other five did not move.
 /// The Mixed game was recorded again when Mixed boards took a badge on every cell, three or
 /// four kinds of rule a board instead of one rule a level; its digest now
 /// also sees each cell's badge and every rule on the board. The five games
@@ -1721,7 +1728,7 @@ const DIGESTS: [u64; 6] = [
     0x3be2_a05f_0e16_f2c7,
     0x090a_9451_d487_38c9,
     0xe6e2_8357_2455_a7f9,
-    0xd7a5_798c_cce1_1ab7,
+    0xcb3d_2668_479f_b2f9,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {

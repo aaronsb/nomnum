@@ -1168,6 +1168,14 @@ mod tests {
             |t| t.reviver.gap_secs = Span::new(0.0, 3.0),
             "reviver.gap_secs must be above 0",
         );
+        fails(
+            |t| t.reviver.gap_secs = Span::new(3.0, f32::INFINITY),
+            "reviver.gap_secs must be finite",
+        );
+        fails(
+            |t| t.reviver.gap_secs = Span::new(f32::INFINITY, f32::INFINITY),
+            "reviver.gap_secs must be finite",
+        );
         // The table round-trips through a file.
         let back: Tuning = toml::from_str(&toml::to_string(&t).unwrap()).unwrap();
         assert_eq!(back.abilities, t.abilities);

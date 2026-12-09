@@ -224,3 +224,47 @@ fn the_reviver_never_catches_the_nommer() {
 }
 
 const DIRS_ALL: [Dir; 4] = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
+
+/// A cleared level takes the Reviver with it.
+#[test]
+fn the_reviver_is_dropped_when_the_level_clears() {
+    let mut g = reviver_game(6, &[at(2, 2)]);
+    g.tick(FRAME);
+    assert!(g.reviver().is_some());
+    eat_all_but_one(&mut g);
+    let last = cells(&g)
+        .into_iter()
+        .find(|(_, s)| s.cell.correct)
+        .map(|(p, _)| p)
+        .unwrap();
+    put_nommer(&mut g, last);
+    g.handle(Action::Eat);
+    assert_eq!(g.phase(), &Phase::LevelClear);
+    assert_eq!(g.reviver(), None);
+}
+
+/// A catch sends the Snarks away and the Reviver flies on.
+#[test]
+fn the_reviver_keeps_flying_through_a_catch() {
+    let mut g = reviver_game(7, &[at(2, 2)]);
+    g.tick(FRAME);
+    let before = g.reviver().unwrap();
+    put_nommer(&mut g, at(0, 0));
+    let mut rng = StdRng::seed_from_u64(0);
+    g.snarks.push(Snark::enter(
+        SnarkKind::Hopper,
+        at(1, 0),
+        Dir::Up,
+        9.0,
+        &T,
+        &mut rng,
+    ));
+    g.handle(Action::Move(Dir::Right));
+    assert!(matches!(g.phase(), Phase::Explaining(_)));
+    assert!(g.snarks().is_empty());
+    assert!(g.reviver().is_some(), "still there after the catch");
+    g.handle(Action::Continue);
+    run(&mut g, 0.2);
+    let after = g.reviver().expect("still flying");
+    assert_ne!(after, before, "and it has moved");
+}

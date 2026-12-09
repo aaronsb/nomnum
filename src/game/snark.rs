@@ -133,12 +133,12 @@ pub(crate) struct Snark {
     /// Extra abilities on top of its kind's.
     pub extras: Extras,
     /// A Jumper crouching: the way it leaps on its next step.
-    crouch: Option<Dir>,
+    pub(crate) crouch: Option<Dir>,
     /// The way it last moved, and a Drifter's direction of travel.
     heading: Dir,
     /// Steps left before heading for the nearest edge. A Drifter's count
     /// starts at its first turn at a wall.
-    moves_left: u32,
+    pub(crate) moves_left: u32,
     /// A Drifter that has met a wall and is counting its steps down.
     turned: bool,
     /// Stepped off the board; removed when that step ends.
@@ -272,7 +272,9 @@ impl Snark {
     ///   after, a leap two cells straight on the way it last moved, over
     ///   the cell between and any wall. It crouches only when that leap
     ///   lands on the board and on no other Snark, and if a Snark has
-    ///   moved there meanwhile it steps as its kind does instead.
+    ///   moved there meanwhile the leap is called off and it takes an
+    ///   ordinary or extra step instead (its kind's own, or a chase or
+    ///   wander step).
     /// - Chaser: at the tuning's chance, a step toward the Nommer along a
     ///   shortest path round the walls.
     /// - Wanderer: at the tuning's chance, a random open step.
@@ -310,6 +312,18 @@ impl Snark {
             return Some(self.wander(s, rng));
         }
         None
+    }
+
+    /// The cell its last step jumped over, if that step was a leap of two
+    /// cells: the one between where it left and where it landed.
+    pub(crate) fn leapt_over(&self) -> Option<Pos> {
+        let (a, b) = (self.motion.from, self.motion.to);
+        let straight =
+            (a.x == b.x && (a.y - b.y).abs() == 2) || (a.y == b.y && (a.x - b.x).abs() == 2);
+        straight.then_some(Pos {
+            x: (a.x + b.x) / 2,
+            y: (a.y + b.y) / 2,
+        })
     }
 
     /// Where a leap toward `dir` lands: two cells on, if that is on the

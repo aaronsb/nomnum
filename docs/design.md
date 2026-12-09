@@ -85,14 +85,14 @@ Snarks enter from the board's edges; one touch costs a life. A new type joins at
 
 | Badge | Ability | What it does |
 |---|---|---|
-| `^` | Jumper | Now and then (each step, chance 0.25, `abilities.jump_chance`) it crouches: it stands still for one step in its crouch frame, low and squat. On the next step it leaps two cells straight on, the way it last moved, over the cell between and any wall. It crouches only when that leap lands on the board and on no other Snark; if a Snark moves onto the landing cell during the crouch, it takes an ordinary step instead |
+| `^` | Jumper | Now and then (each step, chance 0.25, `abilities.jump_chance`) it crouches: it stands still for one step in its crouch frame, low and squat. On the next step it leaps two cells straight on, the way it last moved, over the cell between and any wall. It crouches only when that leap lands on the board and on no other Snark; if a Snark moves onto the landing cell during the crouch, the leap is called off and it takes an ordinary or extra step instead (its kind's own way, or a chase or wander step). A leap catches the Nommer on the cell it lands on and on the cell it jumps over, whichever of the two moves first |
 | `!` | Chaser | Half its steps (`abilities.chase_chance` 0.5) go toward the Nommer along a shortest path round the walls, as a Stalker's do, instead of its own way |
 | `~` | Scrambling | Changes the number of each cell it leaves, as a Scrambler does |
 | `?` | Wanderer | 40% of its steps (`abilities.wander_chance`) are a random open move, as a Hopper's are, instead of its own way |
 
 A kind never gets its own way as an extra: no `!` Stalker, no `~` Scrambler, and no `?` Hopper or Scrambler, whose steps are random open moves already. A Drifter can carry any of the four; a chase or wander step turns it, and it goes straight on that way. A crouch does not count against the steps a Snark has before it leaves; a leap, a chase step and a wander step count one each, and on its way off the board a Snark uses no extra.
 
-| From level | Chance a Snark has extras | Extras it may draw | Most per Snark |
+| From level | Chance a Snark may draw extras | Extras it may draw | Most per Snark |
 |---|---|---|---|
 | 1 | none | | |
 | 6 | 30% | `?` | 1 |
@@ -101,6 +101,8 @@ A kind never gets its own way as an extra: no `!` Stalker, no `~` Scrambler, and
 | 9 | 50% | all four | 1 |
 | 11 | 60% | all four | 2 |
 | 14 | 75% | all four | 2 |
+
+The chance is of a draw, and the draw gives nothing when the stage offers no extra the Snark's kind can take: at level 6 only `?` is offered, so Hoppers and Scramblers (which never take it) get none, and at level 7 Scramblers, who take neither `?` nor `~`, get none. So the share of Snarks with extras is lower than the chance on those levels.
 
 `Tuning::validate` refuses a table that does not start at level 1 or whose levels do not rise, a chance outside 0–1, a stage with a chance but no abilities, an ability listed twice, and a "most" outside 1–4.
 
@@ -114,7 +116,7 @@ A kind never gets its own way as an extra: no `!` Stalker, no `~` Scrambler, and
 
 **Entry warning.** A flashing marker shows at the board edge by the entry cell 1.5 s before a Snark steps in. A Snark is never queued to enter at the Nommer's cell.
 
-**Collision.** A Snark stepping onto the Nommer, or the Nommer walking into a Snark, costs a life. All Snarks then leave the board and the spawn timer restarts.
+**Collision.** A Snark stepping onto the Nommer, or the Nommer walking into a Snark, costs a life. A Jumper's leap counts as passing through the cell it jumps over: it catches the Nommer standing on that cell or on its landing cell, and the Nommer stepping into the cell a Jumper has just leapt over is caught too, whichever moves first in the frame. All Snarks then leave the board and the spawn timer restarts.
 
 **Difficulty**, with level L:
 

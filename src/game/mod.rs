@@ -668,7 +668,12 @@ impl Game {
         self.nommer_secs = 0.0;
         self.legs.step();
         self.events.push(GameEvent::Moved);
-        if let Some(s) = self.snarks.iter().find(|s| s.pos == to) {
+        // A Snark that has leapt over `to` is caught there too.
+        if let Some(s) = self
+            .snarks
+            .iter()
+            .find(|s| s.pos == to || s.leapt_over() == Some(to))
+        {
             self.caught(s.kind, s.extras.badge());
         }
     }
@@ -864,7 +869,10 @@ impl Game {
                 return true;
             }
         }
-        if pos == self.nommer_pos() {
+        // A leap catches the Nommer on the cell it jumped over as well as
+        // the one it landed on.
+        let nommer = self.nommer_pos();
+        if pos == nommer || self.snarks[i].leapt_over() == Some(nommer) {
             self.caught(kind, extras.badge());
             return true;
         }
