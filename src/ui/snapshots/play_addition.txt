@@ -1,4 +1,4 @@
-          Level 3   Score 0   Addition                           ♥ ♥ ♥
+          Level 3   Score 0   12 left   Addition                 ♥ ♥ ♥
                                +16 ADD TO MAKE 16
                     ▌         ▌                   ▌         ▌
                     ▌         ▌                   ▌         ▌
@@ -20,5 +20,5 @@
                     ▌         ▌         ▌         ▌         ▌
                     ▌         ▌         ▌         ▌         ▌
               7+9   ▌   8+8   ▌  18+8   ▌  10+7   ▌   5+9   ▌   9+7
-                                 12 left to eat
+
  Arrows move  ·  Space eat  ·  X cross out  ·  P pause  ·  M/N sound  ·  Q menu

@@ -505,6 +505,9 @@ pub struct Timings {
     pub intermission_secs: f32,
     /// Seconds between a Snark's entry warning and its stepping in.
     pub warning_secs: f32,
+    /// Seconds of play the message line explains a right answer for,
+    /// unless the next right answer replaces it first.
+    pub explainer_secs: f32,
     /// An intermission follows every this many levels.
     pub intermission_every: u32,
 }
@@ -519,6 +522,7 @@ impl Default for Timings {
             level_clear_secs: 1.5,
             intermission_secs: 6.0,
             warning_secs: 1.5,
+            explainer_secs: 10.0,
             intermission_every: 3,
         }
     }
@@ -771,6 +775,11 @@ impl Tuning {
             &mut bad,
             self.timings.intermission_every > 0,
             "timings.intermission_every must be above 0",
+        );
+        need(
+            &mut bad,
+            self.timings.explainer_secs > 0.0,
+            "timings.explainer_secs must be above 0",
         );
         need(
             &mut bad,
@@ -1145,6 +1154,11 @@ mod tests {
         fails(
             |t| t.timings.intermission_every = 0,
             "timings.intermission_every",
+        );
+        fails(|t| t.timings.explainer_secs = 0.0, "timings.explainer_secs");
+        fails(
+            |t| t.timings.explainer_secs = f32::NAN,
+            "timings.explainer_secs",
         );
         fails(|t| t.marks.bonus_step = 0.0, "marks.bonus_step");
         fails(|t| t.marks.bonus_step = 1.5, "marks.bonus_step");

@@ -8,6 +8,7 @@
 
 mod board;
 mod bot;
+mod explainer;
 mod gates;
 mod hatch;
 mod hints;
@@ -199,6 +200,8 @@ pub use nomnum_tuning::PowerUp;
 
 /// The computer player of demo games and `--autoplay`.
 pub use bot::Bot;
+/// Why the player's last right answer was right, on the message line.
+pub use explainer::Explainer;
 /// The power-ups' effects in play, and whether a gate is shut, open or
 /// sealed.
 pub use gates::{Effects, GateState};
@@ -537,6 +540,8 @@ pub struct Game {
     /// Friendly Snarks a Helper brought.
     helpers: Vec<Helper>,
     spawns_this_level: u32,
+    /// Why the player's last right answer was right, while it shows.
+    explainer: Option<Explainer>,
     /// Points the marks bonus added this level.
     mark_points: u64,
     /// Wrong numbers crossed out when the level cleared.
@@ -611,6 +616,7 @@ impl Game {
             gate_box: None,
             effects: Effects::default(),
             helpers: Vec::new(),
+            explainer: None,
             mark_points: 0,
             marks_found: 0,
             mark_misses: 0,
@@ -851,6 +857,7 @@ impl Game {
             ..Effects::default()
         };
         self.helpers.clear();
+        self.explainer = None;
         self.reset_marks();
         self.gate_box = None;
         self.phase = Phase::LevelIntro;
@@ -965,6 +972,7 @@ impl Game {
             let tuning = &self.cfg.tuning;
             let points = tuning.marked_eat_points(self.level, wrong, self.mark_misses);
             self.mark_points += points.saturating_sub(tuning.eat_points(self.level));
+            self.explain_right(pos);
             self.board.eat_correct(pos);
             self.events.push(GameEvent::CorrectEat);
             self.add_score(points);
@@ -1058,6 +1066,7 @@ impl Game {
 
     fn tick_playing(&mut self, dt: f32) {
         self.tick_nommer(dt);
+        self.tick_explainer(dt);
 
         // A Freeze holds the Snarks, their warnings, the spawn clock, the
         // hatches and the Reviver still.

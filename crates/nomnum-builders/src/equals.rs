@@ -443,6 +443,23 @@ pub(crate) fn explain(t: i64, e: &Expr) -> String {
     text
 }
 
+/// Why `e` is worth its target, the long form first: each step it is
+/// worked through, `3×(17−4) = 3×13 = 39`, and then the expression and
+/// its value alone, `3×(17−4) = 39`. One step makes one form, `7+5 = 12`.
+pub(crate) fn why_right(e: &Expr) -> Vec<String> {
+    let steps: Vec<String> = e.steps().iter().map(Expr::label).collect();
+    let (Some(first), Some(last)) = (steps.first(), steps.last()) else {
+        return Vec::new();
+    };
+    let short = format!("{first} = {last}");
+    let long = steps.join(" = ");
+    if long == short {
+        vec![short]
+    } else {
+        vec![long, short]
+    }
+}
+
 /// A target for EQUALS at `level`: drawn from the level's range, and
 /// redrawn a few times for one that at least two of the recipe's builders
 /// can reach, the heaviest among them all. That keeps the builders the

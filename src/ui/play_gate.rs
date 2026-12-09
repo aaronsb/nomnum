@@ -134,10 +134,8 @@ mod tests {
             ..info()
         };
         let t = frame(80, 24, &i, &Overlay::None, None);
-        assert!(
-            t.contains("6 left to eat  ·  Freeze 4 s  ·  Peek 1 s  ·  Shield up"),
-            "{t}"
-        );
+        let message = t.lines().nth(22).unwrap().trim();
+        assert_eq!(message, "Freeze 4 s  ·  Peek 1 s  ·  Shield up", "{t}");
         let i = PlayInfo {
             dash_left: Some(7.3),
             remaining: 0,

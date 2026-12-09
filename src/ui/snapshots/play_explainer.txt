@@ -1,0 +1,24 @@
+          Level 3   Score 1250   6 left   Multiples              ♥ ♥ ♥
+                                ×7 MULTIPLES OF 7
+          ┌board─────────────────────────────────────────────────────┐
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          └──────────────────────────────────────────────────────────┘
+                           ✓ 24 = 3×8, a multiple of 3
+ Arrows move  ·  Space eat  ·  X cross out  ·  P pause  ·  M/N sound  ·  Q menu

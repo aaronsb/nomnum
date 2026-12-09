@@ -43,6 +43,9 @@ mod operations;
 /// The marks bonus: crosses on wrong numbers raise a multiplier.
 mod mark_bonus;
 
+/// The right-answer explainer on the message line.
+mod explainer;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.

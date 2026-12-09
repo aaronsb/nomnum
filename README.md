@@ -6,7 +6,7 @@ A math arcade game for the Linux terminal: steer the Nommer around a grid, eat e
 
 The GIF is nomnum playing itself with `--autoplay`, recorded by `tools/record_gif.py`.
 
-Quick mental math, but it's an arcade game! Hunt down every multiple of 7, every factor of 36, every prime, or every sum that makes 24, while the Snarks close in. Watch out for the tricky ones: 27 looks a lot like a multiple of 7, and 19+5 almost makes 25. Eat a wrong one and the game stops to show you why, so every slip teaches you something.
+Quick mental math, but it's an arcade game! Hunt down every multiple of 7, every factor of 36, every prime, or every sum that makes 24, while the Snarks close in. Watch out for the tricky ones: 27 looks a lot like a multiple of 7, and 19+5 almost makes 25. Eat a wrong one and the game stops to show you why, so every slip teaches you something; eat a right one and the line under the board says why it was right.
 
 To practise one operation at a time, pick Addition, Subtraction, Multiplication or Division: every number on the board is a sum (or a take-away, a times fact, a share), and you eat the ones that make the target. They start with small facts and the 2, 3, 4, 5 and 10 times tables, and work up to two-digit numbers and the 12 times table.
 

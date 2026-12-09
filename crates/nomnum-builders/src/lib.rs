@@ -141,6 +141,34 @@ impl Rule {
         }
     }
 
+    /// Why `v` fits the rule, in one line, the counterpart of
+    /// [`Rule::explain`]: the long form first, then shorter ones for a
+    /// narrow line. "24 = 3×8, a multiple of 3" or "24 = 3×8"; "9 is a
+    /// factor of 36: 36÷9 = 4" or "36÷9 = 4"; "13 is prime: only 1 and 13
+    /// divide it" or "13 is prime"; an expression worked step by step,
+    /// "3×(17−4) = 3×13 = 39", or straight to its value, "3×(17−4) = 39".
+    /// Empty if `v` does not fit.
+    pub fn why_right(&self, v: &Value) -> Vec<String> {
+        match (self, v) {
+            (Rule::MultiplesOf(n), Value::Num(x)) if self.fits(v) => {
+                let times = format!("{x} = {n}×{}", x / n);
+                vec![format!("{times}, a multiple of {n}"), times]
+            }
+            (Rule::FactorsOf(t), Value::Num(x)) if self.fits(v) => {
+                let share = format!("{t}÷{x} = {}", t / x);
+                vec![format!("{x} is a factor of {t}: {share}"), share]
+            }
+            (Rule::Primes, Value::Num(x)) if self.fits(v) => {
+                let prime = format!("{x} is prime");
+                vec![format!("{prime}: only 1 and {x} divide it"), prime]
+            }
+            (Rule::Equals(_) | Rule::Using(..), Value::Expr(e)) if self.fits(v) => {
+                equals::why_right(e)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The recipe stages for this rule's mode.
     fn stages<'a>(&self, tuning: &'a Tuning) -> &'a [Stage] {
         let r = &tuning.recipes;

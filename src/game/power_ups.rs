@@ -208,6 +208,8 @@ impl Game {
     /// left to grab, else the level is clear. The dash starts with the
     /// level's Helpers, warnings, Freeze and Peek over.
     pub(super) fn board_cleared(&mut self) {
+        // The level's play is over, and the last reason with it.
+        self.explainer = None;
         if self.items.is_empty() {
             self.level_clear();
             return;

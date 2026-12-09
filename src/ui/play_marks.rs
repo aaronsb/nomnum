@@ -24,13 +24,14 @@ fn misses_text(n: u32) -> String {
     format!("{n} {}", if n == 1 { "miss" } else { "misses" })
 }
 
-/// The marks bonus beside the score, `×1.1 (3 ✗, 1 miss)`: the
+/// The marks bonus beside the score, `×1.1 (3 ✗, 1 miss)`, `lead`
+/// spaces after it: the
 /// multiplier, how many of the player's crosses are on wrong numbers,
 /// and how many crosses on right answers have cost it this level. It
 /// shows while the player has a cross of their own on the board or a
 /// miss to show, so five crosses over `(3 ✗)` tell them two are on
 /// right answers; with neither it is not there at all.
-pub(super) fn bonus_spans(marks: &MarkBonus, st: &UiStyle) -> Vec<Span<'static>> {
+pub(super) fn bonus_spans(marks: &MarkBonus, lead: usize, st: &UiStyle) -> Vec<Span<'static>> {
     if marks.marks == 0 && marks.misses == 0 {
         return Vec::new();
     }
@@ -40,7 +41,10 @@ pub(super) fn bonus_spans(marks: &MarkBonus, st: &UiStyle) -> Vec<Span<'static>>
         String::new()
     };
     vec![
-        Span::styled(format!("  {}", multiplier_text(marks.percent)), st.good),
+        Span::styled(
+            format!("{}{}", " ".repeat(lead), multiplier_text(marks.percent)),
+            st.good,
+        ),
         Span::styled(format!(" ({} {MARK_GLYPH}{misses})", marks.wrong), st.dim),
     ]
 }
@@ -81,43 +85,10 @@ pub(super) fn marks_lines(marks: &MarkBonus, st: &UiStyle) -> Vec<Line<'static>>
 
 #[cfg(test)]
 mod tests {
+    use super::super::status::tests::status_row;
     use super::*;
-    use crate::gfx::{ColorDepth, Palette, Theme};
     use crate::ui::play::tests::{frame, info};
-    use crate::ui::snapshot::{assert_snapshot, render as draw};
-    use ratatui::widgets::Block;
-
-    const LAYOUT: BoardLayout = BoardLayout {
-        grid_w: 6,
-        grid_h: 5,
-    };
-
-    /// The status line of `info` drawn at `w`×`h`, with a border when the
-    /// window has room for one.
-    fn status_row(w: u16, h: u16, info: &PlayInfo) -> String {
-        let st = UiStyle::new(Theme::Color);
-        let text = draw(w, h, |area, buf| {
-            let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
-            let frame = BorderWidget {
-                motif: 0,
-                palette,
-                smooth: true,
-            };
-            let parts = Parts {
-                layout: LAYOUT,
-                palette: &palette,
-                info,
-                overlay: &Overlay::None,
-                notice: None,
-                style: &st,
-            };
-            render_parts(area, buf, &parts, Block::new(), Some(frame), Block::new())
-        });
-        text.lines()
-            .find(|l| l.contains("Level "))
-            .expect("a status line")
-            .to_string()
-    }
+    use crate::ui::snapshot::assert_snapshot;
 
     /// The multiplier and the honest count sit beside the score while the
     /// player has a cross of their own on the board or a miss this level,
@@ -147,17 +118,26 @@ mod tests {
         };
         let row = status_row(80, 24, &info());
         assert!(!row.contains(MARK_GLYPH), "{row}");
-        assert!(row.contains("Score 1250   Multiples"), "{row}");
+        assert!(row.contains("Score 1250   6 left   Multiples"), "{row}");
 
         let row = status_row(80, 24, &marks(5, 3, 130));
-        assert!(row.contains("Score 1250  ×1.3 (3 ✗)   Multiples"), "{row}");
+        assert!(
+            row.contains("Score 1250  ×1.3 (3 ✗)   6 left   Multiples"),
+            "{row}"
+        );
         assert!(row.trim_end().ends_with("♥ ♥ ♥"), "{row}");
         let row = status_row(80, 24, &marks(2, 0, 100));
         assert!(row.contains("Score 1250  ×1.0 (0 ✗)"), "{row}");
 
+        // With the miss the mode's name gives way at 80×24.
         let row = status_row(80, 24, &missed(5, 3, 1, 110));
         assert!(
-            row.contains("Score 1250  ×1.1 (3 ✗, 1 miss)   Multiples"),
+            row.contains("Score 1250  ×1.1 (3 ✗, 1 miss)   6 left  "),
+            "{row}"
+        );
+        let row = status_row(100, 33, &missed(5, 3, 1, 110));
+        assert!(
+            row.contains("Score 1250  ×1.1 (3 ✗, 1 miss)   6 left   Multiples"),
             "{row}"
         );
         let row = status_row(80, 24, &missed(5, 3, 2, 100));
@@ -173,8 +153,9 @@ mod tests {
     }
 
     /// On the most crowded line, at 80×24 and at bordered sizes, level,
-    /// score, the bonus and every heart show whole: the mode's name gives
-    /// way first, then the sound note.
+    /// score, the bonus, the cells left and every heart show whole: the
+    /// mode's name gives way first, then the sound note, and then the
+    /// parts close up.
     #[test]
     fn the_marks_bonus_fits_a_crowded_status_line() {
         let crowded = PlayInfo {
@@ -194,7 +175,12 @@ mod tests {
         let sizes = [(80, 24), (88, 30), (100, 33), (140, 44)];
         for (w, h) in sizes {
             let row = status_row(w, h, &crowded);
-            for part in ["Level 12", "Score 123456  ×2.0 (12 ✗)", "♥ ♥ ♥ ♥ ♥ ♥"] {
+            for part in [
+                "Level 12",
+                "Score 123456  ×2.0 (12 ✗)",
+                "6 left",
+                "♥ ♥ ♥ ♥ ♥ ♥",
+            ] {
                 assert!(row.contains(part), "{w}×{h} {part:?}: {row}");
             }
         }
@@ -211,9 +197,10 @@ mod tests {
         };
         for (w, h) in sizes {
             let row = status_row(w, h, &missing);
-            for part in ["Level 12", "×1.8 (12 ✗, 3 misses)", "♥ ♥ ♥ ♥ ♥ ♥"] {
+            for part in ["Level 12", "×1.8 (12 ✗, 3 misses)", "6 left"] {
                 assert!(row.contains(part), "{w}×{h} {part:?}: {row}");
             }
+            assert_eq!(row.matches('♥').count(), 6, "{w}×{h}: {row}");
         }
         // Without a bonus the same rule holds: the mode, the note and the
         // hearts never run into one another.
@@ -223,7 +210,7 @@ mod tests {
         };
         for (w, h) in sizes {
             let row = status_row(w, h, &plain);
-            for part in ["Level 12", "Score 123456", "♥ ♥ ♥ ♥ ♥ ♥"] {
+            for part in ["Level 12", "Score 123456", "6 left", "♥ ♥ ♥ ♥ ♥ ♥"] {
                 assert!(row.contains(part), "{w}×{h} {part:?}: {row}");
             }
             for whole in ["Multiplication", "music and effects off"] {
@@ -235,8 +222,8 @@ mod tests {
             }
         }
         // 60 columns, and a border's 72, hold neither the mode nor the
-        // note on this line; with a shorter score the border's hold the
-        // note.
+        // note on this line; with a shorter score and note the border's
+        // hold the note.
         for (w, h) in [(80, 24), (100, 33)] {
             let row = status_row(w, h, &crowded);
             assert!(
@@ -246,21 +233,23 @@ mod tests {
         }
         let shorter = PlayInfo {
             score: 1250,
+            sound_note: Some("sound off"),
             ..crowded.clone()
         };
         let row = status_row(100, 33, &shorter);
-        assert!(row.contains("music and effects off   ♥"), "{row}");
+        assert!(row.contains("sound off   ♥ ♥ ♥ ♥ ♥ ♥"), "{row}");
         assert!(!row.contains("Multiplication"), "{row}");
-        // A quieter line keeps everything.
+        // A quieter line, three hearts and no note, keeps everything.
         let row = status_row(
             100,
             33,
             &PlayInfo {
                 sound_note: None,
+                lives: 3,
                 ..crowded.clone()
             },
         );
-        assert!(row.contains("(12 ✗)   Multiplication"), "{row}");
+        assert!(row.contains("(12 ✗)   6 left   Multiplication"), "{row}");
     }
 
     #[test]
