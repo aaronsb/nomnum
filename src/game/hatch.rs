@@ -54,9 +54,11 @@ impl Hatch {
 }
 
 impl Game {
-    /// Runs the armed cells' clocks, and hatches each that is due, in the
-    /// order they were armed, unless the Nommer stands on it, a Snark
-    /// does, an entry warning is pending on it, or the board has no room for another Snark: then it waits.
+    /// Runs the armed cells' clocks, and hatches each that is due, oldest
+    /// first, unless the Nommer stands on or is moving into its cell, a
+    /// Snark stands on it, an entry warning is pending on it, or the
+    /// board has no room for another Snark: then that one waits, and the
+    /// next due one may still go.
     pub(super) fn tick_hatches(&mut self, dt: f32) {
         let nommer = self.nommer_pos();
         for h in &mut self.hatches {

@@ -288,9 +288,14 @@ fn a_hatch_waits_for_the_nommer_to_step_off() {
 fn a_hatch_waits_for_room_on_the_board() {
     let (mut g, wrong) = after_wrong_eat(Challenge::ExtraHard, 3, 4);
     let cap = T.max_snarks(3);
-    for i in 0..cap {
+    let spots: Vec<Pos> = cells(&g)
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|p| *p != wrong)
+        .collect();
+    for p in &spots[..cap] {
         g.warnings.push(Warning {
-            cell: at(i as i32, 0),
+            cell: *p,
             edge: Dir::Up,
             kind: SnarkKind::Drifter,
             remaining: 1e9,
