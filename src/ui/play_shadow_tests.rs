@@ -18,6 +18,8 @@ fn info() -> PlayInfo {
         rules: vec![Rule::MultiplesOf(7)],
         remaining: 6,
         sound_note: None,
+        effects: Default::default(),
+        dash_left: None,
     }
 }
 

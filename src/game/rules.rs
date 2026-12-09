@@ -162,6 +162,11 @@ pub(crate) fn caught_text(kind: SnarkKind, badge: Option<Ability>) -> String {
     .to_string()
 }
 
+/// What the box says when a shield takes a catch by a Snark of `kind`.
+pub(crate) fn shielded_text(kind: SnarkKind) -> String {
+    format!("Your shield saved you! The {kind:?} bounced off, and you keep your life.")
+}
+
 /// A spawn gap for `level`, with the tuning's jitter.
 pub(crate) fn jittered_gap<R: Rng>(tuning: &Tuning, level: u32, rng: &mut R) -> f32 {
     tuning.spawn_gap(level) * rng.random_range(tuning.spawn_jitter_range())

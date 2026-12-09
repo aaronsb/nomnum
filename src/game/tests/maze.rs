@@ -29,15 +29,16 @@ fn reachable(g: &Game) -> usize {
 
 /// Every board at every level from 1 to 30, at the Normal size and a
 /// Large one, with the default density and the densest the tuning allows,
-/// lets every cell reach every other.
+/// lets every cell reach every other. Gates are tuned away here: the
+/// pockets they shut are in `gates::every_cell_outside_a_pocket_is_reachable`.
 #[test]
 fn every_board_is_connected() {
-    let mut dense = Tuning::default();
+    let mut dense = no_gates();
     dense.walls.density_first = nomnum_tuning::MAX_WALL_DENSITY;
     dense.walls.density_max = nomnum_tuning::MAX_WALL_DENSITY;
     assert_eq!(dense.validate(), Ok(()));
     let mut walled = 0;
-    for tuning in [Tuning::default(), dense] {
+    for tuning in [no_gates(), dense] {
         for (w, h) in [(6, 5), (12, 8)] {
             for level in 1..=30 {
                 for seed in 0..10 {
@@ -77,20 +78,24 @@ fn level_one_has_no_walls() {
 }
 
 /// A board holds as many walls as the tuning's density asks for, on the
-/// level a game starts at and on each level it moves on to.
+/// level a game starts at and on each level it moves on to. Gates are
+/// tuned away: a pocket's walls come on top.
 #[test]
 fn wall_count_follows_the_tuning() {
     // A 6×5 board has 49 inner edges.
     for level in 1..=30 {
         for seed in 0..10 {
-            let g = Game::new(cfg(Mode::Primes, level, seed));
+            let g = Game::new(GameConfig {
+                tuning: no_gates(),
+                ..cfg(Mode::Primes, level, seed)
+            });
             assert_eq!(g.walls().len(), T.wall_count(level, 49), "L{level}");
         }
     }
     assert_eq!(T.wall_count(4, 49), 6);
 
     // Walls start later and grow faster with other numbers.
-    let mut tuning = Tuning::default();
+    let mut tuning = no_gates();
     tuning.walls.from_level = 5;
     tuning.walls.density_per_level = 0.05;
     let count = |level| {
@@ -116,17 +121,26 @@ fn wall_count_follows_the_tuning() {
 /// it is with walls tuned away, and the same seed deals the same walls.
 #[test]
 fn walls_leave_the_cells_as_they_were() {
-    let mut no_walls = Tuning::default();
+    let mut no_walls = no_gates();
     no_walls.walls.from_level = 99;
     for seed in 0..20 {
-        let a = Game::new(cfg(Mode::Mixed, 5, seed));
+        let a = Game::new(GameConfig {
+            tuning: no_gates(),
+            ..cfg(Mode::Mixed, 5, seed)
+        });
         let b = Game::new(GameConfig {
             tuning: no_walls.clone(),
             ..cfg(Mode::Mixed, 5, seed)
         });
         assert!(!a.walls().is_empty() && b.walls().is_empty());
         assert_eq!(cells(&a), cells(&b), "seed {seed}");
-        assert_eq!(a.walls(), Game::new(cfg(Mode::Mixed, 5, seed)).walls());
+        let again = Game::new(GameConfig {
+            tuning: no_gates(),
+            ..cfg(Mode::Mixed, 5, seed)
+        });
+        assert_eq!(a.walls(), again.walls());
+        // Gates and pockets draw from streams of their own too.
+        assert_eq!(cells(&a), cells(&Game::new(cfg(Mode::Mixed, 5, seed))));
         // And the next two levels' boards, each dealt after the walls of
         // the level before (level 6 ends with an intermission).
         let next_two = |mut g: Game| {

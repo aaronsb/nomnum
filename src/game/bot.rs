@@ -7,7 +7,9 @@
 //! now and then a pause on a cell before eating, and once in a while a
 //! wrong eat, whose box it reads for a moment before closing it. When it
 //! has waited a few steps in a row it moves anyway, so it never stands
-//! still for long. It knows which cells are right; it is a demo, not a
+//! still for long. A shut gate is a wall to it, so it meets no gate box;
+//! if it is ever in one it reads it and backs off, and in the bonus dash
+//! it walks to the nearest power-up and takes them all. It knows which cells are right; it is a demo, not a
 //! student.
 //!
 //! Its choices draw from a random stream of its own, seeded from the game
@@ -102,6 +104,11 @@ pub(crate) enum Script {
     /// Steps to the neighbouring cell farthest from every Snark: lets
     /// the Snarks roam, chase and scramble.
     Dodge,
+    /// Walks to a power-up it can reach and takes it; else to a shut
+    /// gate and bumps it; else seeks as [`Script::Seek`]. In a gate box it
+    /// takes the first answer showing at a gate it has not missed yet,
+    /// right or wrong, and after that waits for the right one.
+    Gates,
 }
 
 /// A scripted player's next move, if any. It never walks into a wall.
@@ -116,6 +123,7 @@ pub(crate) fn scripted_move(g: &Game, script: Script) -> Option<Dir> {
                 .filter(|t| *t != here)?;
             steps_toward(g, here, target).first().copied()
         }
+        Script::Gates => super::tests::gates::gates_move(g),
         Script::Dodge => {
             // Only where the Snarks stand: a Snark still to come is no
             // part of this script.
@@ -187,8 +195,30 @@ impl Bot {
                 Some(Action::Continue)
             }
             Phase::Paused if read => Some(Action::TogglePause),
+            // A gate box it should not be in (a shut gate is a wall to
+            // it): it reads the problem, then backs off with no try.
+            Phase::Gate if read => Some(Action::Back),
+            Phase::BonusDash => {
+                self.wait -= dt;
+                if self.wait > 0.0 {
+                    return None;
+                }
+                self.wait = self.rng.random_range(self.tuning.step_secs.range());
+                self.dash_step(g).map(Action::Move)
+            }
             _ => None,
         }
+    }
+
+    /// One step of the bonus dash: toward the nearest power-up left, now
+    /// the walls and gates are down; none left, it waits for the dash to
+    /// end.
+    fn dash_step(&self, g: &Game) -> Option<Dir> {
+        let here = g.nommer().to;
+        let items = g.power_ups();
+        let target =
+            nearest(g, here, |p| items.iter().any(|i| i.cell == p)).filter(|t| *t != here)?;
+        steps_toward(g, here, target).first().copied()
     }
 
     /// One step of play: flee a Snark, eat, or head for a right answer.

@@ -10,6 +10,12 @@
 //! `WALL_STREAM` in the game module), so the cells are dealt exactly as
 //! they were before walls, and every board stays connected: every cell
 //! can reach every other.
+//!
+//! A gate is an edge too: shut, it blocks like a wall; once it opens it
+//! is an open edge. Gates shut pockets away (see the `gates` module), so
+//! the walls also keep the cells no one can reach from the board's main
+//! part (the centre's) with every shut gate closed: no Snark enters or
+//! lands there. In the bonus dash every wall and gate is down.
 
 use std::collections::{HashSet, VecDeque};
 
@@ -47,6 +53,13 @@ pub(crate) struct Walls {
     w: i32,
     h: i32,
     edges: HashSet<Edge>,
+    /// Gates that are closed or sealed: they block like walls.
+    shut: HashSet<Edge>,
+    /// Cells the board's main part cannot reach through the shut gates:
+    /// the pockets still closed. Row-major; empty when there are none.
+    cut_off: Vec<bool>,
+    /// The bonus dash: every wall and gate is down.
+    down: bool,
 }
 
 impl Walls {
@@ -56,6 +69,9 @@ impl Walls {
             w,
             h,
             edges: HashSet::new(),
+            shut: HashSet::new(),
+            cut_off: Vec::new(),
+            down: false,
         }
     }
 
@@ -115,15 +131,66 @@ impl Walls {
         self.edges.len()
     }
 
-    /// Put a wall on the `dir` side of `p` (for tests and later features).
+    /// Put a wall on the `dir` side of `p`.
     pub(crate) fn add(&mut self, p: Pos, dir: Dir) {
         self.edges.insert(Edge::of(p, dir));
     }
 
-    /// Whether a wall stands on the `dir` side of `p`. The board's outer
-    /// edge is not a wall.
+    /// Take the wall off the `dir` side of `p`, if one stands there.
+    pub(crate) fn remove(&mut self, p: Pos, dir: Dir) {
+        self.edges.remove(&Edge::of(p, dir));
+    }
+
+    /// Whether a wall stands on edge `e`, not counting gates.
+    pub(crate) fn has_wall(&self, e: Edge) -> bool {
+        self.edges.contains(&e)
+    }
+
+    /// Shut a gate on edge `e`, or open it (`shut` false).
+    pub(crate) fn set_shut(&mut self, e: Edge, shut: bool) {
+        if shut {
+            self.shut.insert(e);
+        } else {
+            self.shut.remove(&e);
+        }
+    }
+
+    /// Whether the edge `e` holds a shut gate.
+    pub(crate) fn is_shut(&self, e: Edge) -> bool {
+        self.shut.contains(&e)
+    }
+
+    /// The bonus dash: every wall and gate drops.
+    pub(crate) fn drop_all(&mut self) {
+        self.down = true;
+    }
+
+    /// Whether every wall and gate is down.
+    pub(crate) fn down(&self) -> bool {
+        self.down
+    }
+
+    /// Works out again which cells `main` cannot reach through the shut
+    /// gates: call it whenever a gate shuts or opens.
+    pub(crate) fn find_cut_off(&mut self, main: Pos) {
+        self.cut_off = if self.shut.is_empty() {
+            Vec::new()
+        } else {
+            self.distances(main).iter().map(Option::is_none).collect()
+        };
+    }
+
+    /// Whether `p` lies in a pocket still shut away from the board's
+    /// main part: no Snark enters or lands there.
+    pub(crate) fn cut_off(&self, p: Pos) -> bool {
+        self.in_bounds(p) && self.cut_off.get(self.index(p)).copied().unwrap_or(false)
+    }
+
+    /// Whether a wall or a shut gate stands on the `dir` side of `p`. The
+    /// board's outer edge is not a wall, and in the bonus dash nothing is.
     pub(crate) fn blocked(&self, p: Pos, dir: Dir) -> bool {
-        self.edges.contains(&Edge::of(p, dir))
+        let e = Edge::of(p, dir);
+        !self.down && (self.edges.contains(&e) || self.shut.contains(&e))
     }
 
     pub(crate) fn in_bounds(&self, p: Pos) -> bool {
@@ -141,8 +208,12 @@ impl Walls {
     }
 
     /// The walls, each as the cell and the side (right or below) it
-    /// stands on, in reading order.
+    /// stands on, in reading order; none while they are down. Gates are
+    /// not among them.
     pub(crate) fn list(&self) -> Vec<(Pos, Dir)> {
+        if self.down {
+            return Vec::new();
+        }
         self.inner_edges()
             .into_iter()
             .filter(|e| self.edges.contains(e))
@@ -228,7 +299,7 @@ impl Walls {
             .collect()
     }
 
-    /// Whether every cell can reach every other.
+    /// Whether every cell can reach every other, through no shut gate.
     pub(crate) fn connected(&self) -> bool {
         self.distances(Pos { x: 0, y: 0 })
             .iter()

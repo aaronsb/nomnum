@@ -14,6 +14,15 @@
 //! [`WALL_PX`]). On a Mixed board each cell wears its rule's badge at the
 //! top of its right margin, clear of all of these (see [`super::badge`]).
 //!
+//! A gate stands on a grid line as a wall does, drawn in a colour of its
+//! own with a marker glyph (see [`draw_gate`]): a shut gate is a dashed
+//! yellow bar with a `?`, an open one two green posts with the gap
+//! between them, a sealed one a solid red bar with an `x`. Power-ups sit
+//! in their cells' sprite space, a Helper's with its badge; the Helper's
+//! friend walks like a Snark and wears the count it has still to eat.
+//! While a Peek lasts, each right answer it marks has its label in green
+//! with a small green arrow over it.
+//!
 //! On Extra hard a wrong number about to hatch into a Snark wobbles: its
 //! label shakes a column either way and flashes (see [`wobble`]).
 //!
@@ -42,7 +51,8 @@ use super::scheme;
 use super::sprites::{self, NommerFrame};
 use super::{CELL_COLS, CELL_ROWS};
 use crate::game::{
-    Dir, Game, Mark, Motion, Pos, REVIVER_GLYPH, ReviverView, Rule, SnarkView, Warning, badge_glyph,
+    Dir, Game, GateState, GateView, HelperView, Mark, Motion, Pos, PowerUpView, REVIVER_GLYPH,
+    ReviverView, Rule, SnarkView, Warning, badge_glyph,
 };
 
 /// Pixels per grid cell.
@@ -95,6 +105,18 @@ pub const SNARK_BADGE_INK: u8 = idx::BLACK;
 pub const REVIVER_BADGE_INK: u8 = idx::BLACK;
 pub const REVIVER_BADGE_BG: u8 = idx::WHITE;
 
+/// Gates: a shut one yellow, an open one green, a sealed one red, each
+/// with its marker glyph in [`GATE_MARK_INK`] on the gate's colour.
+pub const GATE_SHUT: u8 = idx::YELLOW;
+pub const GATE_OPEN: u8 = idx::GREEN;
+pub const GATE_SEALED: u8 = idx::RED;
+pub const GATE_MARK_INK: u8 = idx::BLACK;
+pub const GATE_SEALED_INK: u8 = idx::WHITE;
+/// A right answer a Peek marks: its label, and the arrow over it.
+pub const LABEL_PEEK: u8 = idx::GREEN;
+/// The number on a Helper's badge, and on its friend.
+pub const HELPER_BADGE_INK: u8 = idx::BLACK;
+
 /// Everything the board renderer draws, copied out of the game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -116,6 +138,14 @@ pub struct Scene {
     /// Maze walls, each as a cell and the side it stands on,
     /// `Dir::Right` or `Dir::Down`.
     pub walls: Vec<(Pos, Dir)>,
+    /// Gates, each on a cell's right or lower side, shut, open or sealed.
+    pub gates: Vec<GateView>,
+    /// Power-ups waiting in their cells.
+    pub power_ups: Vec<PowerUpView>,
+    /// The friendly Snarks Helpers brought.
+    pub helpers: Vec<HelperView>,
+    /// The right answers a Peek marks.
+    pub peek: Vec<Pos>,
     pub nommer: Motion,
     /// Mouth animation after an eat.
     pub chomping: bool,
@@ -147,6 +177,10 @@ impl Scene {
             badges: vec![None; grid_w as usize * grid_h as usize],
             wobbles: vec![false; grid_w as usize * grid_h as usize],
             walls: Vec::new(),
+            gates: Vec::new(),
+            power_ups: Vec::new(),
+            helpers: Vec::new(),
+            peek: Vec::new(),
             nommer: Motion {
                 from: home,
                 to: home,
@@ -179,6 +213,10 @@ impl Scene {
             }
         }
         scene.walls = game.walls();
+        scene.gates = game.gates();
+        scene.power_ups = game.power_ups();
+        scene.helpers = game.helpers();
+        scene.peek = game.peeking();
         scene.nommer = game.nommer();
         scene.chomping = game.nommer_chomping();
         scene.gaze = game.nommer_gaze();
@@ -294,6 +332,12 @@ impl Scene {
         for &(cell, side) in &self.walls {
             draw_wall(&mut fb, cell, side);
         }
+        for gate in &self.gates {
+            draw_gate(&mut fb, gate);
+        }
+        for p in &self.peek {
+            draw_peek(&mut fb, *p);
+        }
         for gy in 0..self.grid_h as i32 {
             for gx in 0..self.grid_w as i32 {
                 if let Some(mark) = self.mark(gx, gy) {
@@ -320,6 +364,10 @@ impl Scene {
     }
 
     fn draw_sprites(&self, fb: &mut Framebuffer) {
+        for p in &self.power_ups {
+            let (x, y) = sprite_pos(still(p.cell));
+            fb.blit(sprites::power_up(p.kind), x, y, false);
+        }
         if flash_on(self.time) {
             for w in &self.warnings {
                 draw_warning(fb, w);
@@ -333,6 +381,10 @@ impl Scene {
                 sprites::snark(s.kind, s.frame)
             };
             fb.blit(sprite, x, y, at_rest(s.motion));
+        }
+        for h in &self.helpers {
+            let (x, y) = sprite_pos(h.motion);
+            fb.blit(sprites::friend(h.frame), x, y, false);
         }
         let (x, y) = sprite_pos(self.nommer);
         // The Nommer rests once it has stopped and tucked its legs away:
@@ -476,6 +528,15 @@ fn draw_wall(fb: &mut Framebuffer, cell: Pos, side: Dir) {
     }
 }
 
+/// A sprite resting in `cell`.
+fn still(cell: Pos) -> Motion {
+    Motion {
+        from: cell,
+        to: cell,
+        progress: 1.0,
+    }
+}
+
 /// The X on a crossed-out cell: two diagonals of [`MARK_SIZE`] pixels.
 fn draw_mark(fb: &mut Framebuffer, gx: i32, gy: i32, mark: Mark) {
     let c = match mark {
@@ -530,9 +591,11 @@ impl Widget for SceneWidget<'_> {
                         text.put(buf, at, ch, fg, Modifier::BOLD);
                     }
                 }
+                let peeked = scene.peek.contains(&Pos { x, y });
                 let (label, mut fg, mut modifier) = match scene.label(x, y) {
                     Some(label) => match scene.mark(x, y) {
                         Some(_) => (label, palette.color(LABEL_MARKED), Modifier::empty()),
+                        None if peeked => (label, palette.color(LABEL_PEEK), Modifier::BOLD),
                         None => (label, palette.color(LABEL), Modifier::BOLD),
                     },
                     None => match scene.ghost(x, y) {
@@ -562,7 +625,42 @@ impl Widget for SceneWidget<'_> {
             }
         }
 
+        for gate in &scene.gates {
+            let (ch, fg, bg) = match gate.state {
+                GateState::Closed => ('?', GATE_MARK_INK, GATE_SHUT),
+                GateState::Sealed => ('x', GATE_SEALED_INK, GATE_SEALED),
+                GateState::Open => continue,
+            };
+            let (fg, bg) = (palette.color(fg), palette.color(bg));
+            text.mark(buf, gate_mark_cell(gate), ch, fg, bg);
+        }
+        let (ink, pink) = (
+            palette.color(HELPER_BADGE_INK),
+            palette.color(sprites::FRIEND_COLOR),
+        );
+        for p in &scene.power_ups {
+            if let Some(n) = p.badge {
+                // Right-aligned to column 7 of the cell's row 1: inside the
+                // sprite space, clear of the grid line and walls on row 0,
+                // the margin columns 8 and 9 and the label row.
+                let digits = n.to_string();
+                let right = p.cell.x as u16 * CELL_COLS + 7;
+                let row = p.cell.y as u16 * CELL_ROWS + 1;
+                for (i, ch) in digits.chars().rev().enumerate() {
+                    text.badge(buf, (right - i as u16, row), ch, ink, pink);
+                }
+            }
+        }
         let size = scene.size();
+        for h in &scene.helpers {
+            if let Some((col, row)) = snark_badge_cell(sprite_pos(h.motion), false, size) {
+                for (i, ch) in h.left.to_string().chars().rev().enumerate() {
+                    if let Some(col) = col.checked_sub(i as u16) {
+                        text.badge(buf, (col, row), ch, ink, pink);
+                    }
+                }
+            }
+        }
         for s in &scene.snarks {
             if let Some(ability) = s.extras.badge()
                 && let Some(at) = snark_badge_cell(sprite_pos(s.motion), s.crouching, size)
@@ -618,6 +716,20 @@ impl Text<'_> {
         }
     }
 
+    /// A marker on the board: `ch` in `fg` on `bg` at board cell
+    /// `(cx, cy)`, unless it falls outside the area or a sprite is
+    /// passing over it, as a label would.
+    fn mark(&self, buf: &mut Buffer, (cx, cy): (u16, u16), ch: char, fg: Color, bg: Color) {
+        if cx >= self.area.width || cy >= self.area.height {
+            return;
+        }
+        let (ux, uy) = (cx as usize, cy as usize);
+        if self.sprites.cell(ux, uy, 0) != self.base.cell(ux, uy, 0) {
+            return;
+        }
+        self.badge(buf, (cx, cy), ch, fg, bg);
+    }
+
     /// A sprite's badge: `ch` in `fg` on `bg` at board cell `(cx, cy)`,
     /// over whatever is there, if it falls inside the area.
     fn badge(&self, buf: &mut Buffer, (cx, cy): (u16, u16), ch: char, fg: Color, bg: Color) {
@@ -663,6 +775,11 @@ fn shifted(label: &str, shift: i32) -> impl Iterator<Item = (u16, char)> + '_ {
 /// Snark badges, the crouch and the Reviver on the board.
 #[cfg(test)]
 mod abilities;
+
+/// Gates and Peek marks: drawn here, and their tests.
+mod gates;
+pub use gates::gate_mark_cell;
+use gates::{draw_gate, draw_peek};
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -803,7 +920,14 @@ pub(crate) mod tests {
                 seed: 7,
                 grid_w: 6,
                 grid_h: 5,
-                tuning: nomnum_tuning::Tuning::default(),
+                tuning: nomnum_tuning::Tuning {
+                    // Gates add a pocket's walls; this is the density's.
+                    gates: nomnum_tuning::Gates {
+                        from_level: 99,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
                 hints: false,
                 difficulty: crate::game::Challenge::Normal,
             });

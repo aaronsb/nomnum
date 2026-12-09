@@ -59,12 +59,21 @@ fn play_for(g: &mut Game, bot: &mut Bot, secs: f32) -> Log {
     log
 }
 
-/// The demo's games: each mode at a level with walls and Snarks.
+/// The demo's games: each mode at a level with walls and Snarks, gates
+/// from level 4 on.
 fn demo_games() -> Vec<Game> {
+    demo_games_with(Tuning::default())
+}
+
+/// [`demo_games`] under `tuning`.
+fn demo_games_with(tuning: Tuning) -> Vec<Game> {
     (0..10u64)
         .map(|i| {
             let mode = Mode::ALL[i as usize % Mode::ALL.len()];
-            Game::new(cfg(mode, 2 + i as u32 % 5, 100 + i))
+            Game::new(GameConfig {
+                tuning: tuning.clone(),
+                ..cfg(mode, 2 + i as u32 % 5, 100 + i)
+            })
         })
         .collect()
 }
@@ -118,7 +127,9 @@ fn the_bot_clears_walled_levels() {
 }
 
 /// The bot keeps clear of Snarks: it is caught at most half as often as
-/// the same bot that never dodges, and seldom steps next to one.
+/// the same bot that never dodges, and seldom steps next to one. On
+/// boards without gates: a shut gate hems the bot in as it does a human
+/// and narrows the gap between dodging and not.
 #[test]
 fn the_bot_avoids_snarks_most_of_the_time() {
     let careful = Demo::default();
@@ -128,7 +139,7 @@ fn the_bot_avoids_snarks_most_of_the_time() {
     };
     let caught = |d: &Demo| -> (usize, usize, usize) {
         let (mut catches, mut near, mut moves) = (0, 0, 0);
-        for (i, mut g) in demo_games().into_iter().enumerate() {
+        for (i, mut g) in demo_games_with(no_gates()).into_iter().enumerate() {
             let mut bot = Bot::new(i as u64, d);
             for _ in 0..90 * 60 {
                 let snarks: Vec<Pos> = g.snarks().iter().map(|s| s.motion.to).collect();
@@ -277,6 +288,64 @@ fn the_bot_is_deterministic_per_seed() {
     };
     assert_eq!(trace(77), trace(77));
     assert_ne!(trace(77), trace(78));
+}
+
+/// A shut gate is a wall to the bot, so it meets no gate box; but put in
+/// one it reads it for its read time and backs off, with no try spent.
+#[test]
+fn the_bot_backs_off_a_gate_box() {
+    use super::gates::{bump, gate_game};
+    let mut g = gate_game(1);
+    bump(&mut g, 0);
+    assert_eq!(g.phase(), &Phase::Gate);
+    let d = Demo::default();
+    let mut bot = Bot::new(1, &d);
+    let n = (1..600)
+        .find(|_| {
+            frame(&mut g, &mut bot);
+            g.phase() != &Phase::Gate
+        })
+        .expect("the bot closes the box");
+    let secs = n as f32 / 60.0;
+    assert!((d.read_secs..d.read_secs + 0.1).contains(&secs), "{secs}");
+    assert_eq!(g.phase(), &Phase::Playing);
+    assert_eq!(g.gates[0].wrong, 0, "no try spent");
+    assert!(g.gate_box().is_none());
+}
+
+/// In the bonus dash the bot walks to every power-up left, through the
+/// dropped walls, and the dash ends by its last grab.
+#[test]
+fn the_bot_grabs_every_power_up_in_the_bonus_dash() {
+    use super::gates::{clear_board, gate_game};
+    let d = Demo::default();
+    for seed in 1..6 {
+        let mut g = gate_game(seed);
+        let n = g.power_ups().len();
+        assert!(n >= 1);
+        clear_board(&mut g);
+        assert_eq!(g.phase(), &Phase::BonusDash, "seed {seed}");
+        let mut bot = Bot::new(seed, &d);
+        let mut grabbed = 0;
+        let mut frames = 0;
+        while g.phase() == &Phase::BonusDash && frames < (T.power_ups.dash_secs * 60.0) as usize {
+            frame(&mut g, &mut bot);
+            grabbed += g
+                .take_events()
+                .iter()
+                .filter(|e| matches!(e, GameEvent::PowerUp(_)))
+                .count();
+            frames += 1;
+        }
+        assert_eq!(grabbed, n, "seed {seed}");
+        assert!(g.power_ups().is_empty());
+        // Ended by the last grab, not by the timer.
+        assert!(
+            frames < (T.power_ups.dash_secs * 60.0) as usize - 1,
+            "seed {seed}"
+        );
+        assert_ne!(g.phase(), &Phase::BonusDash, "seed {seed}");
+    }
 }
 
 use std::mem::discriminant;

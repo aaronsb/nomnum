@@ -235,6 +235,73 @@ fn a_resize_does_not_end_the_demo() {
     assert_eq!(app.demo_banner(), Some("DEMO"));
 }
 
+/// A demo's game at level 4 (where gates begin) with the computer's turn
+/// to play in `phase`: the gate box or the bonus dash. The game gets its
+/// phase from the game's own entry points.
+fn demo_in(name: &str, phase: Phase) -> App {
+    let mut app = app(name);
+    app.update_attract(idle_out(&app));
+    let game = (1..)
+        .map(|seed| {
+            let mut g = Game::new(GameConfig {
+                mode: Mode::Multiples,
+                start_level: 4,
+                seed,
+                grid_w: 6,
+                grid_h: 5,
+                tuning: app.tuning.clone(),
+                hints: true,
+                difficulty: Challenge::Normal,
+            });
+            g.handle(Action::Continue);
+            g
+        })
+        .find_map(|mut g| {
+            let ok = match phase {
+                Phase::Gate => g.knock_first_gate(),
+                _ => g.start_dash(),
+            };
+            ok.then_some(g)
+        })
+        .unwrap();
+    assert_eq!(game.phase(), &phase);
+    play_mut(&mut app).game = game;
+    app
+}
+
+/// The bonus dash and a gate box do not break the demo: the computer
+/// plays on through the dash or backs out of the box, and a key during
+/// either still ends the demo and goes back to the menu.
+#[test]
+fn a_key_in_the_dash_or_a_gate_box_ends_the_demo() {
+    for phase in [Phase::Gate, Phase::BonusDash] {
+        for key in [KeyCode::Enter, KeyCode::Esc, KeyCode::Char('x')] {
+            let mut app = demo_in("dash", phase.clone());
+            let was = "Title 0";
+            run_until(&mut app, 0.1, |_| false);
+            assert!(app.attract.demo.is_some());
+            press(&mut app, key);
+            assert!(app.attract.demo.is_none(), "{phase:?} {key:?}");
+            assert_eq!(name(&app.screen), was, "{phase:?} {key:?}");
+            assert_eq!(app.confirm, None);
+        }
+    }
+}
+
+/// Left to itself the demo comes out of the gate box and the dash and
+/// plays on: the computer backs out of the box and grabs the power-ups.
+#[test]
+fn a_demo_plays_on_through_a_gate_box_and_the_dash() {
+    for phase in [Phase::Gate, Phase::BonusDash] {
+        let mut app = demo_in("through", phase.clone());
+        assert!(
+            run_until(&mut app, 20.0, |a| *play(a).game.phase() != phase),
+            "{phase:?}"
+        );
+        assert!(app.attract.demo.is_some());
+    }
+}
+
 /// A demo's game over shows its box a moment, asks for no name, saves
 /// no score, and goes back to the menu.
 #[test]

@@ -228,9 +228,10 @@ mod tests {
     use crate::gfx::badge;
     use crate::gfx::palette::{ColorDepth, Palette, Theme, luma, xterm_rgb};
     use crate::gfx::scene::{
-        BOARD, GHOST, GRID_LINE, LABEL, LABEL_HATCHING, LABEL_MARKED, MARK_GUESS, MARK_PROVEN, WALL,
+        BOARD, GATE_OPEN, GATE_SEALED, GATE_SHUT, GHOST, GRID_LINE, LABEL, LABEL_HATCHING,
+        LABEL_MARKED, MARK_GUESS, MARK_PROVEN, WALL,
     };
-    use crate::gfx::sprites::{NOMMER_COLOR, snark_color};
+    use crate::gfx::sprites::{FRIEND_COLOR, NOMMER_COLOR, snark_color};
     use ratatui::style::Color;
 
     /// The least CIE76 colour difference (ΔE*ab) between a scheme's board
@@ -335,6 +336,12 @@ mod tests {
         v.push(("prime P".into(), badge::color(&Rule::Primes)));
         v.push(("guess X".into(), MARK_GUESS));
         v.push(("proven X".into(), MARK_PROVEN));
+        v.push(("shut gate".into(), GATE_SHUT));
+        v.push(("open gate and Peek".into(), GATE_OPEN));
+        v.push(("sealed gate".into(), GATE_SEALED));
+        v.push(("Freeze snowflake".into(), idx::LIGHT_BLUE));
+        v.push(("Shield".into(), idx::GREY2));
+        v.push(("Helper and its friend".into(), FRIEND_COLOR));
         v
     }
 

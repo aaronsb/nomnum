@@ -18,6 +18,7 @@
 mod dealer;
 mod equals;
 mod expr;
+mod gate;
 mod numbers;
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,7 @@ use rand::{Rng, RngExt};
 pub use dealer::Dealer;
 pub use equals::equals_target;
 pub use expr::{Expr, MAX_LABEL, Op};
+pub use gate::{GateProblem, LADDER_STEPS, gate_problem};
 
 /// The PRIMES badge as text: P, as the board draws it in pixels.
 pub const PRIME_BADGE: char = 'P';

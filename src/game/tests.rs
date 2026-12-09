@@ -31,6 +31,8 @@ mod difficulty;
 
 /// The computer player of demo games and `--autoplay`.
 mod bot;
+/// Gates, pockets, power-ups and the bonus dash.
+pub(super) mod gates;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
@@ -53,6 +55,27 @@ fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
 /// A game past its level intro, with no Snark due for a long while.
 fn playing(mode: Mode, level: u32, seed: u64) -> Game {
     playing_on(Challenge::Normal, mode, level, seed)
+}
+
+/// The game as designed with gates tuned away, and so their pockets,
+/// power-ups and bonus dash: for tests of something else on a level that
+/// would have them.
+fn no_gates() -> Tuning {
+    let mut t = Tuning::default();
+    t.gates.from_level = 99;
+    t
+}
+
+/// [`playing`] with gates tuned away ([`no_gates`]).
+fn playing_without_gates(mode: Mode, level: u32, seed: u64) -> Game {
+    let mut g = Game::new(GameConfig {
+        tuning: no_gates(),
+        ..cfg(mode, level, seed)
+    });
+    g.handle(Action::Continue);
+    g.spawn_secs = 1e9;
+    g.take_events();
+    g
 }
 
 /// [`playing`] on `difficulty`.
@@ -637,7 +660,7 @@ fn clearing_a_level_gives_a_bonus_and_moves_on() {
 
 #[test]
 fn intermission_after_every_third_level() {
-    let mut g = playing(Mode::Mixed, 3, 9);
+    let mut g = playing_without_gates(Mode::Mixed, 3, 9);
     eat_all_correct(&mut g);
     g.take_events();
     run(&mut g, 1.6);
@@ -937,7 +960,7 @@ fn scrambling_away_the_last_correct_cell_clears_the_level() {
     // draws a wrong value, and check both outcomes on the way.
     let mut cleared = false;
     for seed in 0..20 {
-        let mut g = playing(Mode::Primes, 4, seed);
+        let mut g = playing_without_gates(Mode::Primes, 4, seed);
         put_nommer(&mut g, Pos { x: 5, y: 4 });
         // Leave a single correct cell, where the Scrambler starts.
         for (p, s) in cells(&g) {
@@ -1596,7 +1619,7 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, script: Script) -> u64 
         let rules: Vec<String> = g.rules().iter().map(Rule::title).collect();
         let events = g.take_events();
         let line = format!(
-            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}{}{}\n",
+            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}{}{}{}\n",
             g.phase(),
             g.level(),
             g.score(),
@@ -1610,6 +1633,7 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, script: Script) -> u64 
             g.warnings(),
             reviver_part(g),
             hatch_part(g),
+            gates::gate_part(g),
         );
         fnv1a(&mut hash, line.as_bytes());
     }
@@ -1636,7 +1660,10 @@ fn scripted_frame(g: &mut Game, i: usize, pace: usize, script: Script) {
         g.handle(Action::TogglePause);
     }
     g.tick(FRAME);
-    if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
+    if gates::box_waits(g) {
+        return;
+    }
+    if !matches!(g.phase(), Phase::Playing | Phase::Paused | Phase::BonusDash) {
         g.handle(Action::Continue);
     }
 }
@@ -1665,7 +1692,7 @@ fn reviver_part(g: &Game) -> String {
 
 /// The seeded games the digest plays: mode, start level, seed, frames
 /// per move, the scripted player and the difficulty.
-const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 8] = [
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 9] = [
     (Mode::Mixed, 3, 2024, 12, Script::Seek, Challenge::Normal),
     (Mode::Equals, 4, 99, 12, Script::Seek, Challenge::Normal),
     (Mode::Multiples, 1, 7, 12, Script::Seek, Challenge::Normal),
@@ -1681,9 +1708,25 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 8] = [
         Script::Seek,
         Challenge::ExtraHard,
     ),
+    (Mode::Multiples, 4, 2, 12, Script::Gates, Challenge::Normal),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. Two were recorded again
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. Seven were recorded
+/// again when gates, pockets, power-ups and the bonus dash came at level
+/// 4 (`gates.from_level`): every game that plays level 4 or above moved,
+/// since a pocket's walls and shut gates turn the bots and the Snarks,
+/// and a cleared board with a power-up left runs a bonus dash before the
+/// level clears. That is the Mixed game from level 3 and the Extra hard
+/// Multiples game from level 3, which both reach level 4, and the five
+/// that start at level 4 or above. The Multiples level 1 game, which
+/// stays below level 4, kept its digest, and with gates tuned away
+/// (`gates.from_level` past every level played) all eight came out as
+/// before. The digest line now ends with the gates, the power-ups, the
+/// effects, the gate box and the Helpers' friends while there are any
+/// ([`gate_part`]), and with nothing otherwise. The ninth game was added
+/// then: a Multiples game from level 4 whose player ([`Script::Gates`])
+/// bumps every shut gate, misses once at each and then opens it, and
+/// takes every power-up, all five kinds among them. Before that, two were recorded again
 /// when the difficulty setting came and the Reviver left Normal: the
 /// Equals game (levels 4 to 12) and the Factors level 8 game, the two
 /// Normal games that reach level 7, where the Reviver's clock used to
@@ -1721,15 +1764,16 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 8] = [
 /// all six came out as before, so the walls alone moved them. Before that
 /// they were recorded when the problem builders took over board
 /// generation.
-const DIGESTS: [u64; 8] = [
-    0x24cc_8bd4_b46b_5917,
-    0xd921_8dc5_dab7_3170,
+const DIGESTS: [u64; 9] = [
+    0xe738_4683_d0fb_c532,
+    0x6d7d_7ec0_5dfe_7603,
     0x3be2_a05f_0e16_f2c7,
-    0x090a_9451_d487_38c9,
-    0xe6e2_8357_2455_a7f9,
-    0xcc87_f2d8_f19a_1684,
-    0xf7e7_af93_e93b_0826,
-    0x12f4_72ac_990c_fdbc,
+    0x8cc2_91a4_f9d3_b843,
+    0x2ce3_43cb_11b6_af1f,
+    0x536f_c166_c95e_e780,
+    0xb162_b4df_340a_0f69,
+    0x26e5_f2ed_7097_9e7e,
+    0x616b_46b5_3e68_2684,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
@@ -1787,7 +1831,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
         }
         let events = g.take_events();
         let line = format!(
-            "{i}|{:?}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{events:?}{}\n",
+            "{i}|{:?}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{events:?}{}{}\n",
             g.phase(),
             g.level(),
             g.score(),
@@ -1797,6 +1841,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
             g.snarks(),
             g.warnings(),
             reviver_part(g),
+            gates::gate_part(g),
         );
         fnv1a(&mut hash, line.as_bytes());
     }
@@ -1813,7 +1858,14 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
     (Mode::Mixed, 5, 2024),
 ];
 
-/// Digests of [`BLIND_GAMES`], all on Normal. The Factors level 8 game
+/// Digests of [`BLIND_GAMES`], all on Normal. All five were recorded
+/// again when gates came at level 4, since each starts at level 4 or
+/// above, where pockets add walls and shut gates that steer the Nommer
+/// and the Snarks; pockets are dealt from the wrong cells only, so these
+/// digests see the board through them from level 4 on. With gates tuned
+/// away all five came out as before. The blind player never bumps a gate
+/// (it only takes open steps) and never eats, so it never opens one or
+/// clears a board. Before that, the Factors level 8 game
 /// was recorded again when the Reviver left Normal; it came out as
 /// before with the Reviver tuned back onto Normal. The Equals level 6
 /// game never reaches level 7 and kept its digest. The blind player never
@@ -1829,11 +1881,11 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
 /// before. Before that they were recorded when boards moved to a random
 /// stream of their own.
 const BLIND_DIGESTS: [u64; 5] = [
-    0x12ed_1c13_8bff_5da2,
-    0x8a4f_3265_f429_3171,
-    0x9ef2_f28b_d4f1_d3a2,
-    0x284e_7473_a591_02f8,
-    0x7c31_4c1d_92d7_b2c4,
+    0x46f2_50cd_292f_790e,
+    0xea56_5ce5_0b42_0a17,
+    0xfba1_6d13_afaf_f193,
+    0x5543_2469_d67b_981c,
+    0x0fb2_161c_6bcf_acce,
 ];
 
 /// The Snarks, the Nommer, the score and the phases are untouched by a

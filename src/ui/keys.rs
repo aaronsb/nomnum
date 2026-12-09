@@ -76,7 +76,8 @@ pub enum PlayInput {
 }
 
 /// Map a key during play. Space and Enter eat while playing; with an
-/// overlay up (any other phase) they mean `Continue`.
+/// overlay up (any other phase) they mean `Continue`; [`gate_keys`] then
+/// narrows the gate box to Enter.
 pub fn play_input(key: &KeyEvent, playing: bool) -> Option<PlayInput> {
     if let Some(dir) = direction(key) {
         return Some(PlayInput::Game(Action::Move(dir)));
@@ -101,13 +102,33 @@ pub fn play_input(key: &KeyEvent, playing: bool) -> Option<PlayInput> {
     }
 }
 
+/// Keys in the gate box: Esc and Q close it, with no try, instead of
+/// asking to quit, and only Enter takes the answer showing (the box says
+/// so); Space does nothing there.
+pub fn gate_keys(phase: &Phase, key: &KeyEvent, input: Option<PlayInput>) -> Option<PlayInput> {
+    match (phase, input) {
+        (Phase::Gate, Some(PlayInput::Quit)) => Some(PlayInput::Game(Action::Back)),
+        (Phase::Gate, Some(PlayInput::Game(Action::Continue)))
+            if !(plain(key) && key.code == KeyCode::Enter) =>
+        {
+            None
+        }
+        _ => input,
+    }
+}
+
 /// Filter an action by phase, so the game only sees what makes sense now:
 /// moves and eats only while playing, `Continue` only with an overlay up.
-/// While paused, Space/Enter (`Continue`) also resume.
+/// While paused, Space/Enter (`Continue`) also resume. In the gate box
+/// `Continue` takes the answer showing and `Back` closes it; in the bonus
+/// dash only moves count.
 pub fn route_action(phase: &Phase, action: Action) -> Option<Action> {
     match (phase, action) {
-        (Phase::Playing, Action::Continue) => None,
+        (Phase::Playing, Action::Continue | Action::Back) => None,
         (Phase::Playing, a) => Some(a),
+        (Phase::Gate, Action::Back) => Some(Action::Back),
+        (Phase::BonusDash, Action::Move(d)) => Some(Action::Move(d)),
+        (Phase::BonusDash, _) => None,
         (Phase::Paused, Action::TogglePause | Action::Continue) => Some(Action::TogglePause),
         (Phase::Paused, _) => None,
         (Phase::GameOver, _) => None,
@@ -317,6 +338,35 @@ mod tests {
             assert_eq!(route_action(&phase, TogglePause), None, "{phase:?}");
         }
         assert_eq!(route_action(&Phase::GameOver, Continue), None);
+    }
+
+    /// In the gate box Enter takes the answer showing, Space does nothing,
+    /// and Esc or Q backs off, with no quit question; elsewhere Esc still
+    /// asks to quit. In the bonus dash only moves count.
+    #[test]
+    fn gate_box_and_dash_keys() {
+        use Action::*;
+        let up = Move(Dir::Up);
+        let back = Some(PlayInput::Game(Back));
+        let gate_key = |phase: &Phase, k: KeyEvent| gate_keys(phase, &k, play_input(&k, false));
+        assert_eq!(gate_key(&Phase::Gate, key(KeyCode::Esc)), back);
+        assert_eq!(gate_key(&Phase::Gate, ch('q')), back);
+        assert_eq!(
+            gate_key(&Phase::Playing, key(KeyCode::Esc)),
+            Some(PlayInput::Quit)
+        );
+        let cont = Some(PlayInput::Game(Continue));
+        assert_eq!(gate_key(&Phase::Gate, key(KeyCode::Enter)), cont);
+        assert_eq!(gate_key(&Phase::Gate, ch(' ')), None, "Space does nothing");
+        assert_eq!(gate_key(&Phase::Explaining("x".into()), ch(' ')), cont);
+        assert_eq!(route_action(&Phase::Gate, Continue), Some(Continue));
+        assert_eq!(route_action(&Phase::Gate, Back), Some(Back));
+        assert_eq!(route_action(&Phase::Gate, up), None);
+        assert_eq!(route_action(&Phase::Playing, Back), None);
+        assert_eq!(route_action(&Phase::BonusDash, up), Some(up));
+        for a in [Eat, Continue, TogglePause, ToggleMark, Back] {
+            assert_eq!(route_action(&Phase::BonusDash, a), None, "{a:?}");
+        }
     }
 
     #[test]

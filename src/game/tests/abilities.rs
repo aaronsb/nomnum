@@ -221,7 +221,7 @@ fn a_crouching_scrambler_leaves_its_own_cell_be() {
 /// the badge it had.
 #[test]
 fn scrambling_keeps_a_mixed_cells_badge_and_rule() {
-    let mut g = playing(Mode::Mixed, 4, 2024);
+    let mut g = playing_without_gates(Mode::Mixed, 4, 2024);
     put_nommer(&mut g, at(5, 4));
     let left = at(0, 0);
     let before = g.board.get(left).unwrap().clone();

@@ -352,11 +352,11 @@ impl Snark {
     }
 
     /// Where a leap toward `dir` lands: two cells on, if that is on the
-    /// board and no other Snark is there. Walls and the cell between do
-    /// not matter.
+    /// board, outside any pocket still shut away, and no other Snark is
+    /// there. Walls, gates and the cell between do not matter.
     fn landing(&self, s: &Surroundings, dir: Dir) -> Option<Pos> {
         let p = self.pos.step(dir).step(dir);
-        (s.walls.in_bounds(p) && !s.others.contains(&p)).then_some(p)
+        (s.walls.in_bounds(p) && !s.walls.cut_off(p) && !s.others.contains(&p)).then_some(p)
     }
 
     /// A Drifter goes straight on, off the board at its edge. At a wall

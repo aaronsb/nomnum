@@ -76,6 +76,10 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
         Line::from(t(
             "Walls block you and the Snarks (from level 2). Go round them.",
         )),
+        Line::from(vec![
+            Span::styled("Gates", st.title),
+            t(" hold a problem: answer it to open the gate; some hide a power-up."),
+        ]),
         Line::from(t("Every 1,000 points earns you an extra life.")),
         Line::from(t(
             "Stand still and the Nommer may peek at a right answer nearby.",
@@ -136,6 +140,8 @@ mod tests {
             "peek",
             "^ leaps",
             "↺ un-eats",
+            "Gates",
+            "power-up",
         ] {
             assert!(text.contains(needle), "{needle}\n{text}");
         }

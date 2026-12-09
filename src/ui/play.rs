@@ -18,7 +18,7 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::bigtext::big_lines;
 use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup, shadow};
-use crate::game::{Game, Mode, Phase, Rule};
+use crate::game::{Effects, Game, GateBoxView, Mode, Phase, Rule};
 use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
 use crate::gfx::scheme;
 use crate::gfx::{BoardLayout, BoardWidget, Logo, Palette, ROWS_ABOVE, ROWS_BELOW};
@@ -38,6 +38,11 @@ pub struct PlayInfo {
     /// What the status line says about sound, e.g. "music off". `None`
     /// when everything is on.
     pub sound_note: Option<&'static str>,
+    /// Freeze, Peek and Shield, which the message line shows while they
+    /// last.
+    pub effects: Effects,
+    /// Seconds left in the bonus dash, which the rule line counts down.
+    pub dash_left: Option<f32>,
 }
 
 impl PlayInfo {
@@ -50,6 +55,8 @@ impl PlayInfo {
             rules: game.rules().to_vec(),
             remaining: game.remaining(),
             sound_note,
+            effects: game.effects(),
+            dash_left: game.dash_left(),
         }
     }
 }
@@ -61,6 +68,8 @@ pub enum Overlay {
     LevelIntro,
     Paused,
     Explaining(String),
+    /// The gate box: its problem and the answer showing.
+    Gate(GateBoxView),
     LevelClear,
     Intermission,
     /// `name` is `Some` while the player types a name for the top ten.
@@ -70,9 +79,21 @@ pub enum Overlay {
 }
 
 impl Overlay {
+    /// The overlay for `game`'s phase: [`Overlay::from_phase`], and the
+    /// gate box with what it shows.
+    pub fn from_game(game: &Game, name: Option<&str>) -> Overlay {
+        match game.gate_box() {
+            Some(gate) if *game.phase() == Phase::Gate => Overlay::Gate(gate),
+            _ => Overlay::from_phase(game.phase(), name),
+        }
+    }
+
+    /// The overlay for a phase that needs nothing more than its own data;
+    /// the gate box needs the game ([`Overlay::from_game`]), so here it is
+    /// none.
     pub fn from_phase(phase: &Phase, name: Option<&str>) -> Overlay {
         match phase {
-            Phase::Playing => Overlay::None,
+            Phase::Playing | Phase::BonusDash | Phase::Gate => Overlay::None,
             Phase::LevelIntro => Overlay::LevelIntro,
             Phase::Paused => Overlay::Paused,
             Phase::Explaining(text) => Overlay::Explaining(text.clone()),
@@ -146,7 +167,7 @@ pub struct PlayCtx<'a> {
 /// Draw the whole play screen for a live game.
 pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
     let info = PlayInfo::from_game(game, ctx.sound_note);
-    let overlay = Overlay::from_phase(game.phase(), ctx.name_entry);
+    let overlay = Overlay::from_game(game, ctx.name_entry);
     let board = BoardWidget {
         game,
         layout: ctx.layout,
@@ -213,7 +234,18 @@ pub fn render_parts(
         frame.render(outer, buf);
     }
     render_status(rects.status, buf, info, st);
-    let rule_line = legend::line(&info.rules, rects.rule.width.into(), palette, st);
+    // In the bonus dash the board is cleared, so the rule line counts the
+    // dash down instead.
+    let rule_line = match info.dash_left {
+        Some(secs) => Line::styled(
+            format!(
+                "BONUS DASH! {} s to grab the power-ups!",
+                secs.ceil() as u32
+            ),
+            st.title,
+        ),
+        None => legend::line(&info.rules, rects.rule.width.into(), palette, st),
+    };
     centered_lines(rects.rule, buf, vec![rule_line]);
     // The board's shadow falls on the border's gap, or on plain screen,
     // but never on a line of text: those rows are kept clear, so at 80x24
@@ -224,7 +256,32 @@ pub fn render_parts(
     shadow::cast_shadow_except(buf, rects.board, &text_rows);
     board.render(rects.board, buf);
     render_message(rects.message, buf, info, notice, st);
-    let hints = hint_line(
+    let hints = footer(info, overlay, st);
+    // The hints are wider than the board, so they use the full width.
+    let hints_area = Rect {
+        x: area.x,
+        width: area.width,
+        ..rects.hints
+    };
+    centered_lines(hints_area, buf, vec![hints]);
+    render_overlay(rects.board, buf, info, overlay, logo, palette, st);
+}
+
+/// The key hints under the board for what the game is doing: while
+/// playing, every key; in the gate box, the two that work there; in the
+/// bonus dash, moving and the point of it, since eating, crossing out and
+/// pausing do nothing then.
+fn footer<'a>(info: &PlayInfo, overlay: &Overlay, st: &UiStyle) -> Line<'a> {
+    if matches!(overlay, Overlay::Gate(_)) {
+        return hint_line(&[("Enter", "take it"), ("Esc", "back off")], st);
+    }
+    if info.dash_left.is_some() {
+        let mut spans = hint_line(&[("Arrows", "move")], st).spans;
+        spans.push(Span::styled("  ·  ", st.dim));
+        spans.push(Span::styled("grab the power-ups!", st.dim));
+        return Line::from(spans).centered();
+    }
+    hint_line(
         &[
             ("Arrows", "move"),
             ("Space", "eat"),
@@ -234,15 +291,7 @@ pub fn render_parts(
             ("Q", "menu"),
         ],
         st,
-    );
-    // The hints are wider than the board, so they use the full width.
-    let hints_area = Rect {
-        x: area.x,
-        width: area.width,
-        ..rects.hints
-    };
-    centered_lines(hints_area, buf, vec![hints]);
-    render_overlay(rects.board, buf, info, overlay, logo, palette, st);
+    )
 }
 
 fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
@@ -273,11 +322,16 @@ fn render_message(
 ) {
     let line = match notice {
         Some(text) => Line::styled(text.to_string(), st.accent),
-        None => match info.remaining {
-            0 => Line::styled("All done!", st.good),
-            1 => Line::styled("1 more to eat!", st.good),
-            n => Line::styled(format!("{n} left to eat"), st.text),
-        },
+        None => {
+            let mut spans = vec![match (info.dash_left, info.remaining) {
+                (Some(_), _) => Span::styled("The walls are down!", st.good),
+                (None, 0) => Span::styled("All done!", st.good),
+                (None, 1) => Span::styled("1 more to eat!", st.good),
+                (None, n) => Span::styled(format!("{n} left to eat"), st.text),
+            }];
+            spans.extend(gate::effect_spans(&info.effects, st));
+            Line::from(spans)
+        }
     };
     centered_lines(area, buf, vec![line.centered()]);
 }
@@ -348,6 +402,7 @@ fn render_overlay(
                 .wrap(Wrap { trim: true })
                 .render(inner, buf);
         }
+        Overlay::Gate(gate) => gate::render_gate_box(board, buf, gate, st),
         Overlay::LevelClear => {
             let inner = popup(board, buf, 40, 8, "", st);
             let mut lines = big_lines("CLEAR!", st.good);
@@ -430,7 +485,7 @@ mod tests {
         grid_h: 5,
     };
 
-    fn info() -> PlayInfo {
+    pub(super) fn info() -> PlayInfo {
         PlayInfo {
             mode: Mode::Multiples,
             level: 3,
@@ -439,10 +494,18 @@ mod tests {
             rules: vec![Rule::MultiplesOf(7)],
             remaining: 6,
             sound_note: None,
+            effects: Effects::default(),
+            dash_left: None,
         }
     }
 
-    fn frame(w: u16, h: u16, info: &PlayInfo, overlay: &Overlay, notice: Option<&str>) -> String {
+    pub(super) fn frame(
+        w: u16,
+        h: u16,
+        info: &PlayInfo,
+        overlay: &Overlay,
+        notice: Option<&str>,
+    ) -> String {
         let st = UiStyle::new(Theme::Color);
         draw(w, h, |area, buf| {
             let board = Block::new().borders(Borders::ALL).title("board");
@@ -831,6 +894,9 @@ mod tests {
         assert_snapshot("play_bordered", &text);
     }
 }
+
+#[path = "play_gate.rs"]
+mod gate;
 
 #[cfg(test)]
 #[path = "play_shadow_tests.rs"]
