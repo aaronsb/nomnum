@@ -12,8 +12,8 @@ license=('MIT')
 depends=('alsa-lib' 'glibc' 'libgcc')
 makedepends=('cargo' 'git')
 # The release tag is signed with this key. makepkg checks the signature
-# before it builds; import the key once with
-#   gpg --recv-keys 33F9B54FD2A4B6A4110749B3BA464FC9847A832A
+# before it builds; import the key once from the copy beside this file:
+#   gpg --import keys/pgp/*.asc
 validpgpkeys=('33F9B54FD2A4B6A4110749B3BA464FC9847A832A')
 source=("git+https://github.com/aaronsb/${pkgname}.git#tag=v${pkgver}?signed")
 sha256sums=('SKIP')
