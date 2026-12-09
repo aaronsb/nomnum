@@ -12,6 +12,7 @@ pub mod modes;
 pub mod play;
 pub mod scores;
 pub mod settings;
+pub mod shadow;
 pub mod startup;
 pub mod title;
 
@@ -112,6 +113,7 @@ pub fn row(area: Rect, dy: u16) -> Rect {
 /// Draw a bordered box centred in `area` and return its inside.
 pub fn popup(area: Rect, buf: &mut Buffer, w: u16, h: u16, title: &str, st: &UiStyle) -> Rect {
     let rect = centered(area, w, h);
+    shadow::cast_shadow(buf, rect);
     clear(rect, buf, st);
     let mut block = Block::new()
         .borders(Borders::ALL)
