@@ -1,6 +1,7 @@
 
                                     Settings
 
+        ▶  Difficulty     ◀ Normal ▶
 
            Colours          Automatic
 
@@ -10,7 +11,7 @@
 
            Hints            On
 
-        ▶  Board size     ◀ Normal (6×5) ▶
+           Board size       Normal (6×5)
 
            Volume           ■■■■■□□□□□  50%
 
@@ -18,7 +19,6 @@
 
            Back
 
-          The board size applies from the next game.
-
+          Snarks learn extra tricks from level 6.
 
                       ↑↓ choose  ·  ←→ change  ·  Esc back

@@ -60,6 +60,19 @@ pub fn render(area: Rect, buf: &mut Buffer, st: &UiStyle) {
         Line::from(t(
             "coming. If a Snark touches you, you lose a life. Keep away!",
         )),
+        Line::from(vec![
+            t("Badges: "),
+            key("^"),
+            t(" leaps  "),
+            key("!"),
+            t(" chases  "),
+            key("~"),
+            t(" changes numbers  "),
+            key("?"),
+            t(" wanders  "),
+            key("↺"),
+            t(" un-eats one"),
+        ]),
         Line::from(t(
             "Walls block you and the Snarks (from level 2). Go round them.",
         )),
@@ -113,7 +126,17 @@ mod tests {
     fn how_to_play() {
         let st = UiStyle::new(Theme::Color);
         let text = draw(80, 24, |area, buf| render(area, buf, &st));
-        for needle in ["Nommer", "rule", "Snarks", "Space", "WASD", "pause", "peek"] {
+        for needle in [
+            "Nommer",
+            "rule",
+            "Snarks",
+            "Space",
+            "WASD",
+            "pause",
+            "peek",
+            "^ leaps",
+            "↺ un-eats",
+        ] {
             assert!(text.contains(needle), "{needle}\n{text}");
         }
         assert_snapshot("howto", &text);

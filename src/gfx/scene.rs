@@ -14,6 +14,15 @@
 //! [`WALL_PX`]). On a Mixed board each cell wears its rule's badge at the
 //! top of its right margin, clear of all of these (see [`super::badge`]).
 //!
+//! On Extra hard a wrong number about to hatch into a Snark wobbles: its
+//! label shakes a column either way and flashes (see [`wobble`]).
+//!
+//! A Snark with an extra ability wears its badge, one glyph, on the
+//! terminal cell at the top right of its sprite (see [`snark_badge_cell`]).
+//! The Reviver inverts whatever it floats over through the fixed table
+//! [`INVERT`], and a label or badge under it swaps its colours; it always
+//! wears the [`REVIVER_GLYPH`] badge.
+//!
 //! The board, its grid lines, its ghost and its walls take the colours of
 //! the scene's board scheme ([`super::scheme`]), one per level; everything
 //! else keeps its colour.
@@ -28,11 +37,13 @@ use ratatui::{
 use super::badge;
 use super::framebuffer::Framebuffer;
 use super::packer;
-use super::palette::{Palette, idx};
+use super::palette::{INVERT, Palette, idx};
 use super::scheme;
 use super::sprites::{self, NommerFrame};
 use super::{CELL_COLS, CELL_ROWS};
-use crate::game::{Dir, Game, Mark, Motion, Pos, Rule, SnarkView, Warning};
+use crate::game::{
+    Dir, Game, Mark, Motion, Pos, REVIVER_GLYPH, ReviverView, Rule, SnarkView, Warning, badge_glyph,
+};
 
 /// Pixels per grid cell.
 pub const CELL_PX_W: i32 = CELL_COLS as i32 * 2;
@@ -72,6 +83,18 @@ pub const MARK_AT: (i32, i32) = (8, 3);
 /// Warnings flash at this rate (full on/off cycles per second).
 pub const WARNING_HZ: f32 = 4.0;
 
+/// A hatching label shakes left, back, right and back this many times a
+/// second.
+pub const WOBBLE_HZ: f32 = 3.0;
+/// A hatching label's colour while it is shifted.
+pub const LABEL_HATCHING: u8 = idx::YELLOW;
+
+/// The glyph on a Snark's badge, drawn on the Snark's own colour.
+pub const SNARK_BADGE_INK: u8 = idx::BLACK;
+/// The Reviver's badge: a black ↺ on white.
+pub const REVIVER_BADGE_INK: u8 = idx::BLACK;
+pub const REVIVER_BADGE_BG: u8 = idx::WHITE;
+
 /// Everything the board renderer draws, copied out of the game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -87,6 +110,9 @@ pub struct Scene {
     /// Row-major like `labels`: on a Mixed board, the rule each cell must
     /// fit, drawn as its badge. Only on cells with a label.
     pub badges: Vec<Option<Rule>>,
+    /// Row-major like `labels`: whether each cell's number is about to
+    /// hatch into a Snark, so its label wobbles.
+    pub wobbles: Vec<bool>,
     /// Maze walls, each as a cell and the side it stands on,
     /// `Dir::Right` or `Dir::Down`.
     pub walls: Vec<(Pos, Dir)>,
@@ -100,6 +126,8 @@ pub struct Scene {
     pub legs: Option<u8>,
     pub snarks: Vec<SnarkView>,
     pub warnings: Vec<Warning>,
+    /// The Reviver, while one floats over the board.
+    pub reviver: Option<ReviverView>,
     /// Seconds since launch: warning flashes and idle blinks.
     pub time: f32,
     /// The board's colour scheme, from the level ([`scheme::for_level`]).
@@ -117,6 +145,7 @@ impl Scene {
             marks: vec![None; grid_w as usize * grid_h as usize],
             ghosts: vec![None; grid_w as usize * grid_h as usize],
             badges: vec![None; grid_w as usize * grid_h as usize],
+            wobbles: vec![false; grid_w as usize * grid_h as usize],
             walls: Vec::new(),
             nommer: Motion {
                 from: home,
@@ -128,6 +157,7 @@ impl Scene {
             legs: None,
             snarks: Vec::new(),
             warnings: Vec::new(),
+            reviver: None,
             time: 0.0,
             scheme: 0,
         }
@@ -142,6 +172,7 @@ impl Scene {
                     scene.set_label(x, y, Some(&cell.label));
                     scene.set_mark(x, y, game.mark(Pos { x, y }));
                     scene.set_badge(x, y, cell.badge);
+                    scene.set_wobble(x, y, game.wobbling(Pos { x, y }));
                 } else {
                     scene.set_ghost(x, y, game.ghost(Pos { x, y }));
                 }
@@ -154,6 +185,7 @@ impl Scene {
         scene.legs = game.nommer_legs();
         scene.snarks = game.snarks();
         scene.warnings = game.warnings();
+        scene.reviver = game.reviver();
         scene.time = time;
         scene.scheme = scheme::for_level(game.level());
         scene
@@ -197,6 +229,17 @@ impl Scene {
         }
     }
 
+    pub fn wobbling(&self, x: i32, y: i32) -> bool {
+        self.slot(x, y).is_some_and(|i| self.wobbles[i])
+    }
+
+    /// Set whether one cell's label wobbles; ignored off the grid.
+    pub fn set_wobble(&mut self, x: i32, y: i32, on: bool) {
+        if let Some(i) = self.slot(x, y) {
+            self.wobbles[i] = on;
+        }
+    }
+
     pub fn mark(&self, x: i32, y: i32) -> Option<Mark> {
         self.slot(x, y).and_then(|i| self.marks[i])
     }
@@ -232,6 +275,7 @@ impl Scene {
     pub fn draw(&self) -> Framebuffer {
         let mut fb = self.draw_board();
         self.draw_sprites(&mut fb);
+        self.draw_reviver(&mut fb);
         fb
     }
 
@@ -283,7 +327,12 @@ impl Scene {
         }
         for s in &self.snarks {
             let (x, y) = sprite_pos(s.motion);
-            fb.blit(sprites::snark(s.kind, s.frame), x, y, at_rest(s.motion));
+            let sprite = if s.crouching {
+                sprites::snark_crouch(s.kind)
+            } else {
+                sprites::snark(s.kind, s.frame)
+            };
+            fb.blit(sprite, x, y, at_rest(s.motion));
         }
         let (x, y) = sprite_pos(self.nommer);
         // The Nommer rests once it has stopped and tucked its legs away:
@@ -298,6 +347,64 @@ impl Scene {
     }
 }
 
+impl Scene {
+    /// The Reviver, over everything else: each pixel of its shape takes
+    /// the [`INVERT`] colour of the pixel under it, and loses any
+    /// smoothing hint.
+    fn draw_reviver(&self, fb: &mut Framebuffer) {
+        let Some(r) = self.reviver else { return };
+        let (x, y) = reviver_pos(r);
+        let shape = sprites::reviver();
+        for sy in 0..shape.h {
+            for sx in 0..shape.w {
+                if shape.px[sy * shape.w + sx] == sprites::TRANSPARENT {
+                    continue;
+                }
+                let (px, py) = (x + sx as i32, y + sy as i32);
+                if let Some(c) = fb.get(px, py) {
+                    fb.set(px, py, INVERT[c as usize]);
+                }
+            }
+        }
+    }
+}
+
+/// The top-left pixel of the Reviver's sprite at `r`, x on an even
+/// column, as [`sprite_pos`] places a sprite between cells.
+pub fn reviver_pos(r: ReviverView) -> (i32, i32) {
+    let x = r.x * CELL_PX_W as f32 + SPRITE_REST.0 as f32;
+    let y = r.y * CELL_PX_H as f32 + SPRITE_REST.1 as f32;
+    ((x / 2.0).round() as i32 * 2, y.round() as i32)
+}
+
+/// The terminal cell of a `cols × rows` board a badge sits on for a
+/// sprite whose top-left pixel is `(x, y)`: the top right of the sprite,
+/// its last column and the row nearest its top, one row lower for a
+/// crouch, whose top rows are empty. At rest that is column 7 and row 0
+/// of the grid cell, clear of a Mixed badge (columns 8 and 9, rows 1 and
+/// 2) and the label row. A sprite part way off the board keeps its badge
+/// on the nearest cell of it still on the board; `None` once none is.
+pub fn snark_badge_cell(
+    (x, y): (i32, i32),
+    crouching: bool,
+    (cols, rows): (u16, u16),
+) -> Option<(u16, u16)> {
+    let (left, top) = (x.div_euclid(2), y.div_euclid(3));
+    let right = left + sprites::SPRITE_W as i32 / 2 - 1;
+    let bottom = (y + sprites::SPRITE_H as i32 - 1).div_euclid(3);
+    let (first_col, last_col) = (left.max(0), right.min(i32::from(cols) - 1));
+    let (first_row, last_row) = (top.max(0), bottom.min(i32::from(rows) - 1));
+    if first_col > last_col || first_row > last_row {
+        return None;
+    }
+    let row = (y + 1).div_euclid(3) + i32::from(crouching);
+    let (col, row) = (
+        right.clamp(first_col, last_col),
+        row.clamp(first_row, last_row),
+    );
+    Some((col as u16, row as u16))
+}
+
 /// Whether a sprite following `m` stands still. Only then do its smoothing
 /// marks count, so a moving sprite draws plain sextants and its edges do
 /// not flicker between smooth and stepped.
@@ -308,6 +415,15 @@ pub fn at_rest(m: Motion) -> bool {
 /// Whether flashing warnings are lit at `time`.
 pub fn flash_on(time: f32) -> bool {
     (time * WARNING_HZ * 2.0).floor() as i64 % 2 == 0
+}
+
+/// A hatching label at `time`: how many columns it shifts (left, back,
+/// right, back, [`WOBBLE_HZ`] times a second), and whether it flashes,
+/// which it does while shifted.
+pub fn wobble(time: f32) -> (i32, bool) {
+    let beat = (time * WOBBLE_HZ * 4.0).floor() as i64;
+    let shift = [-1, 0, 1, 0][beat.rem_euclid(4) as usize];
+    (shift, shift != 0)
 }
 
 /// The top-left pixel of a sprite following `m`, interpolated between
@@ -390,14 +506,17 @@ impl Widget for SceneWidget<'_> {
         let scene = self.scene;
         let palette = self.palette.with_scheme(scene.scheme);
         let base = scene.draw_board();
-        let mut fb = base.clone();
-        scene.draw_sprites(&mut fb);
+        let mut sprites = base.clone();
+        scene.draw_sprites(&mut sprites);
+        let mut fb = sprites.clone();
+        scene.draw_reviver(&mut fb);
         packer::pack(&fb, &palette, area, buf, Some(BOARD), self.smooth);
 
         let area = area.intersection(buf.area);
         let text = Text {
             area,
             fb: &fb,
+            sprites: &sprites,
             base: &base,
             bg: palette.color(BOARD),
         };
@@ -411,7 +530,7 @@ impl Widget for SceneWidget<'_> {
                         text.put(buf, at, ch, fg, Modifier::BOLD);
                     }
                 }
-                let (label, fg, modifier) = match scene.label(x, y) {
+                let (label, mut fg, mut modifier) = match scene.label(x, y) {
                     Some(label) => match scene.mark(x, y) {
                         Some(_) => (label, palette.color(LABEL_MARKED), Modifier::empty()),
                         None => (label, palette.color(LABEL), Modifier::BOLD),
@@ -421,11 +540,43 @@ impl Widget for SceneWidget<'_> {
                         None => continue,
                     },
                 };
+                let mut shift = 0;
+                if scene.wobbling(x, y) {
+                    let (by, flash) = wobble(scene.time);
+                    shift = by;
+                    if flash {
+                        let flashed = (palette.color(LABEL_HATCHING), Modifier::BOLD);
+                        if flashed == (fg, modifier) {
+                            // The palette has no second ink for it (the
+                            // 16-colour green screen): swap fg and bg.
+                            modifier |= Modifier::REVERSED;
+                        } else {
+                            (fg, modifier) = flashed;
+                        }
+                    }
+                }
                 let row = gy * CELL_ROWS + CELL_ROWS - 1;
-                for (col, ch) in label_columns(label) {
+                for (col, ch) in shifted(label, shift) {
                     text.put(buf, (gx * CELL_COLS + col, row), ch, fg, modifier);
                 }
             }
+        }
+
+        let size = scene.size();
+        for s in &scene.snarks {
+            if let Some(ability) = s.extras.badge()
+                && let Some(at) = snark_badge_cell(sprite_pos(s.motion), s.crouching, size)
+            {
+                let bg = palette.color(sprites::snark_color(s.kind));
+                let fg = palette.color(SNARK_BADGE_INK);
+                text.badge(buf, at, badge_glyph(ability), fg, bg);
+            }
+        }
+        if let Some(r) = scene.reviver
+            && let Some(at) = snark_badge_cell(reviver_pos(r), false, size)
+        {
+            let (fg, bg) = (REVIVER_BADGE_INK, REVIVER_BADGE_BG);
+            text.badge(buf, at, REVIVER_GLYPH, palette.color(fg), palette.color(bg));
         }
     }
 }
@@ -433,8 +584,10 @@ impl Widget for SceneWidget<'_> {
 /// Text on the board: labels and badges, on the board's colour.
 struct Text<'a> {
     area: Rect,
-    /// The packed pixels with sprites, and without.
+    /// The pixels as packed; with the sprites but not the Reviver; and
+    /// with neither.
     fb: &'a Framebuffer,
+    sprites: &'a Framebuffer,
     base: &'a Framebuffer,
     bg: Color,
 }
@@ -442,19 +595,40 @@ struct Text<'a> {
 impl Text<'_> {
     /// Writes `ch` at terminal cell `(cx, cy)` of the board, unless it
     /// falls outside the area or a sprite is passing over it: pixels win.
+    /// Under the Reviver it swaps its colours, as the Reviver inverts the
+    /// pixels round it.
     fn put(&self, buf: &mut Buffer, (cx, cy): (u16, u16), ch: char, fg: Color, modifier: Modifier) {
         if cx >= self.area.width || cy >= self.area.height {
             return;
         }
         let (ux, uy) = (cx as usize, cy as usize);
-        if self.fb.cell(ux, uy, 0) != self.base.cell(ux, uy, 0) {
+        if self.sprites.cell(ux, uy, 0) != self.base.cell(ux, uy, 0) {
+            return;
+        }
+        let (fg, bg) = if self.fb.cell(ux, uy, 0) != self.sprites.cell(ux, uy, 0) {
+            (self.bg, fg)
+        } else {
+            (fg, self.bg)
+        };
+        if let Some(cell) = buf.cell_mut((self.area.x + cx, self.area.y + cy)) {
+            cell.set_char(ch);
+            cell.fg = fg;
+            cell.bg = bg;
+            cell.modifier = modifier;
+        }
+    }
+
+    /// A sprite's badge: `ch` in `fg` on `bg` at board cell `(cx, cy)`,
+    /// over whatever is there, if it falls inside the area.
+    fn badge(&self, buf: &mut Buffer, (cx, cy): (u16, u16), ch: char, fg: Color, bg: Color) {
+        if cx >= self.area.width || cy >= self.area.height {
             return;
         }
         if let Some(cell) = buf.cell_mut((self.area.x + cx, self.area.y + cy)) {
             cell.set_char(ch);
             cell.fg = fg;
-            cell.bg = self.bg;
-            cell.modifier = modifier;
+            cell.bg = bg;
+            cell.modifier = Modifier::BOLD;
         }
     }
 }
@@ -471,6 +645,24 @@ pub fn label_columns(label: &str) -> impl Iterator<Item = (u16, char)> + '_ {
         .enumerate()
         .map(move |(i, ch)| (start + i as u16, ch))
 }
+
+/// A label's columns as [`label_columns`] places them, moved `shift`
+/// columns sideways if it still clears the grid line on its left and the
+/// next cell on its right; else where they were.
+fn shifted(label: &str, shift: i32) -> impl Iterator<Item = (u16, char)> + '_ {
+    let cols: Vec<(u16, char)> = label_columns(label).collect();
+    let fits = cols.iter().all(|(c, _)| {
+        let to = i32::from(*c) + shift;
+        (1..i32::from(CELL_COLS)).contains(&to)
+    });
+    let shift = if fits { shift } else { 0 };
+    cols.into_iter()
+        .map(move |(c, ch)| ((i32::from(c) + shift) as u16, ch))
+}
+
+/// Snark badges, the crouch and the Reviver on the board.
+#[cfg(test)]
+mod abilities;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -499,30 +691,18 @@ pub(crate) mod tests {
         s.set_label(4, 3, Some("123456789"));
         s.nommer = at(1, 1);
         s.snarks = vec![
-            SnarkView {
-                kind: SnarkKind::Drifter,
-                motion: at(3, 2),
-                frame: 0,
-            },
-            SnarkView {
-                kind: SnarkKind::Hopper,
-                motion: at(5, 2),
-                frame: 1,
-            },
-            SnarkView {
-                kind: SnarkKind::Stalker,
-                motion: at(0, 3),
-                frame: 0,
-            },
-            SnarkView {
-                kind: SnarkKind::Scrambler,
-                motion: Motion {
+            SnarkView::plain(SnarkKind::Drifter, at(3, 2), 0),
+            SnarkView::plain(SnarkKind::Hopper, at(5, 2), 1),
+            SnarkView::plain(SnarkKind::Stalker, at(0, 3), 0),
+            SnarkView::plain(
+                SnarkKind::Scrambler,
+                Motion {
                     from: Pos { x: 2, y: 3 },
                     to: Pos { x: 2, y: 4 },
                     progress: 0.5,
                 },
-                frame: 1,
-            },
+                1,
+            ),
         ];
         s.warnings = vec![
             Warning {
@@ -603,6 +783,7 @@ pub(crate) mod tests {
                 grid_h: 5,
                 tuning: nomnum_tuning::Tuning::default(),
                 hints: false,
+                difficulty: crate::game::Challenge::Normal,
             });
             let scene = Scene::from_game(&game, 0.0);
             assert_eq!(scene.scheme, scheme::for_level(level), "level {level}");
@@ -624,6 +805,7 @@ pub(crate) mod tests {
                 grid_h: 5,
                 tuning: nomnum_tuning::Tuning::default(),
                 hints: false,
+                difficulty: crate::game::Challenge::Normal,
             });
             (Scene::from_game(&game, 0.0).walls, game.walls())
         };
@@ -782,6 +964,149 @@ pub(crate) mod tests {
         );
     }
 
+    /// A label about to hatch shakes a column left, back, right and back,
+    /// in the hatching colour while it is off centre; a label with no room
+    /// to shift only flashes; a label that is not hatching never moves.
+    #[test]
+    fn a_hatching_label_wobbles_and_flashes() {
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let (white, yellow) = (palette.color(LABEL), palette.color(LABEL_HATCHING));
+        let mut s = Scene::new(6, 5);
+        s.nommer = at(5, 4);
+        s.set_label(0, 0, Some("21"));
+        s.set_label(1, 0, Some("21"));
+        s.set_label(2, 0, Some("123456789"));
+        s.set_wobble(0, 0, true);
+        s.set_wobble(2, 0, true);
+        let beat = 1.0 / (WOBBLE_HZ * 4.0);
+        let frames = [
+            ("  21     ", yellow),
+            ("   21    ", white),
+            ("    21   ", yellow),
+            ("   21    ", white),
+        ];
+        for (i, (want, fg)) in frames.into_iter().enumerate() {
+            s.time = (i as f32 + 0.5) * beat;
+            let buf = render(&s);
+            assert_eq!(row_text(&buf, 3, 1, 10), want, "beat {i}");
+            let two = (1..10).find(|x| buf[(*x, 3)].symbol() == "2").unwrap();
+            assert_eq!(buf[(two, 3)].fg, fg, "beat {i}");
+            // Its neighbour, not hatching, stays put and white.
+            assert_eq!(row_text(&buf, 3, 11, 20), "   21    ", "beat {i}");
+            assert_eq!(buf[(14, 3)].fg, white, "beat {i}");
+            // Nine columns have no room to shake, but flash.
+            assert_eq!(row_text(&buf, 3, 21, 30), "123456789", "beat {i}");
+            assert_eq!(buf[(21, 3)].fg, fg, "beat {i}");
+            // Nothing spills onto the grid line columns.
+            for x in [0, 10, 20, 30] {
+                let c = buf[(x, 3)].symbol().chars().next().unwrap();
+                assert!(!c.is_ascii_digit(), "beat {i}: {c:?} at column {x}");
+            }
+        }
+    }
+
+    /// On every colour depth and theme the flash shows: the flashed label
+    /// differs from the resting one in colour or in style, even where the
+    /// palette gives the hatching colour and the label the same ink (the
+    /// 16-colour green screen), and a label that cannot shake depends on
+    /// that alone.
+    #[test]
+    fn the_flash_shows_on_every_depth_and_theme() {
+        let mut s = Scene::new(6, 5);
+        s.nommer = at(5, 4);
+        s.set_label(2, 0, Some("123456789"));
+        s.set_wobble(2, 0, true);
+        let beat = 1.0 / (WOBBLE_HZ * 4.0);
+        for depth in [
+            ColorDepth::TrueColor,
+            ColorDepth::Ansi256,
+            ColorDepth::Ansi16,
+        ] {
+            for theme in [Theme::Color, Theme::Green] {
+                let palette = Palette::new(depth, theme);
+                let (w, h) = s.size();
+                let area = Rect::new(0, 0, w, h);
+                let mut cell = |beat_no: f32| {
+                    s.time = (beat_no + 0.5) * beat;
+                    let mut buf = Buffer::empty(area);
+                    SceneWidget {
+                        scene: &s,
+                        palette: &palette,
+                        smooth: true,
+                    }
+                    .render(area, &mut buf);
+                    let c = &buf[(21, 3)];
+                    assert_eq!(c.symbol(), "1");
+                    (c.fg, c.bg, c.modifier)
+                };
+                let (resting, flashed) = (cell(1.0), cell(0.0));
+                assert_ne!(resting, flashed, "{depth:?} {theme:?}");
+            }
+        }
+    }
+
+    /// A scene takes the wobble from the game: on Extra hard, a wrong
+    /// number close to hatching.
+    #[test]
+    fn from_game_takes_the_wobble() {
+        use crate::game::{Action, Challenge, GameConfig, Mode, Phase};
+        let mut game = Game::new(GameConfig {
+            mode: Mode::Multiples,
+            start_level: 1,
+            seed: 4,
+            grid_w: 6,
+            grid_h: 5,
+            tuning: nomnum_tuning::Tuning::default(),
+            hints: false,
+            difficulty: Challenge::ExtraHard,
+        });
+        game.handle(Action::Continue);
+        let wrong = (0..6)
+            .flat_map(|x| (0..5).map(move |y| Pos { x, y }))
+            .find(|p| game.cell(*p).is_some_and(|c| !c.correct))
+            .unwrap();
+        // Level 1 has no walls: walk there straight, eat it wrong, walk
+        // off and wait it out.
+        let walk = |game: &mut Game, to: Pos| {
+            while game.nommer().to != to {
+                let here = game.nommer().to;
+                let dir = match (to.x.cmp(&here.x), to.y.cmp(&here.y)) {
+                    (std::cmp::Ordering::Less, _) => Dir::Left,
+                    (std::cmp::Ordering::Greater, _) => Dir::Right,
+                    (_, std::cmp::Ordering::Less) => Dir::Up,
+                    _ => Dir::Down,
+                };
+                game.handle(Action::Move(dir));
+                game.tick(std::time::Duration::from_millis(200));
+            }
+        };
+        assert!(!Scene::from_game(&game, 0.0).wobbling(wrong.x, wrong.y));
+        walk(&mut game, wrong);
+        game.handle(Action::Eat);
+        game.handle(Action::Continue);
+        assert_eq!(game.phase(), &Phase::Playing);
+        let off = if wrong.x > 0 {
+            Pos {
+                x: wrong.x - 1,
+                ..wrong
+            }
+        } else {
+            Pos { x: 1, ..wrong }
+        };
+        walk(&mut game, off);
+        let mut seen = false;
+        for _ in 0..60 * 12 {
+            if game.wobbling(wrong) {
+                seen = true;
+                assert!(Scene::from_game(&game, 0.0).wobbling(wrong.x, wrong.y));
+                break;
+            }
+            assert!(!Scene::from_game(&game, 0.0).wobbling(wrong.x, wrong.y));
+            game.tick(std::time::Duration::from_nanos(16_666_667));
+        }
+        assert!(seen, "it never wobbled");
+    }
+
     #[test]
     fn resting_nommer_is_packed_into_sprite_space() {
         let buf = render(&sample_scene());
@@ -813,15 +1138,15 @@ pub(crate) mod tests {
     fn off_board_sprites_clip_without_panicking() {
         let mut s = Scene::new(6, 5);
         s.nommer = at(-3, 9);
-        s.snarks = vec![SnarkView {
-            kind: SnarkKind::Drifter,
-            motion: Motion {
+        s.snarks = vec![SnarkView::plain(
+            SnarkKind::Drifter,
+            Motion {
                 from: Pos { x: 6, y: 0 },
                 to: Pos { x: 5, y: 0 },
                 progress: 0.3,
             },
-            frame: 0,
-        }];
+            0,
+        )];
         let buf = render(&s);
         assert_eq!(buf.area.width, 60);
     }
@@ -1122,11 +1447,7 @@ pub(crate) mod tests {
             for frame in 0..2 {
                 let mut s = Scene::new(1, 1);
                 s.nommer = at(-5, -5);
-                s.snarks.push(SnarkView {
-                    kind,
-                    motion: at(0, 0),
-                    frame,
-                });
+                s.snarks.push(SnarkView::plain(kind, at(0, 0), frame));
                 scenes.push((palette.color(sprites::snark_color(kind)), s));
             }
         }

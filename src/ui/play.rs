@@ -484,6 +484,7 @@ mod tests {
             grid_h: LAYOUT.grid_h,
             tuning: nomnum_tuning::Tuning::default(),
             hints: true,
+            difficulty: crate::game::Challenge::Normal,
         });
         game.handle(Action::Continue); // past the level intro
         let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
@@ -501,7 +502,7 @@ mod tests {
         };
         let text = draw(80, 24, |area, buf| render_play(area, buf, &game, &ctx));
         let rows: Vec<&str> = text.lines().collect();
-        assert!(rows[1].contains(&game.rule().title()), "{text}");
+        assert!(rows[1].contains(&game.rules()[0].title()), "{text}");
         let board = play_rects(Rect::new(0, 0, 80, 24), LAYOUT, true).board;
         for y in 0..LAYOUT.grid_h {
             // The snapshot text drops trailing spaces; pad back to 80.
@@ -557,6 +558,7 @@ mod tests {
                 grid_h: LAYOUT.grid_h,
                 tuning: nomnum_tuning::Tuning::default(),
                 hints: false,
+                difficulty: crate::game::Challenge::Normal,
             });
             assert_eq!(game.phase(), &Phase::LevelIntro);
             let mut buf = Buffer::empty(area);
@@ -768,6 +770,7 @@ mod tests {
             grid_h: LAYOUT.grid_h,
             tuning: nomnum_tuning::Tuning::default(),
             hints: true,
+            difficulty: crate::game::Challenge::Normal,
         });
         let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
         let st = UiStyle::new(Theme::Color);

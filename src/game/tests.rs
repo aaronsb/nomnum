@@ -16,6 +16,18 @@ use super::*;
 /// Maze walls: generation, blocking, Snark movement and hint reach.
 mod maze;
 
+/// Mixed boards: kinds per level, badges on cells.
+mod mixed;
+
+/// Snark abilities: each extra's moves, badges, recipes by level.
+mod abilities;
+
+/// The Reviver: when it comes, where it flies, what it restores.
+mod reviver;
+
+/// Difficulty: ability tables, the Reviver by difficulty, and hatching.
+mod difficulty;
+
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
 /// The game as designed.
@@ -30,12 +42,21 @@ fn cfg(mode: Mode, level: u32, seed: u64) -> GameConfig {
         grid_h: 5,
         tuning: Tuning::default(),
         hints: true,
+        difficulty: Challenge::Normal,
     }
 }
 
 /// A game past its level intro, with no Snark due for a long while.
 fn playing(mode: Mode, level: u32, seed: u64) -> Game {
-    let mut g = Game::new(cfg(mode, level, seed));
+    playing_on(Challenge::Normal, mode, level, seed)
+}
+
+/// [`playing`] on `difficulty`.
+fn playing_on(difficulty: Challenge, mode: Mode, level: u32, seed: u64) -> Game {
+    let mut g = Game::new(GameConfig {
+        difficulty,
+        ..cfg(mode, level, seed)
+    });
     g.handle(Action::Continue);
     assert_eq!(g.phase(), &Phase::Playing);
     g.spawn_secs = 1e9;
@@ -154,65 +175,6 @@ fn rule_ranges_per_level() {
     }
     assert_eq!(T.primes_max(1), 29);
     assert_eq!(T.primes_max(50), 150);
-}
-
-/// A Mixed board deals the kinds the tuning lists for its level, in that
-/// order, one rule each: two kinds at first, four from level 5. A single
-/// mode deals its one rule, with no badges.
-#[test]
-fn mixed_deals_the_kinds_its_level_lists() {
-    let mut rng = StdRng::seed_from_u64(3);
-    let kinds = |rules: &Rules| -> Vec<RuleKind> { rules.list().iter().map(Rule::kind).collect() };
-    use RuleKind::*;
-    for (level, want) in [
-        (1, vec![Multiples, Equals]),
-        (2, vec![Multiples, Equals]),
-        (3, vec![Multiples, Factors, Equals]),
-        (4, vec![Multiples, Factors, Equals]),
-        (5, vec![Multiples, Factors, Primes, Equals]),
-        (30, vec![Multiples, Factors, Primes, Equals]),
-    ] {
-        let rules = rules_for_level(Mode::Mixed, level, &T, &mut rng);
-        assert!(rules.badged(), "level {level}");
-        assert_eq!(kinds(&rules), want, "level {level}");
-        assert_eq!(T.mixed_kinds(level), want.as_slice(), "level {level}");
-    }
-    // Another tuning, another deal.
-    let mut t = Tuning::default();
-    t.mixed.stages[0].kinds = vec![Primes, Factors];
-    assert_eq!(t.validate(), Ok(()));
-    let rules = rules_for_level(Mode::Mixed, 1, &t, &mut rng);
-    assert_eq!(kinds(&rules), [Primes, Factors]);
-    for mode in [Mode::Multiples, Mode::Factors, Mode::Primes, Mode::Equals] {
-        let rules = rules_for_level(mode, 7, &T, &mut rng);
-        assert!(!rules.badged());
-        assert_eq!(kinds(&rules), [mode.kind().unwrap()]);
-    }
-}
-
-/// A badge has room for two digits, so Mixed draws FACTORS OF t from the
-/// targets up to `mixed.badge_max`: never 100, which Factors itself
-/// draws on its late levels.
-#[test]
-fn mixed_badges_keep_to_two_digits() {
-    let mut factors_100 = false;
-    for seed in 0..300 {
-        let mut rng = StdRng::seed_from_u64(seed);
-        for level in [10, 20, 30] {
-            let rules = rules_for_level(Mode::Mixed, level, &T, &mut rng);
-            for rule in rules.list() {
-                let n = match *rule {
-                    Rule::MultiplesOf(n) | Rule::FactorsOf(n) => n,
-                    Rule::Equals(t) => t as u32,
-                    Rule::Primes => continue,
-                };
-                assert!(n <= T.mixed.badge_max, "{rule:?} at level {level}");
-            }
-            factors_100 |=
-                rule_for_level(RuleKind::Factors, level, &T, &mut rng) == Rule::FactorsOf(100);
-        }
-    }
-    assert!(factors_100, "Factors alone still draws 100");
 }
 
 /// Tables whose multiples show by a digit pattern (2, 5, 10, 11) are
@@ -427,8 +389,12 @@ fn same_seed_same_game() {
             }
             trace.push(format!("{:?}{:?}", g.snarks(), g.warnings()));
         }
-        let labels: Vec<String> = g.board.slots().map(|(_, s)| s.cell.label.clone()).collect();
-        (*g.rule(), labels, trace)
+        let cells: Vec<(String, Option<Rule>)> = g
+            .board
+            .slots()
+            .map(|(_, s)| (s.cell.label.clone(), s.cell.badge))
+            .collect();
+        (g.rules().to_vec(), cells, trace)
     };
     assert_eq!(play(42), play(42));
     assert_ne!(play(42).1, play(43).1);
@@ -525,7 +491,10 @@ fn explanations_are_short() {
         }
     }
     for kind in SnarkKind::ALL {
-        assert!(rules::caught_text(kind).chars().count() <= 100);
+        for badge in std::iter::once(None).chain(Ability::ALL.map(Some)) {
+            let text = rules::caught_text(kind, badge);
+            assert!(text.chars().count() <= 100, "{text}");
+        }
     }
 }
 
@@ -606,127 +575,6 @@ fn wrong_eat_explains_and_costs_a_life() {
     assert_eq!(s.cell.badge, None, "one rule, no badges");
     g.handle(Action::Continue);
     assert_eq!(g.phase(), &Phase::Playing);
-}
-
-// ---- Mixed: a badge on every cell ----
-
-/// On a Mixed board each cell fits its own badge, of every kind: 21 is
-/// right on a ×7 cell and wrong on a ÷36 cell or a P cell, and 3×7 is
-/// right on a =21 cell. Eating counts each by its own rule, and the
-/// explanation names the eaten cell's own badge and rule.
-#[test]
-fn each_cell_fits_its_own_badge() {
-    let mut g = playing(Mode::Mixed, 5, 4);
-    let at = |x| Pos { x, y: 0 };
-    let three_sevens = Value::Expr(Expr::pair(3, Op::Mul, 7));
-    let cases = [
-        (Rule::MultiplesOf(7), Value::Num(21), true),
-        (Rule::FactorsOf(36), Value::Num(21), false),
-        (Rule::Primes, Value::Num(21), false),
-        (Rule::Equals(21), three_sevens, true),
-        (Rule::Primes, Value::Num(23), true),
-        (
-            Rule::Equals(20),
-            Value::Expr(Expr::pair(3, Op::Mul, 7)),
-            false,
-        ),
-    ];
-    for (x, (rule, value, right)) in cases.iter().enumerate() {
-        g.board
-            .set(at(x as i32), Slot::dealt(rule, value.clone(), true));
-        let cell = g.cell(at(x as i32)).unwrap();
-        assert_eq!(cell.correct, *right, "{rule:?} {value:?}");
-        assert_eq!(cell.badge, Some(*rule));
-    }
-    let explain = |g: &mut Game, x: i32| -> Option<String> {
-        put_nommer(g, at(x));
-        g.handle(Action::Eat);
-        let text = match g.phase() {
-            Phase::Explaining(text) => Some(text.clone()),
-            _ => None,
-        };
-        g.handle(Action::Continue);
-        text
-    };
-    assert_eq!(explain(&mut g, 0), None, "21 fits ×7");
-    assert_eq!(g.ghost(at(0)), Some("21"));
-    assert_eq!(
-        explain(&mut g, 1).as_deref(),
-        Some("÷36 badge: 21 is not a factor of 36: 36 ÷ 21 = 1 remainder 15.")
-    );
-    assert_eq!(
-        explain(&mut g, 2).as_deref(),
-        Some("P badge: 21 is not prime: 21 = 3×7.")
-    );
-    assert_eq!(explain(&mut g, 3), None, "3×7 fits =21");
-    assert_eq!(explain(&mut g, 4), None, "23 fits P");
-    assert_eq!(
-        explain(&mut g, 5).as_deref(),
-        Some("=20 badge: 3×7 = 21, not 20.")
-    );
-    assert_eq!(g.lives(), 0);
-}
-
-/// A Mixed board shares its cells out between its kinds as evenly as they
-/// divide, and each kind gets right answers (at least the minimum for its
-/// share of the board) and wrong ones, so every badge matters.
-#[test]
-fn mixed_boards_share_cells_between_kinds() {
-    for (w, h) in [(6, 5), (13, 9)] {
-        for level in 1..=14 {
-            for seed in 0..20 {
-                let mut rng = StdRng::seed_from_u64(seed * 31 + u64::from(level));
-                let rules = rules_for_level(Mode::Mixed, level, &T, &mut rng);
-                let board = Board::generate(&rules, level, w, h, &T, &mut rng);
-                let n = (w * h) as usize;
-                let k = rules.list().len();
-                for rule in rules.list() {
-                    let cells: Vec<&Slot> = board
-                        .slots()
-                        .map(|(_, s)| s)
-                        .filter(|s| s.rule == *rule)
-                        .collect();
-                    assert!(
-                        cells.len().abs_diff(n / k) <= 1,
-                        "{rule:?} L{level}: {}",
-                        cells.len()
-                    );
-                    let right = cells.iter().filter(|s| s.cell.correct).count();
-                    assert!(
-                        right >= T.min_correct(cells.len()),
-                        "{rule:?} L{level}: {right}"
-                    );
-                    assert!(right < cells.len(), "{rule:?} L{level}: no wrong cell");
-                }
-            }
-        }
-    }
-}
-
-/// A Scrambler rewrites a Mixed cell under the same badge.
-#[test]
-fn a_scrambler_keeps_the_badge() {
-    let mut g = playing(Mode::Mixed, 5, 19);
-    put_nommer(&mut g, Pos { x: 5, y: 4 });
-    let left = Pos { x: 0, y: 0 };
-    let rule = Rule::FactorsOf(36);
-    g.board
-        .set(left, Slot::dealt(&rule, Value::Num(1000), true));
-    let mut rng = StdRng::seed_from_u64(2);
-    g.snarks.push(Snark::enter(
-        SnarkKind::Scrambler,
-        left,
-        Dir::Up,
-        0.5,
-        &T,
-        &mut rng,
-    ));
-    run(&mut g, 0.55);
-    assert_ne!(g.snarks()[0].motion.to, left, "it has stepped on");
-    let new = g.board.get(left).unwrap();
-    assert_ne!(new.cell.label, "1000");
-    assert_eq!((new.rule, new.cell.badge), (rule, Some(rule)));
-    assert_eq!(new.cell.correct, rule.fits(&new.value));
 }
 
 #[test]
@@ -1789,25 +1637,7 @@ fn bot_move(g: &Game, bot: Bot) -> Option<Dir> {
 fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     for i in 0..ticks {
-        if i % pace == 0
-            && let Some(dir) = bot_move(g, bot)
-        {
-            g.handle(Action::Move(dir));
-        }
-        if i % pace == pace / 2 {
-            // Eat what fits, and one wrong value early on.
-            let here = g.nommer().to;
-            if g.cell(here).is_some_and(|c| c.correct) || i == 306 {
-                g.handle(Action::Eat);
-            }
-        }
-        if i == 700 || i == 760 {
-            g.handle(Action::TogglePause);
-        }
-        g.tick(FRAME);
-        if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
-            g.handle(Action::Continue);
-        }
+        scripted_frame(g, i, pace, bot);
         let labels: Vec<Option<String>> = grid_cells(g)
             .into_iter()
             .map(|p| {
@@ -1820,7 +1650,7 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
         let rules: Vec<String> = g.rules().iter().map(Rule::title).collect();
         let events = g.take_events();
         let line = format!(
-            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}\n",
+            "{i}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{events:?}{}{}\n",
             g.phase(),
             g.level(),
             g.score(),
@@ -1832,25 +1662,100 @@ fn state_digest(g: &mut Game, ticks: usize, pace: usize, bot: Bot) -> u64 {
             g.nommer_chomping(),
             g.snarks(),
             g.warnings(),
+            reviver_part(g),
+            hatch_part(g),
         );
         fnv1a(&mut hash, line.as_bytes());
     }
     hash
 }
 
+/// Frame `i` of [`state_digest`]'s script: the bot's move every `pace`
+/// frames, an eat of what fits half way between, one wrong eat early on,
+/// a pause, then the tick, and Continue past every box.
+fn scripted_frame(g: &mut Game, i: usize, pace: usize, bot: Bot) {
+    if i.is_multiple_of(pace)
+        && let Some(dir) = bot_move(g, bot)
+    {
+        g.handle(Action::Move(dir));
+    }
+    if i % pace == pace / 2 {
+        // Eat what fits, and one wrong value early on.
+        let here = g.nommer().to;
+        if g.cell(here).is_some_and(|c| c.correct) || i == 306 {
+            g.handle(Action::Eat);
+        }
+    }
+    if i == 700 || i == 760 {
+        g.handle(Action::TogglePause);
+    }
+    g.tick(FRAME);
+    if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
+        g.handle(Action::Continue);
+    }
+}
+
+/// The armed cells for a digest line, when there are any (Extra hard):
+/// nothing otherwise, so a game on Normal or Hard hashes as it did
+/// before hatching.
+fn hatch_part(g: &Game) -> String {
+    if g.hatches.is_empty() {
+        String::new()
+    } else {
+        format!("|{:?}", g.hatches)
+    }
+}
+
+/// The Reviver for a digest line, when one is flying (its position to
+/// three decimals, so the last bit of a platform's libm cannot move the
+/// digest): nothing at all
+/// otherwise, so a game that never meets one hashes as it did before
+/// there were Revivers.
+fn reviver_part(g: &Game) -> String {
+    g.reviver()
+        .map(|r| format!("|{:.3},{:.3}", r.x, r.y))
+        .unwrap_or_default()
+}
+
 /// The seeded games the digest plays: mode, start level, seed, frames
-/// per move and the scripted player.
-const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
-    (Mode::Mixed, 3, 2024, 12, Bot::Seek),
-    (Mode::Equals, 4, 99, 12, Bot::Seek),
-    (Mode::Multiples, 1, 7, 12, Bot::Seek),
-    (Mode::Primes, 5, 31, 50, Bot::Seek),
-    (Mode::Primes, 4, 5, 20, Bot::Dodge),
-    (Mode::Factors, 8, 11, 20, Bot::Dodge),
+/// per move, the scripted player and the difficulty.
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot, Challenge); 8] = [
+    (Mode::Mixed, 3, 2024, 12, Bot::Seek, Challenge::Normal),
+    (Mode::Equals, 4, 99, 12, Bot::Seek, Challenge::Normal),
+    (Mode::Multiples, 1, 7, 12, Bot::Seek, Challenge::Normal),
+    (Mode::Primes, 5, 31, 50, Bot::Seek, Challenge::Normal),
+    (Mode::Primes, 4, 5, 20, Bot::Dodge, Challenge::Normal),
+    (Mode::Factors, 8, 11, 20, Bot::Dodge, Challenge::Normal),
+    (Mode::Factors, 8, 11, 20, Bot::Dodge, Challenge::Hard),
+    (Mode::Multiples, 3, 5, 12, Bot::Seek, Challenge::ExtraHard),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. The Mixed game was
-/// recorded again when Mixed boards took a badge on every cell, three or
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. Two were recorded again
+/// when the difficulty setting came and the Reviver left Normal: the
+/// Equals game (levels 4 to 12) and the Factors level 8 game, the two
+/// Normal games that reach level 7, where the Reviver's clock used to
+/// draw from the Snark stream. With the Reviver tuned back onto Normal
+/// (`reviver.from_difficulty`) both came out as before, and so did the
+/// Factors game on Hard with Normal's ability table. That Hard game and
+/// the Extra hard Multiples game, whose wrong eat at frame 306 arms a
+/// cell that hatches, were added then; the digest line ends with the
+/// armed cells while there are any, and with nothing otherwise. Before
+/// that, three were recorded
+/// again when Snarks took extra abilities from level 6 and the Reviver
+/// came from level 7: the Equals game (levels 4 to 12) and the Factors
+/// game (level 8), which meet both, and the Primes level 5 game, which
+/// reaches level 6 and meets extras only. The digest line now ends with
+/// the Reviver while one flies, and with nothing otherwise. The games that
+/// stay below level 6 (Mixed from 3, Multiples from 1, Primes from 4)
+/// kept theirs, and with the ability table cut to its level-1 stage and
+/// the Reviver tuned past every level played all six came out as before.
+/// The Factors game was recorded again when the Reviver's position went
+/// into the line to three decimals instead of raw floats (libm may differ
+/// in the last bit); the other five did not move. The Hard Factors game
+/// was recorded again when the Reviver's position went to three decimals
+/// and a Jumper's leap began to catch the Nommer on the cell it jumps over;
+/// the Normal Factors game, with no Reviver, kept its digest.
+/// The Mixed game was recorded again when Mixed boards took a badge on every cell, three or
 /// four kinds of rule a board instead of one rule a level; its digest now
 /// also sees each cell's badge and every rule on the board. The five games
 /// of one mode kept theirs, and so did every board-blind digest, the Mixed
@@ -1863,21 +1768,24 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
 /// all six came out as before, so the walls alone moved them. Before that
 /// they were recorded when the problem builders took over board
 /// generation.
-const DIGESTS: [u64; 6] = [
+const DIGESTS: [u64; 8] = [
     0x24cc_8bd4_b46b_5917,
-    0x2482_289c_be0b_1519,
+    0xd921_8dc5_dab7_3170,
     0x3be2_a05f_0e16_f2c7,
-    0x6c7c_9129_3f2b_b64e,
+    0x090a_9451_d487_38c9,
     0xe6e2_8357_2455_a7f9,
-    0xe4f1_6bd1_fe59_6c86,
+    0xcc87_f2d8_f19a_1684,
+    0xf7e7_af93_e93b_0826,
+    0x12f4_72ac_990c_fdbc,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
     DIGEST_GAMES
         .into_iter()
-        .map(|(mode, level, seed, pace, bot)| {
+        .map(|(mode, level, seed, pace, bot, difficulty)| {
             let mut g = Game::new(GameConfig {
                 hints,
+                difficulty,
                 ..cfg(mode, level, seed)
             });
             state_digest(&mut g, 3600, pace, bot)
@@ -1926,7 +1834,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
         }
         let events = g.take_events();
         let line = format!(
-            "{i}|{:?}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{events:?}\n",
+            "{i}|{:?}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{events:?}{}\n",
             g.phase(),
             g.level(),
             g.score(),
@@ -1935,6 +1843,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
             g.nommer_chomping(),
             g.snarks(),
             g.warnings(),
+            reviver_part(g),
         );
         fnv1a(&mut hash, line.as_bytes());
     }
@@ -1951,16 +1860,26 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
     (Mode::Mixed, 5, 2024),
 ];
 
-/// Digests of [`BLIND_GAMES`], recorded when maze walls arrived: walls
+/// Digests of [`BLIND_GAMES`], all on Normal. The Factors level 8 game
+/// was recorded again when the Reviver left Normal; it came out as
+/// before with the Reviver tuned back onto Normal. The Equals level 6
+/// game never reaches level 7 and kept its digest. The blind player never
+/// eats, so it never arms a cell to hatch. Before that, the Factors level
+/// 8 game and the Equals
+/// level 6 game were recorded again when Snarks took extra abilities from
+/// level 6 and the Reviver came from level 7 (the Equals game meets the
+/// extras only); the three that stay below level 6 kept theirs, and with
+/// both tuned away all five came out as before. Before that they were
+/// recorded when maze walls arrived: walls
 /// change where the Nommer and the Snarks can go, so all five games, each
 /// past level 1, moved; with the walls tuned away all five came out as
 /// before. Before that they were recorded when boards moved to a random
 /// stream of their own.
 const BLIND_DIGESTS: [u64; 5] = [
     0x12ed_1c13_8bff_5da2,
-    0xbe8c_9b78_c00c_5f06,
+    0x8a4f_3265_f429_3171,
     0x9ef2_f28b_d4f1_d3a2,
-    0x5a38_5ef3_e320_83d2,
+    0x284e_7473_a591_02f8,
     0x7c31_4c1d_92d7_b2c4,
 ];
 

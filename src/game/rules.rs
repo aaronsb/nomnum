@@ -7,7 +7,7 @@ use nomnum_tuning::{RuleKind, Tuning};
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt};
 
-use super::{Mode, Rule, SnarkKind};
+use super::{Ability, Mode, Rule, SnarkKind, badge_glyph};
 
 /// What a board deals: one rule for every cell, or on a Mixed board a
 /// badge on each cell with the rule that cell must fit, one rule for each
@@ -47,6 +47,44 @@ pub(crate) fn rules_for_level(mode: Mode, level: u32, tuning: &Tuning, rng: &mut
                 .collect(),
         ),
     }
+}
+
+/// The rules for `level` of `mode`, avoiding the rules of the level before
+/// (`prev`) when there is a choice, with a few redraws at most. A single
+/// mode redraws its rule while it repeats. A Mixed board redraws each kind
+/// on its own while that kind keeps the rule it had, so no badge's number
+/// comes round again just because another kind's changed; PRIMES has no
+/// number to change and is left as it is.
+pub(crate) fn rules_after(
+    prev: &Rules,
+    mode: Mode,
+    level: u32,
+    tuning: &Tuning,
+    rng: &mut StdRng,
+) -> Rules {
+    let mut next = rules_for_level(mode, level, tuning, rng);
+    match (&mut next, mode.kind()) {
+        (Rules::Badges(rules), None) => {
+            let kinds = tuning.mixed_kinds(level.max(1));
+            for (rule, &kind) in rules.iter_mut().zip(kinds) {
+                for _ in 0..4 {
+                    if *rule == Rule::Primes || !prev.list().contains(rule) {
+                        break;
+                    }
+                    *rule = rule_up_to(kind, level, tuning.mixed.badge_max, tuning, rng);
+                }
+            }
+        }
+        _ => {
+            for _ in 0..4 {
+                if next != *prev {
+                    break;
+                }
+                next = rules_for_level(mode, level, tuning, rng);
+            }
+        }
+    }
+    next
 }
 
 /// A rule of `kind` for `level` (1-based). The table in MULTIPLES OF n
@@ -96,8 +134,19 @@ pub(crate) fn wrong_text(rule: &Rule, value: &Value, badged: bool) -> String {
     }
 }
 
-/// What the box says after a Snark catches the Nommer.
-pub(crate) fn caught_text(kind: SnarkKind) -> String {
+/// What the box says after a Snark of `kind` catches the Nommer: its
+/// kind's way, or with an extra, the one its `badge` shows.
+pub(crate) fn caught_text(kind: SnarkKind, badge: Option<Ability>) -> String {
+    if let Some(ability) = badge {
+        let why = match ability {
+            Ability::Jumper => "crouch, then leap two cells, even over a wall.",
+            Ability::Chaser => "often chase you, round the walls.",
+            Ability::Scrambling => "change the numbers they walk over.",
+            Ability::Wanderer => "wander off their usual path.",
+        };
+        let g = badge_glyph(ability);
+        return format!("A {kind:?} with {g} got you! Snarks with {g} {why}");
+    }
     match kind {
         SnarkKind::Drifter => "A Drifter got you! Drifters go straight and turn right at walls.",
         SnarkKind::Hopper => {

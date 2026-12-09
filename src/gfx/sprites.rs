@@ -256,6 +256,68 @@ const SNARK_ART: [[[&str; SPRITE_H]; 2]; 4] = [
     ],
 ];
 
+/// Each Snark crouching, the beat before a Jumper's leap: lower by two
+/// rows, squat and wide, feet splayed. Drawn while it stands still.
+#[rustfmt::skip]
+const CROUCH_ART: [[&str; SPRITE_H]; 4] = [
+    [ // Drifter: eye half shut, spikes flat
+        r"............",
+        r"............",
+        r".###wwww###.",
+        r"####wkkw####",
+        r"####wwww####",
+        r"############",
+        r".##########.",
+        r"#.#......#.#",
+    ],
+    [ // Hopper: ears folded back, feet wide
+        r"............",
+        r"............",
+        r"##ww####ww##",
+        r"#.kw####wk.#",
+        r".#ww####ww#.",
+        r"############",
+        r"############",
+        r"###......###",
+    ],
+    [ // Stalker: body down between its knees
+        r"............",
+        r"............",
+        r"#...####...#",
+        r"##.##rr##.##",
+        r"############",
+        r"############",
+        r".#.######.#.",
+        r"#.#......#.#",
+    ],
+    [ // Scrambler: eyes pulled in, pincers down
+        r"............",
+        r"............",
+        r"..ww....ww..",
+        r"#.ww....ww.#",
+        r"############",
+        r"############",
+        r".##########.",
+        r"#.#.#..#.#.#",
+    ],
+];
+
+/// The Reviver: a little ghost with hollow eyes. Only its shape counts:
+/// it is drawn by inverting what lies under it (see [`super::palette::INVERT`]),
+/// so its eyes and the gaps in its hem show the board as it is. The eyes
+/// are each a whole terminal column wide, so the packer keeps them.
+#[rustfmt::skip]
+const REVIVER_ART: [&str; SPRITE_H] = [
+    r"...######...",
+    r".##########.",
+    r"##..####..##",
+    r"##..####..##",
+    r"##..####..##",
+    r"############",
+    r"############",
+    r"#.##.##.##.#",
+];
+
 pub const SNARK_KINDS: [SnarkKind; 4] = [
     SnarkKind::Drifter,
     SnarkKind::Hopper,
@@ -362,9 +424,25 @@ pub fn nommer_legs(frame: u8) -> &'static Sprite {
     &LEGS[(frame & 1) as usize]
 }
 
+static CROUCHES: LazyLock<[Sprite; 4]> = LazyLock::new(|| {
+    std::array::from_fn(|k| Sprite::parse(&CROUCH_ART[k], snark_color(SNARK_KINDS[k])))
+});
+
+static REVIVER: LazyLock<Sprite> = LazyLock::new(|| Sprite::parse(&REVIVER_ART, idx::WHITE));
+
 /// A Snark's walk frame; `frame` is 0 or 1 (odd values read as 1).
 pub fn snark(kind: SnarkKind, frame: u8) -> &'static Sprite {
     &SNARKS[kind_index(kind)][(frame & 1) as usize]
+}
+
+/// A Snark crouching before a leap.
+pub fn snark_crouch(kind: SnarkKind) -> &'static Sprite {
+    &CROUCHES[kind_index(kind)]
+}
+
+/// The Reviver's shape: every pixel that is not transparent inverts.
+pub fn reviver() -> &'static Sprite {
+    &REVIVER
 }
 
 #[cfg(test)]
@@ -389,8 +467,24 @@ mod tests {
             for frame in 0..2 {
                 v.push((format!("{kind:?} {frame}"), snark(kind, frame)));
             }
+            v.push((format!("{kind:?} crouching"), snark_crouch(kind)));
         }
         v
+    }
+
+    /// A crouch is its own frame, lower than either walk frame: its top
+    /// two rows are empty, and it carries no smoothing marks.
+    #[test]
+    fn crouches_sit_low() {
+        for kind in SNARK_KINDS {
+            let c = snark_crouch(kind);
+            assert!(c.px[..2 * SPRITE_W].iter().all(|p| *p == TRANSPARENT));
+            assert!(c.marks.iter().all(|m| *m == 0), "{kind:?}");
+            for frame in 0..2 {
+                assert_ne!(c, snark(kind, frame), "{kind:?}");
+            }
+        }
+        assert_eq!((reviver().w, reviver().h), (SPRITE_W, SPRITE_H));
     }
 
     #[test]

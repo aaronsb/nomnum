@@ -712,4 +712,4 @@ impl Widget for BorderWidget {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

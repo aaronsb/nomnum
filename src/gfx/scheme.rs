@@ -228,7 +228,7 @@ mod tests {
     use crate::gfx::badge;
     use crate::gfx::palette::{ColorDepth, Palette, Theme, luma, xterm_rgb};
     use crate::gfx::scene::{
-        BOARD, GHOST, GRID_LINE, LABEL, LABEL_MARKED, MARK_GUESS, MARK_PROVEN, WALL,
+        BOARD, GHOST, GRID_LINE, LABEL, LABEL_HATCHING, LABEL_MARKED, MARK_GUESS, MARK_PROVEN, WALL,
     };
     use crate::gfx::sprites::{NOMMER_COLOR, snark_color};
     use ratatui::style::Color;
@@ -385,6 +385,8 @@ mod tests {
                 LABEL_MARKED,
                 limits.marked_label,
             ),
+            // Bold, and only for a flash: held to the badges' rule.
+            ("hatching labels".to_string(), LABEL_HATCHING, limits.badge),
         ];
         let badges = badge_inks().into_iter().map(|(n, i)| (n, i, limits.badge));
         for (name, i, min) in texts.into_iter().chain(badges) {

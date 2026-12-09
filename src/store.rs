@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::game::Mode;
+use crate::game::{Challenge, Mode};
 use crate::gfx::{BoardSize, ColorDepth, Theme};
 
 /// The `color` setting.
@@ -71,6 +71,8 @@ pub struct Config {
     pub hints: bool,
     /// Normal (6×5) or Large (fills the window). Read when a game starts.
     pub board: BoardSize,
+    /// Normal, Hard or Extra hard. Read when a game starts.
+    pub difficulty: Challenge,
 }
 
 impl Default for Config {
@@ -86,6 +88,7 @@ impl Default for Config {
             smooth: true,
             hints: true,
             board: BoardSize::Normal,
+            difficulty: Challenge::Normal,
         }
     }
 }
@@ -135,6 +138,12 @@ impl Config {
         if let Some(v) = table.get("board").and_then(|v| v.clone().try_into().ok()) {
             cfg.board = v;
         }
+        if let Some(v) = table
+            .get("difficulty")
+            .and_then(|v| v.clone().try_into().ok())
+        {
+            cfg.difficulty = v;
+        }
         cfg
     }
 }
@@ -147,6 +156,24 @@ pub struct ScoreEntry {
     pub level: u32,
     /// YYYY-MM-DD.
     pub date: String,
+    /// The difficulty it was played on. A line saved before there was a
+    /// setting, or with one this version does not know, reads as Normal.
+    #[serde(default, deserialize_with = "lenient_difficulty")]
+    pub difficulty: Challenge,
+}
+
+/// A score line's difficulty, or Normal for anything else in its place.
+fn lenient_difficulty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Challenge, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lenient {
+        Known(Challenge),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Lenient::deserialize(d)? {
+        Lenient::Known(c) => c,
+        Lenient::Other(_) => Challenge::Normal,
+    })
 }
 
 pub const MAX_SCORES: usize = 10;
@@ -350,6 +377,7 @@ mod tests {
             score,
             level: 1,
             date: "2026-12-08".into(),
+            difficulty: Challenge::Normal,
         }
     }
 
@@ -377,6 +405,7 @@ mod tests {
             smooth: false,
             hints: false,
             board: BoardSize::Large,
+            difficulty: Challenge::ExtraHard,
         };
         store.save_config(&cfg).unwrap();
         assert_eq!(store.load_config(), cfg);
@@ -385,6 +414,7 @@ mod tests {
         assert!(text.contains("theme = \"green\""), "{text}");
         assert!(text.contains("hints = false"), "{text}");
         assert!(text.contains("board = \"large\""), "{text}");
+        assert!(text.contains("difficulty = \"extra_hard\""), "{text}");
         assert!(!dir.join("config/config.toml.tmp").exists());
 
         let silent = Config {
@@ -436,6 +466,37 @@ mod tests {
         assert_eq!(old.board, BoardSize::Normal);
     }
 
+    /// Each difficulty reads back as saved; a config from before the
+    /// setting, or with a value this version does not know, plays Normal.
+    #[test]
+    fn difficulty_round_trips_and_falls_back_to_normal() {
+        for d in Challenge::ALL {
+            let text = toml::to_string(&Config {
+                difficulty: d,
+                ..Config::default()
+            })
+            .unwrap();
+            assert!(
+                text.contains(&format!("difficulty = \"{}\"", d.key())),
+                "{text}"
+            );
+            assert_eq!(Config::parse(&text).difficulty, d);
+        }
+        assert_eq!(
+            Config::parse("difficulty = \"hard\"").difficulty,
+            Challenge::Hard
+        );
+        for old in [
+            "theme = \"green\"\n",
+            "difficulty = \"brutal\"\n",
+            "difficulty = 3\n",
+            "difficulty = \"Hard\"\n",
+        ] {
+            assert_eq!(Config::parse(old).difficulty, Challenge::Normal, "{old}");
+        }
+        assert_eq!(Config::default().difficulty, Challenge::Normal);
+    }
+
     #[test]
     fn scores_round_trip() {
         let dir = temp_dir("scores");
@@ -452,6 +513,61 @@ mod tests {
         let text = fs::read_to_string(dir.join("data/scores.json")).unwrap();
         assert!(text.contains("\"primes\""), "{text}");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A score keeps the difficulty it was played on; one from a file
+    /// written before scores had it, or with one unknown here, is Normal,
+    /// and the rest of its table still loads.
+    #[test]
+    fn scores_carry_their_difficulty() {
+        let mut scores = Scores::default();
+        for (name, score, difficulty) in [
+            ("Hu", 500, Challenge::Hard),
+            ("Ex", 400, Challenge::ExtraHard),
+            ("No", 300, Challenge::Normal),
+        ] {
+            let e = ScoreEntry {
+                difficulty,
+                ..entry(name, score)
+            };
+            scores.insert(Mode::Factors, e);
+        }
+        let text = scores.to_json();
+        assert!(text.contains("\"difficulty\": \"extra_hard\""), "{text}");
+        let back = Scores::parse(&text);
+        assert_eq!(back, scores);
+        let got: Vec<Challenge> = back
+            .top(Mode::Factors)
+            .iter()
+            .map(|e| e.difficulty)
+            .collect();
+        assert_eq!(
+            got,
+            [Challenge::Hard, Challenge::ExtraHard, Challenge::Normal]
+        );
+
+        let old = Scores::parse(
+            r#"{"equals": [
+                {"name":"Old","score":90,"level":3,"date":"2026-01-02"},
+                {"name":"Odd","score":80,"level":2,"date":"2026-01-03","difficulty":"nightmare"},
+                {"name":"Num","score":70,"level":2,"date":"2026-01-04","difficulty":7},
+                {"name":"Hrd","score":60,"level":2,"date":"2026-01-05","difficulty":"hard"}
+            ]}"#,
+        );
+        let got: Vec<(&str, Challenge)> = old
+            .top(Mode::Equals)
+            .iter()
+            .map(|e| (e.name.as_str(), e.difficulty))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Old", Challenge::Normal),
+                ("Odd", Challenge::Normal),
+                ("Num", Challenge::Normal),
+                ("Hrd", Challenge::Hard),
+            ]
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! High scores, one table per mode.
+//! High scores, one table per mode, each line with the difficulty it was
+//! played on.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -39,8 +40,8 @@ pub fn render(
     let mut lines = vec![
         Line::styled(
             format!(
-                "{:>3}  {:<12}  {:>8}  {:>5}  {:<10}",
-                "", "Name", "Score", "Level", "Date"
+                "{:>3}  {:<12}  {:>8}  {:>5}  {:<10}  {:<10}",
+                "", "Name", "Score", "Level", "Difficulty", "Date"
             ),
             st.dim,
         ),
@@ -58,17 +59,18 @@ pub fn render(
         let name: String = e.name.chars().take(12).collect();
         lines.push(Line::styled(
             format!(
-                "{:>2}.  {:<12}  {:>8}  {:>5}  {:<10}",
+                "{:>2}.  {:<12}  {:>8}  {:>5}  {:<10}  {:<10}",
                 i + 1,
                 name,
                 e.score,
                 e.level,
+                e.difficulty.name(),
                 e.date
             ),
             style,
         ));
     }
-    let body = centered(area, 48, lines.len() as u16);
+    let body = centered(area, 60, lines.len() as u16);
     let body = Rect {
         y: area.y + 5,
         ..body
@@ -83,6 +85,7 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::Challenge;
     use crate::gfx::Theme;
     use crate::ui::snapshot::{assert_snapshot, render as draw};
 
@@ -95,12 +98,14 @@ mod tests {
                 score: 1250,
                 level: 6,
                 date: "2026-12-01".into(),
+                difficulty: Challenge::ExtraHard,
             },
             ScoreEntry {
                 name: "Sam".into(),
                 score: 340,
                 level: 2,
                 date: "2026-12-08".into(),
+                difficulty: Challenge::Normal,
             },
         ];
         let text = draw(80, 24, |area, buf| {
@@ -108,6 +113,11 @@ mod tests {
         });
         assert!(text.contains("1.  Robin"), "{text}");
         assert!(text.contains("2.  Sam"), "{text}");
+        // Each line says the difficulty it was played on.
+        assert!(text.contains("Difficulty"), "{text}");
+        let line = |name: &str| text.lines().find(|l| l.contains(name)).unwrap().to_string();
+        assert!(line("Robin").contains("Extra hard"), "{text}");
+        assert!(line("Sam").contains("Normal"), "{text}");
         assert_snapshot("scores", &text);
     }
 
