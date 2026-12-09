@@ -272,6 +272,118 @@ fn seeded_run_is_deterministic() {
     assert_ne!(a, run(6));
 }
 
+/// The tune each level of a game opens on: start every seed in turn,
+/// each a little later than the last into the level before.
+fn openings(m: &mut Music, seeds: &[u64]) -> Vec<Now> {
+    let mut out = vec![];
+    for (i, &seed) in seeds.iter().enumerate() {
+        m.command(MusicCmd::Play(Track::Play(seed)));
+        // A tune playing switches at its next bar line.
+        for _ in 0..FAST_RATE * 3 {
+            m.next_sample();
+        }
+        out.push(m.now());
+        for _ in 0..FAST_RATE * (5 + 7 * i as u32) {
+            m.next_sample();
+        }
+    }
+    out
+}
+
+#[test]
+fn every_game_with_the_same_seeds_opens_the_same_way() {
+    let seeds = [10, 11, 12];
+    let mut m = Music::new(FAST_RATE);
+    m.command(MusicCmd::Play(Track::Title));
+    let first = openings(&mut m, &seeds);
+    assert!(first.iter().all(|n| matches!(n, Now::Tune(_))), "{first:?}");
+    // Back to the title and a second game.
+    m.command(MusicCmd::Play(Track::Title));
+    for _ in 0..FAST_RATE * 3 {
+        m.next_sample();
+    }
+    assert_eq!(m.now(), Now::Title);
+    assert_eq!(openings(&mut m, &seeds), first);
+    // The same after a stop.
+    m.command(MusicCmd::Stop);
+    assert_eq!(openings(&mut m, &seeds), first);
+}
+
+#[test]
+fn a_request_in_the_last_bar_does_not_wait_out_the_ambience() {
+    for seed in [1, 2, 3] {
+        let mut first = Plan::fresh(seed);
+        let Some(Section::Tune { tune, passes }) = first.next() else {
+            panic!("a level starts with a tune");
+        };
+        let Some(Section::Tune { tune: next, .. }) = Plan::new(seed + 100, first.recent()).next()
+        else {
+            panic!("a level starts with a tune");
+        };
+        let l = POOL[tune];
+        let end = passes as f32 * pass_secs(l);
+        let bar = 240.0 / l.bpm;
+        let mut m = Music::new(FAST_RATE);
+        m.command(MusicCmd::Play(Track::Play(seed)));
+        for _ in 0..((end - bar / 2.0) * FAST_RATE as f32) as usize {
+            m.next_sample();
+        }
+        assert_eq!(m.now(), Now::Tune(tune), "seed {seed}");
+        m.command(MusicCmd::Play(Track::Play(seed + 100)));
+        for _ in 0..((bar * 0.75) * FAST_RATE as f32) as usize {
+            m.next_sample();
+        }
+        assert_eq!(m.now(), Now::Tune(next), "seed {seed}");
+    }
+}
+
+/// The largest jump between neighbouring samples across a hold and a
+/// resume of a level, taken at its loudest sample around 3 s, against
+/// the steepest the notes make themselves.
+fn hold_jumps(hold: MusicCmd, release: MusicCmd) -> (f32, f32, f32) {
+    let rate = RENDER_RATE as usize;
+    let level = MusicCmd::Play(Track::Play(1));
+    let mut probe = Music::new(RENDER_RATE);
+    probe.command(level);
+    let playing: Vec<f32> = (0..rate * 4).map(|_| probe.next_sample()).collect();
+    let at = (rate * 3..rate * 4)
+        .max_by(|&i, &j| playing[i].abs().total_cmp(&playing[j].abs()))
+        .unwrap();
+    assert!(playing[at].abs() > 0.2, "not mid-note: {}", playing[at]);
+    let normal = max_jump(&playing[rate..at + 1]);
+
+    let mut m = Music::new(RENDER_RATE);
+    m.command(level);
+    for _ in 0..=at {
+        m.next_sample();
+    }
+    m.command(hold);
+    let mut stop = vec![playing[at]];
+    stop.extend((0..rate / 20).map(|_| m.next_sample()));
+    assert!(stop[ramp_len(RENDER_RATE) + 1..].iter().all(|&x| x == 0.0));
+    m.command(release);
+    let mut resume = vec![*stop.last().unwrap()];
+    resume.extend((0..rate / 20).map(|_| m.next_sample()));
+    // Back at the held note.
+    assert_eq!(resume[rate / 40], playing[at + rate / 40]);
+    (max_jump(&stop), max_jump(&resume), normal)
+}
+
+#[test]
+fn a_hold_fades_the_music_without_a_click() {
+    for (hold, release) in [
+        (MusicCmd::Pause(true), MusicCmd::Pause(false)),
+        (MusicCmd::Reflect(true), MusicCmd::Reflect(false)),
+    ] {
+        let (stop, resume, normal) = hold_jumps(hold, release);
+        assert!(stop <= normal * 1.05, "{hold:?}: jump {stop} vs {normal}");
+        assert!(
+            resume <= normal * 1.05,
+            "{release:?}: jump {resume} vs {normal}"
+        );
+    }
+}
+
 #[test]
 fn a_level_starts_with_a_tune() {
     let mut m = Music::new(FAST_RATE);
@@ -293,9 +405,16 @@ fn a_level_starts_with_a_tune() {
     assert_eq!(m.now(), before);
 }
 
+/// Samples in the hold and resume ramp at `rate`, with one to spare.
+fn ramp_len(rate: u32) -> usize {
+    (music::HOLD_RAMP * rate as f32).ceil() as usize + 1
+}
+
 /// Pause a copy of the music at `at` samples for a while; once resumed
-/// it must sound exactly like the copy that never paused.
+/// and ramped back in it must sound exactly like the copy that never
+/// paused.
 fn pause_matches(cmd: MusicCmd, at: usize) -> Now {
+    let ramp = ramp_len(FAST_RATE);
     let mut a = Music::new(FAST_RATE);
     let mut b = Music::new(FAST_RATE);
     a.command(cmd);
@@ -306,12 +425,13 @@ fn pause_matches(cmd: MusicCmd, at: usize) -> Now {
     }
     let now = a.now();
     b.command(MusicCmd::Pause(true));
-    assert!((0..FAST_RATE * 5).all(|_| b.next_sample() == 0.0));
+    let held: Vec<f32> = (0..FAST_RATE * 5).map(|_| b.next_sample()).collect();
+    assert!(held[ramp..].iter().all(|&x| x == 0.0));
     assert_eq!(b.now(), now);
     b.command(MusicCmd::Pause(false));
     let rest_a: Vec<f32> = (0..FAST_RATE * 60).map(|_| a.next_sample()).collect();
     let rest_b: Vec<f32> = (0..FAST_RATE * 60).map(|_| b.next_sample()).collect();
-    assert_eq!(rest_a, rest_b, "{cmd:?} at {at}");
+    assert_eq!(rest_a[ramp..], rest_b[ramp..], "{cmd:?} at {at}");
     now
 }
 
@@ -521,15 +641,25 @@ fn reflect_is_soft_like_the_ambience() {
 
 #[test]
 fn hurry_does_not_touch_the_cue_and_the_music_mute_does() {
+    // A level plays past its first beats, so Hurry has latched, then the
+    // box comes up. The director is held, so once its fade-out is over
+    // the output is the cue alone.
+    let ramp = ramp_len(FAST_RATE);
     let run = |hurry: bool| {
         let mut m = Music::new(FAST_RATE);
         m.command(MusicCmd::Hurry(hurry));
+        m.command(MusicCmd::Play(Track::Play(1)));
+        let level: Vec<f32> = (0..FAST_RATE).map(|_| m.next_sample()).collect();
         m.command(MusicCmd::Reflect(true));
-        (0..FAST_RATE * 20)
-            .map(|_| m.next_sample())
-            .collect::<Vec<_>>()
+        let cue: Vec<f32> = (0..FAST_RATE * 20).map(|_| m.next_sample()).collect();
+        assert!(m.reflecting());
+        (level, cue[ramp..].to_vec())
     };
-    assert_eq!(run(false), run(true));
+    let (calm, calm_cue) = run(false);
+    let (hurry, hurry_cue) = run(true);
+    assert_ne!(calm, hurry, "Hurry never reached the director");
+    assert!(calm_cue.iter().any(|&x| x != 0.0));
+    assert_eq!(calm_cue, hurry_cue);
     for (music_muted, muted) in [(true, false), (false, true)] {
         let mut s = synth::Synth::new(FAST_RATE);
         s.music_muted = music_muted;

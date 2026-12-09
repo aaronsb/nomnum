@@ -3,8 +3,9 @@
 //! A level alternates a tune, played once or twice through, with a quiet
 //! ambient stretch, then a different tune, and so on. Every choice comes
 //! from a seeded generator, so a seed always gives the same level of
-//! music. The plan is plain data with no allocation; `music` steps
-//! through it inside the audio callback.
+//! music, given the same last tunes to avoid. The plan is plain data
+//! with no allocation; `music` steps through it inside the audio
+//! callback.
 
 use super::tunes::POOL;
 

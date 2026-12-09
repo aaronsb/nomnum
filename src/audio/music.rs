@@ -16,6 +16,9 @@ use super::tunes::{Loop, POOL, TITLE};
 pub const HURRY_SPEEDUP: f32 = 1.2;
 /// Music level relative to the effects.
 pub const MUSIC_GAIN: f32 = 0.5;
+/// Held or resumed, the director's sound fades out or in over this long,
+/// so a note cut off mid-way does not click.
+pub const HOLD_RAMP: f32 = 0.002;
 
 /// Commands from the game thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,6 +162,13 @@ pub struct Music {
     amb_rng: Rng,
     pub amb: Ambience,
     voices: [MVoice; 4],
+    /// The director's level: 0 while held, ramping back to 1 on resume.
+    gain: f32,
+    /// A copy of the notes sounding when the director was held, played
+    /// out under a falling gain while the director itself stays frozen.
+    fade: [MVoice; 4],
+    /// The fading copy's level, falling to 0.
+    fade_gain: f32,
     reflect: Reflect,
     /// Whether an effect is sounding; the reflect cue waits for quiet.
     pub effects_busy: bool,
@@ -184,6 +194,9 @@ impl Music {
             amb_rng: Rng::new(0),
             amb: Ambience::IDLE,
             voices: [MVoice::IDLE; 4],
+            gain: 1.0,
+            fade: [MVoice::IDLE; 4],
+            fade_gain: 0.0,
             reflect: Reflect::new(sample_rate as f32),
             effects_busy: false,
         }
@@ -198,6 +211,10 @@ impl Music {
                 self.pending = None;
                 self.ambient = false;
                 self.voices = [MVoice::IDLE; 4];
+                self.gain = 1.0;
+                self.fade_gain = 0.0;
+                // The next game starts with no tunes remembered.
+                self.plan = Plan::fresh(0);
                 self.reflect.set(false);
             }
             MusicCmd::Hurry(h) => self.pending_hurry = h,
@@ -246,11 +263,16 @@ impl Music {
         self.pending = None;
         self.ambient = false;
         match src {
-            Source::Title => self.start_tune(&TITLE, None, 0),
+            Source::Title => {
+                // A new game starts with no tunes remembered, so the same
+                // seeds open on the same tunes every game.
+                self.plan = Plan::fresh(0);
+                self.start_tune(&TITLE, None, 0);
+            }
             Source::Loop(n) => self.start_tune(POOL[n], Some(n), 0),
             Source::Level(seed) => {
                 // Carry the last tunes over so a level does not open
-                // with the one the last level was playing.
+                // with one the last level played.
                 self.plan = Plan::new(seed, self.plan.recent());
                 self.amb_rng = Rng::new(seed ^ AMBIENCE_STREAM);
                 self.advance();
@@ -377,13 +399,17 @@ impl Music {
     }
 
     /// Step the tune by one sample. Once a level's tune has played its
-    /// passes, the director moves on to the ambience instead.
+    /// passes, the director moves on to the ambience instead, unless a
+    /// request is waiting: that starts at the bar line just reached.
     fn tune_sample(&mut self) {
         if self.countdown <= 0.0 {
             if self.step >= self.tune.bars * 16 {
                 self.step = 0;
                 self.passes += 1;
-                if self.passes_wanted > 0 && self.passes >= self.passes_wanted {
+                if self.pending.is_none()
+                    && self.passes_wanted > 0
+                    && self.passes >= self.passes_wanted
+                {
                     self.advance();
                     return;
                 }
@@ -403,9 +429,38 @@ impl Music {
         self.countdown -= 1.0;
     }
 
+    /// Gain change per sample in a hold or resume ramp.
+    fn ramp_step(&self) -> f32 {
+        1.0 / (HOLD_RAMP * self.sr).max(1.0)
+    }
+
+    /// One sample of the notes fading out after a hold.
+    fn fade_sample(&mut self) -> f32 {
+        let g = self.fade_gain;
+        let mut sum = 0.0;
+        for v in &mut self.fade {
+            sum += v.next(self.sr);
+        }
+        self.fade_gain = (g - self.ramp_step()).max(0.0);
+        sum * g
+    }
+
     pub fn next_sample(&mut self) -> f32 {
         let cue = self.reflect.next(self.effects_busy);
-        if self.source.is_none() || self.held() {
+        if self.source.is_none() {
+            return cue;
+        }
+        if self.held() {
+            if self.gain > 0.0 {
+                // Fade out a copy of what is sounding; the director
+                // itself stays exactly where it is.
+                self.fade = self.voices;
+                self.fade_gain = self.gain;
+                self.gain = 0.0;
+            }
+            if self.fade_gain > 0.0 {
+                return self.fade_sample() + cue;
+            }
             return cue;
         }
         if !self.ambient {
@@ -425,6 +480,15 @@ impl Music {
         let mut sum = 0.0;
         for v in &mut self.voices {
             sum += v.next(self.sr);
+        }
+        // Ramp back in after a hold. Skipped at full level, so the tunes
+        // render bit for bit as before.
+        if self.gain < 1.0 {
+            self.gain = (self.gain + self.ramp_step()).min(1.0);
+            sum *= self.gain;
+        }
+        if self.fade_gain > 0.0 {
+            sum += self.fade_sample();
         }
         // Left out when off, so the tunes render bit for bit as before.
         if !self.reflect.off() {
