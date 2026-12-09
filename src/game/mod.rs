@@ -382,11 +382,6 @@ impl Game {
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
-    /// The level's rule; on a Mixed board, the first of its badges'
-    /// rules (see [`Game::rules`]).
-    pub fn rule(&self) -> &Rule {
-        &self.rules.list()[0]
-    }
     /// Every rule on the board, in the order the rule line lists them: the
     /// one rule of a single mode, or each badge kind of a Mixed board.
     pub fn rules(&self) -> &[Rule] {
@@ -506,14 +501,13 @@ impl Game {
     fn next_level(&mut self) {
         self.level += 1;
         let tuning = &self.cfg.tuning;
-        let mut next = rules::rules_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
-        // Avoid the same rules twice running when there is a choice.
-        for _ in 0..4 {
-            if next != self.rules {
-                break;
-            }
-            next = rules::rules_for_level(self.cfg.mode, self.level, tuning, &mut self.boards);
-        }
+        let next = rules::rules_after(
+            &self.rules,
+            self.cfg.mode,
+            self.level,
+            tuning,
+            &mut self.boards,
+        );
         let (w, h) = (self.board.w, self.board.h);
         self.board = Board::generate(&next, self.level, w, h, tuning, &mut self.boards);
         self.board.walls = deal_walls(&self.board, self.level, tuning, &mut self.walls);

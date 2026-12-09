@@ -49,6 +49,44 @@ pub(crate) fn rules_for_level(mode: Mode, level: u32, tuning: &Tuning, rng: &mut
     }
 }
 
+/// The rules for `level` of `mode`, avoiding the rules of the level before
+/// (`prev`) when there is a choice, with a few redraws at most. A single
+/// mode redraws its rule while it repeats. A Mixed board redraws each kind
+/// on its own while that kind keeps the rule it had, so no badge's number
+/// comes round again just because another kind's changed; PRIMES has no
+/// number to change and is left as it is.
+pub(crate) fn rules_after(
+    prev: &Rules,
+    mode: Mode,
+    level: u32,
+    tuning: &Tuning,
+    rng: &mut StdRng,
+) -> Rules {
+    let mut next = rules_for_level(mode, level, tuning, rng);
+    match (&mut next, mode.kind()) {
+        (Rules::Badges(rules), None) => {
+            let kinds = tuning.mixed_kinds(level.max(1));
+            for (rule, &kind) in rules.iter_mut().zip(kinds) {
+                for _ in 0..4 {
+                    if *rule == Rule::Primes || !prev.list().contains(rule) {
+                        break;
+                    }
+                    *rule = rule_up_to(kind, level, tuning.mixed.badge_max, tuning, rng);
+                }
+            }
+        }
+        _ => {
+            for _ in 0..4 {
+                if next != *prev {
+                    break;
+                }
+                next = rules_for_level(mode, level, tuning, rng);
+            }
+        }
+    }
+    next
+}
+
 /// A rule of `kind` for `level` (1-based). The table in MULTIPLES OF n
 /// and the target in FACTORS OF t are drawn by the level's recipe weights;
 /// an Equals target is one the recipe's builders can reach.
