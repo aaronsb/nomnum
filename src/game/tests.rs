@@ -1394,15 +1394,17 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Bot); 6] = [
     (Mode::Factors, 8, 11, 20, Bot::Dodge),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each, recorded on `main` at
-/// 058c0ec before the game-rule numbers moved into `nomnum-tuning`.
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. Recorded when boards
+/// moved to a random stream of their own, which moved the Snarks once;
+/// before that they had held since 058c0ec, across the move of the
+/// game-rule numbers into `nomnum-tuning`.
 const DIGESTS: [u64; 6] = [
-    0x5e75_a351_f904_7244,
-    0x287e_2875_f84f_62c8,
-    0xd056_bb3a_9f54_b0da,
-    0x3535_25e1_94f5_6c84,
-    0x0717_b3d4_63e7_aa78,
-    0x7015_f21c_1b59_62f3,
+    0x0f84_cfc9_54ea_32ca,
+    0x88c6_ebd7_5b94_a93c,
+    0xdf61_a6d6_e9ed_c287,
+    0x2d42_173a_03e9_8069,
+    0x9f9d_d8bb_7d88_366b,
+    0x11d6_3a6a_57a8_7781,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
@@ -1418,8 +1420,8 @@ fn digests(hints: bool) -> Vec<u64> {
         .collect()
 }
 
-/// A fixed seed with scripted input gives the digest it gave before the
-/// numbers moved: the same boards, values, Snark moves and timings.
+/// A fixed seed with scripted input gives the recorded digest: the same
+/// boards, values, Snark moves and timings.
 /// Hints are on here: their random stream is separate from the game's.
 #[test]
 fn fixed_seed_digest_is_unchanged() {
@@ -1432,6 +1434,77 @@ fn fixed_seed_digest_is_unchanged() {
 #[test]
 fn hints_off_keeps_the_digest() {
     assert_eq!(digests(false), DIGESTS);
+}
+
+/// Like [`state_digest`], but blind to the board: the scripted player
+/// only dodges and never eats, and the digest leaves out the rule, every
+/// label and the count of right answers. What is left (phase, level,
+/// score, lives, the Nommer, the Snarks, the warnings and the events)
+/// does not depend on how boards are made, since boards draw from their
+/// own random stream. So a change to board generation alone leaves these
+/// digests as they are.
+fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325;
+    for i in 0..ticks {
+        if i % pace == 0
+            && let Some(dir) = bot_move(g, Bot::Dodge)
+        {
+            g.handle(Action::Move(dir));
+        }
+        if i == 700 || i == 760 {
+            g.handle(Action::TogglePause);
+        }
+        g.tick(FRAME);
+        if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
+            g.handle(Action::Continue);
+        }
+        let events = g.take_events();
+        let line = format!(
+            "{i}|{:?}|{}|{}|{}|{:?}|{}|{:?}|{:?}|{events:?}\n",
+            g.phase(),
+            g.level(),
+            g.score(),
+            g.lives(),
+            g.nommer(),
+            g.nommer_chomping(),
+            g.snarks(),
+            g.warnings(),
+        );
+        fnv1a(&mut hash, line.as_bytes());
+    }
+    hash
+}
+
+/// The seeded games the blind digest plays, 3600 frames each, a move
+/// every 20: mode, start level and seed. Level 4 on brings Scramblers.
+const BLIND_GAMES: [(Mode, u32, u64); 5] = [
+    (Mode::Multiples, 4, 8),
+    (Mode::Factors, 8, 11),
+    (Mode::Primes, 4, 5),
+    (Mode::Equals, 6, 3),
+    (Mode::Mixed, 5, 2024),
+];
+
+/// Digests of [`BLIND_GAMES`], recorded when boards moved to a random
+/// stream of their own.
+const BLIND_DIGESTS: [u64; 5] = [
+    0x2250_6045_0718_95bb,
+    0x20bf_0e9d_2413_ef48,
+    0x7b4f_6d48_2f0b_2cdc,
+    0x6fad_05ff_265f_4014,
+    0xe6a1_c26c_ccfe_2a7c,
+];
+
+/// The Snarks, the Nommer, the score and the phases are untouched by a
+/// change to how boards are made.
+#[test]
+fn board_blind_digest_is_unchanged() {
+    let digests: Vec<u64> = BLIND_GAMES
+        .into_iter()
+        .map(|(mode, level, seed)| blind_digest(&mut Game::new(cfg(mode, level, seed)), 3600, 20))
+        .collect();
+    println!("blind digests: {digests:#018x?}");
+    assert_eq!(digests, BLIND_DIGESTS);
 }
 
 /// A cell that stops being a right answer under the Nommer's gaze, as when

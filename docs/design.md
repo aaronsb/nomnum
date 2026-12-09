@@ -23,7 +23,7 @@ The board is a grid of cells, each holding a number or an expression. It is 6 co
 | Equals | EQUALS 12 | 7+5, 3×4, 36÷3 | + only at level 1; −, × and ÷ join at levels 2, 3 and 4 |
 | Mixed | rotates through the four, one per level | — | as above |
 
-**Board generation.** About 40% of cells are correct, with at least 7 correct per 30 cells (scale for larger boards). Wrong values come from the same range so they look plausible, such as near-miss expressions in Equals (8+5 when the target is 12). Equals expressions use whole numbers only: no negative results, ÷ only when it divides evenly. Labels must fit in 9 columns.
+**Board generation.** About 40% of cells are correct, with at least 7 correct per 30 cells (scale for larger boards). Wrong values come from the same range so they look plausible, such as near-miss expressions in Equals (8+5 when the target is 12). Equals expressions use whole numbers only: no negative results, ÷ only when it divides evenly. Labels must fit in 9 columns. The rule, the board and the values a Scrambler leaves draw from a random stream of their own, seeded from the game seed, so how boards are made never shifts the Snarks.
 
 **Moving and eating.** Each key press moves the Nommer one cell (no wrap at edges). Space or Enter eats the cell it sits on. Eating an empty cell does nothing.
 
