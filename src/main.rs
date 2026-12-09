@@ -15,7 +15,7 @@ fn main() -> color_eyre::Result<()> {
     if let Some(dir) = &cli.dump_sfx {
         audio::dump_sfx(dir)?;
         println!(
-            "Wrote {} sound effects to {}",
+            "Wrote {} sound effects and the music loops to {}",
             audio::Sfx::ALL.len(),
             dir.display()
         );

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Render a terminal capture with ANSI colours to a PNG.
+
+Usage: tmux capture-pane -e -p -t <pane> | tools/ansi2png.py out.png [cols rows]
+
+Sextant (U+1FB00-1FB3B) and block glyphs are drawn as exact pixels, so the
+image shows what a terminal with working sextants shows, whatever fonts are
+installed. Other text uses a monospace font.
+"""
+
+import re
+import sys
+
+from PIL import Image, ImageDraw, ImageFont
+
+CW, CH = 10, 20  # pixels per terminal cell
+FONT_PATHS = [
+    "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+]
+ANSI16 = [
+    (0, 0, 0), (205, 49, 49), (13, 188, 121), (229, 229, 16),
+    (36, 114, 200), (188, 63, 188), (17, 168, 205), (229, 229, 229),
+    (102, 102, 102), (241, 76, 76), (35, 209, 139), (245, 245, 67),
+    (59, 142, 234), (214, 112, 214), (41, 184, 219), (255, 255, 255),
+]
+DEFAULT_FG, DEFAULT_BG = (220, 220, 220), (24, 24, 28)
+
+
+def xterm256(n):
+    if n < 16:
+        return ANSI16[n]
+    if n < 232:
+        n -= 16
+        steps = [0, 95, 135, 175, 215, 255]
+        return (steps[n // 36], steps[(n // 6) % 6], steps[n % 6])
+    v = 8 + (n - 232) * 10
+    return (v, v, v)
+
+
+def sextant_bits(ch):
+    """2x3 pixel pattern (bit 0 top-left ... bit 5 bottom-right) or None."""
+    cp = ord(ch)
+    if 0x1FB00 <= cp <= 0x1FB3B:
+        patterns = [p for p in range(1, 63) if p not in (21, 42)]
+        return patterns[cp - 0x1FB00]
+    return {" ": None, "█": 63, "▌": 21, "▐": 42}.get(ch)
+
+
+HALF = {"▀": "top", "▄": "bottom"}
+
+
+def parse_sgr(params, fg, bg, bold, rev):
+    nums = [int(p) if p else 0 for p in params.split(";")] if params else [0]
+    i = 0
+    while i < len(nums):
+        n = nums[i]
+        if n == 0:
+            fg, bg, bold, rev = None, None, False, False
+        elif n == 1:
+            bold = True
+        elif n == 22:
+            bold = False
+        elif n == 7:
+            rev = True
+        elif n == 27:
+            rev = False
+        elif 30 <= n <= 37:
+            fg = ANSI16[n - 30]
+        elif 90 <= n <= 97:
+            fg = ANSI16[n - 90 + 8]
+        elif 40 <= n <= 47:
+            bg = ANSI16[n - 40]
+        elif 100 <= n <= 107:
+            bg = ANSI16[n - 100 + 8]
+        elif n == 39:
+            fg = None
+        elif n == 49:
+            bg = None
+        elif n in (38, 48) and i + 1 < len(nums):
+            if nums[i + 1] == 2 and i + 4 < len(nums):
+                c = tuple(nums[i + 2:i + 5])
+                i += 4
+            elif nums[i + 1] == 5 and i + 2 < len(nums):
+                c = xterm256(nums[i + 2])
+                i += 2
+            else:
+                c = None
+            if n == 38:
+                fg = c
+            else:
+                bg = c
+        i += 1
+    return fg, bg, bold, rev
+
+
+def main():
+    out = sys.argv[1]
+    cols = int(sys.argv[2]) if len(sys.argv) > 2 else 80
+    rows = int(sys.argv[3]) if len(sys.argv) > 3 else 24
+    font_path = next(p for p in FONT_PATHS if __import__("os").path.exists(p))
+    font = ImageFont.truetype(font_path, 16)
+    img = Image.new("RGB", (cols * CW, rows * CH), DEFAULT_BG)
+    draw = ImageDraw.Draw(img)
+    token = re.compile(r"\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[A-Za-z]|(.)", re.S)
+    lines = sys.stdin.read().split("\n")[:rows]
+    for y, line in enumerate(lines):
+        fg = bg = None
+        bold = rev = False
+        x = 0
+        for m in token.finditer(line):
+            if m.group(1) is not None:
+                fg, bg, bold, rev = parse_sgr(m.group(1), fg, bg, bold, rev)
+                continue
+            ch = m.group(2)
+            if ch is None or x >= cols:
+                continue
+            f, b = fg or DEFAULT_FG, bg or DEFAULT_BG
+            if rev:
+                f, b = b, f
+            x0, y0 = x * CW, y * CH
+            draw.rectangle([x0, y0, x0 + CW - 1, y0 + CH - 1], fill=b)
+            bits = sextant_bits(ch)
+            if bits is not None or ch == " ":
+                for i in range(6):
+                    if bits and bits >> i & 1:
+                        px, py = i % 2, i // 2
+                        draw.rectangle(
+                            [x0 + px * CW // 2, y0 + py * CH // 3,
+                             x0 + (px + 1) * CW // 2 - 1, y0 + (py + 1) * CH // 3 - 1],
+                            fill=f,
+                        )
+            elif ch in HALF:
+                top = HALF[ch] == "top"
+                draw.rectangle([x0, y0 + (0 if top else CH // 2), x0 + CW - 1,
+                                y0 + (CH // 2 if top else CH) - 1], fill=f)
+            else:
+                draw.text((x0, y0 + 1), ch, font=font, fill=f,
+                          stroke_width=1 if bold else 0, stroke_fill=f)
+            x += 1
+    img.save(out)
+
+
+if __name__ == "__main__":
+    main()

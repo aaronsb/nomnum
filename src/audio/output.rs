@@ -97,7 +97,35 @@ pub fn list_devices() -> Vec<String> {
             }
         }
     }
+    friendly_devices(names)
+}
+
+/// ALSA reports its plugins and helpers as output devices. None of them
+/// is a place a player would choose to hear the game, and JACK fails
+/// without a running server.
+const NOT_OUTPUTS: [&str; 6] = [
+    "Discard all samples",
+    "Rate Converter Plugin",
+    "Plugin ",
+    "Open Sound System",
+    "JACK Audio Connection Kit",
+    "Default ALSA Output",
+];
+
+/// Keep the first name (the default device), sound servers and real
+/// outputs. A bare card name is dropped when the list also names its
+/// ports ("Card, Port"), which say more.
+fn friendly_devices(names: Vec<String>) -> Vec<String> {
+    let has_ports = |card: &str| {
+        let prefix = format!("{card}, ");
+        names.iter().any(|n| n.starts_with(&prefix))
+    };
     names
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| *i == 0 || !(NOT_OUTPUTS.iter().any(|p| n.starts_with(p)) || has_ports(n)))
+        .map(|(_, n)| n.clone())
+        .collect()
 }
 
 pub struct Output {
@@ -206,4 +234,43 @@ where
         None,
     )
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::friendly_devices;
+
+    /// The list cpal reported on a PipeWire desktop with HDMI and USB
+    /// outputs, trimmed.
+    #[test]
+    fn device_list_drops_alsa_plugins_and_bare_cards() {
+        let raw = [
+            "Default Audio Device",
+            "Discard all samples (playback) or generate zero samples (capture)",
+            "Rate Converter Plugin Using Speex Resampler",
+            "JACK Audio Connection Kit",
+            "Open Sound System",
+            "PipeWire Sound Server",
+            "PulseAudio Sound Server",
+            "Plugin for channel upmix (4,6,8)",
+            "Default ALSA Output (currently PipeWire Media Server)",
+            "HDA ATI HDMI, HDMI 0",
+            "HDA ATI HDMI",
+            "OBSBOT Meet 2",
+            "Maonocaster E2, USB Audio",
+            "Maonocaster E2",
+        ];
+        let kept = friendly_devices(raw.iter().map(|s| s.to_string()).collect());
+        assert_eq!(
+            kept,
+            [
+                "Default Audio Device",
+                "PipeWire Sound Server",
+                "PulseAudio Sound Server",
+                "HDA ATI HDMI, HDMI 0",
+                "OBSBOT Meet 2",
+                "Maonocaster E2, USB Audio",
+            ]
+        );
+    }
 }
