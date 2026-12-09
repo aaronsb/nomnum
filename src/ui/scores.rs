@@ -1,0 +1,122 @@
+//! High scores, one table per mode.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+
+use super::{UiStyle, centered, centered_lines, clear, hint_line, row};
+use crate::game::Mode;
+use crate::store::ScoreEntry;
+
+/// `highlight` marks a just-added entry.
+pub fn render(
+    area: Rect,
+    buf: &mut Buffer,
+    mode: Mode,
+    entries: &[ScoreEntry],
+    highlight: Option<usize>,
+    st: &UiStyle,
+) {
+    clear(area, buf, st);
+    centered_lines(
+        row(area, 1),
+        buf,
+        vec![Line::styled("High scores", st.title)],
+    );
+    let tabs: Vec<Span> = Mode::ALL
+        .into_iter()
+        .flat_map(|m| {
+            let style = if m == mode { st.selected } else { st.dim };
+            [
+                Span::styled(format!(" {} ", m.name()), style),
+                Span::raw(" "),
+            ]
+        })
+        .collect();
+    centered_lines(row(area, 3), buf, vec![Line::from(tabs)]);
+
+    let mut lines = vec![
+        Line::styled(
+            format!(
+                "{:>3}  {:<12}  {:>8}  {:>5}  {:<10}",
+                "", "Name", "Score", "Level", "Date"
+            ),
+            st.dim,
+        ),
+        Line::raw(""),
+    ];
+    if entries.is_empty() {
+        lines.push(Line::styled("     No scores yet. Go and set one!", st.text));
+    }
+    for (i, e) in entries.iter().enumerate() {
+        let style = if Some(i) == highlight {
+            st.selected
+        } else {
+            st.text
+        };
+        let name: String = e.name.chars().take(12).collect();
+        lines.push(Line::styled(
+            format!(
+                "{:>2}.  {:<12}  {:>8}  {:>5}  {:<10}",
+                i + 1,
+                name,
+                e.score,
+                e.level,
+                e.date
+            ),
+            style,
+        ));
+    }
+    let body = centered(area, 48, lines.len() as u16);
+    let body = Rect {
+        y: area.y + 5,
+        ..body
+    }
+    .intersection(area);
+    Paragraph::new(lines).render(body, buf);
+
+    let hints = hint_line(&[("←→", "other games"), ("Enter", "back to menu")], st);
+    centered_lines(row(area, area.height.saturating_sub(1)), buf, vec![hints]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::Theme;
+    use crate::ui::snapshot::{assert_snapshot, render as draw};
+
+    #[test]
+    fn score_table() {
+        let st = UiStyle::new(Theme::Color);
+        let entries = vec![
+            ScoreEntry {
+                name: "Robin".into(),
+                score: 1250,
+                level: 6,
+                date: "2026-12-01".into(),
+            },
+            ScoreEntry {
+                name: "Sam".into(),
+                score: 340,
+                level: 2,
+                date: "2026-12-08".into(),
+            },
+        ];
+        let text = draw(80, 24, |area, buf| {
+            render(area, buf, Mode::Primes, &entries, Some(1), &st)
+        });
+        assert!(text.contains("1.  Robin"), "{text}");
+        assert!(text.contains("2.  Sam"), "{text}");
+        assert_snapshot("scores", &text);
+    }
+
+    #[test]
+    fn empty_table() {
+        let st = UiStyle::new(Theme::Color);
+        let text = draw(80, 24, |area, buf| {
+            render(area, buf, Mode::Equals, &[], None, &st)
+        });
+        assert!(text.contains("No scores yet"), "{text}");
+    }
+}

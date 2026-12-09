@@ -1,0 +1,24 @@
+
+          ┌logo──────────────────────────────────────────────────────┐
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          │                                                          │
+          └──────────────────────────────────────────────────────────┘
+
+              Eat the numbers that fit the rule. Dodge the Snarks!
+
+                                ▶  Play
+                                   How to play
+                                   High scores
+                                   Settings
+                                   Quit
+
+
+
+
+
+
+                       ↑↓ choose  ·  Enter pick  ·  Q quit

@@ -1,0 +1,24 @@
+
+                               Welcome to nomnum!
+                      First, a quick check of your screen.
+
+                         ┌sextants────────────────────┐
+                         │                            │
+                         │                            │
+                         │                            │
+                         │                            │
+                         └────────────────────────────┘
+
+                 Do you see smooth shapes?  Enter = yes   Q = no
+
+                      Where should sound play? ↑↓ to choose
+                  Built-in Audio
+               ▶  USB Headset
+                  No sound
+
+
+
+
+
+
+                      Enter yes, let's play  ·  Q no, quit

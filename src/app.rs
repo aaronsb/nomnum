@@ -1,1 +1,745 @@
 //! Main loop and screen state machine.
+//!
+//! The loop polls input until the next tick, advances the game in fixed
+//! 1/60 s steps (catching up at most `MAX_CATCH_UP` steps after a stall),
+//! sends the game's events to the audio queue, and redraws at 30 fps.
+
+use std::io::stdout;
+use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use color_eyre::Result;
+use ratatui::DefaultTerminal;
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{
+    self, Event, KeyEvent, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
+};
+use ratatui::crossterm::{execute, terminal};
+use ratatui::layout::Rect;
+use ratatui::text::Line;
+
+use crate::audio::{self, Audio, Sfx};
+use crate::cli::Cli;
+use crate::game::{Action, Game, GameConfig, GameEvent, Mode, Phase};
+use crate::gfx::{BoardLayout, Logo, Palette, SextantTest};
+use crate::store::{self, Config, ScoreEntry, Scores, Store};
+use crate::ui::keys::{self, MenuKey, PlayInput, TextKey};
+use crate::ui::play::{PlayCtx, render_play};
+use crate::ui::settings::{self, Row, SettingsView};
+use crate::ui::startup::{self, StartupView};
+use crate::ui::title::{MENU, TitleItem};
+use crate::ui::{UiStyle, centered_lines, howto, modes, render_confirm, row, scores};
+
+const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
+const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 30);
+/// Most game steps run in one go after a stall (100 ms); the rest is dropped.
+const MAX_CATCH_UP: u32 = 6;
+const RESIZE_CHECK: Duration = Duration::from_secs(1);
+const NOTICE_TIME: Duration = Duration::from_secs(4);
+const MAX_NAME: usize = 12;
+
+/// How the program should finish once the terminal is restored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Quit,
+    /// The player said the sextant test looked wrong: print the font note.
+    NoSextants,
+}
+
+/// The sound for a game event. Game over has none of its own: the wrong
+/// eat or catch that caused it already made a sound.
+pub fn sfx_for(event: GameEvent) -> Option<Sfx> {
+    Some(match event {
+        GameEvent::Moved => Sfx::Move,
+        GameEvent::CorrectEat => Sfx::Correct,
+        GameEvent::WrongEat => Sfx::Wrong,
+        GameEvent::SnarkWarning => Sfx::Warning,
+        GameEvent::Caught => Sfx::Caught,
+        GameEvent::LevelClear => Sfx::LevelClear,
+        GameEvent::ExtraLife => Sfx::ExtraLife,
+        GameEvent::Intermission => Sfx::Intermission,
+        GameEvent::GameOver => return None,
+    })
+}
+
+/// Set up the terminal, run the game, and put the terminal back.
+pub fn run(cli: Cli) -> Result<Outcome> {
+    let store = Store::open();
+    let config = store.load_config();
+    let scores = store.load_scores();
+    // Enumerate before the TUI starts: audio back ends may print to stderr.
+    let devices = audio::list_devices();
+
+    let mut terminal = ratatui::init();
+    let kitty_keys = push_keyboard_flags();
+    let app = App::new(cli, store, config, scores, devices);
+    let result = app.run(&mut terminal);
+    if kitty_keys {
+        pop_keyboard_flags();
+    }
+    ratatui::restore();
+    result
+}
+
+static KEYBOARD_PUSHED: AtomicBool = AtomicBool::new(false);
+static PANIC_HOOK: Once = Once::new();
+
+/// Turn on the kitty keyboard protocol's "disambiguate" flag, so Esc and
+/// other keys arrive unambiguously. Kitty keeps flags per screen, so this
+/// runs after entering the alternate screen and is popped before leaving.
+fn push_keyboard_flags() -> bool {
+    if !matches!(terminal::supports_keyboard_enhancement(), Ok(true)) {
+        return false;
+    }
+    let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+    if execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_err() {
+        return false;
+    }
+    KEYBOARD_PUSHED.store(true, Ordering::SeqCst);
+    // Pop the flags before ratatui's hook leaves the alternate screen.
+    PANIC_HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            pop_keyboard_flags();
+            previous(info);
+        }));
+    });
+    true
+}
+
+fn pop_keyboard_flags() {
+    if KEYBOARD_PUSHED.swap(false, Ordering::SeqCst) {
+        let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    }
+}
+
+fn time_seed() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x5eed)
+}
+
+/// A game in progress, through to the game-over screen.
+struct Play {
+    game: Game,
+    /// The game reached `GameOver`; input now goes to the name entry.
+    over: bool,
+    /// The name being typed, when the score made the top ten.
+    name: Option<String>,
+    /// The window is smaller than at launch; the game is frozen.
+    too_small: bool,
+    /// The window is bigger than at launch (the notice was shown).
+    grown: bool,
+}
+
+enum Screen {
+    Startup {
+        sound_sel: usize,
+    },
+    Title {
+        sel: usize,
+    },
+    Modes {
+        sel: usize,
+    },
+    Play(Box<Play>),
+    HighScores {
+        mode: usize,
+        highlight: Option<usize>,
+    },
+    HowTo,
+    Settings {
+        sel: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirm {
+    ToMenu,
+    QuitApp,
+}
+
+impl Confirm {
+    fn question(self) -> &'static str {
+        match self {
+            Confirm::ToMenu => "Stop this game and go back to the menu?",
+            Confirm::QuitApp => "Quit nomnum?",
+        }
+    }
+}
+
+struct App {
+    cli: Cli,
+    store: Store,
+    config: Config,
+    scores: Scores,
+    devices: Vec<String>,
+    /// `None` until the startup check, and when "No sound" is chosen.
+    audio: Option<Audio>,
+    muted: bool,
+    palette: Palette,
+    style: UiStyle,
+    screen: Screen,
+    confirm: Option<Confirm>,
+    /// The board size, fixed when the startup check passes.
+    layout: Option<BoardLayout>,
+    /// Terminal size when the startup check passed.
+    launch_size: (u16, u16),
+    /// Terminal size at the last frame.
+    term_size: (u16, u16),
+    notice: Option<(String, Instant)>,
+    /// Shown on the settings screen when saving fails.
+    settings_error: Option<String>,
+    last_name: String,
+    start: Instant,
+    outcome: Option<Outcome>,
+}
+
+impl App {
+    fn new(cli: Cli, store: Store, config: Config, scores: Scores, devices: Vec<String>) -> App {
+        let palette = Palette::new(config.color.depth(), config.theme);
+        let style = UiStyle::new(config.theme);
+        let sound_sel = settings::sound_index(&config, &devices);
+        App {
+            muted: cli.mute,
+            cli,
+            store,
+            config,
+            scores,
+            devices,
+            audio: None,
+            palette,
+            style,
+            screen: Screen::Startup { sound_sel },
+            confirm: None,
+            layout: None,
+            launch_size: (startup::MIN_COLS, startup::MIN_ROWS),
+            term_size: terminal::size().unwrap_or((0, 0)),
+            notice: None,
+            settings_error: None,
+            last_name: String::new(),
+            start: Instant::now(),
+            outcome: None,
+        }
+    }
+
+    fn run(mut self, terminal: &mut DefaultTerminal) -> Result<Outcome> {
+        let mut last = Instant::now();
+        let mut acc = Duration::ZERO;
+        let mut next_frame = Instant::now();
+        let mut next_size_check = Instant::now() + RESIZE_CHECK;
+        loop {
+            if let Some(outcome) = self.outcome.take() {
+                return Ok(outcome);
+            }
+            let now = Instant::now();
+            if now >= next_frame {
+                terminal.draw(|f| {
+                    let area = f.area();
+                    self.term_size = (area.width, area.height);
+                    self.render(area, f.buffer_mut());
+                })?;
+                next_frame += FRAME;
+                if next_frame <= now {
+                    next_frame = now + FRAME;
+                }
+            }
+
+            let next_tick = last + TICK.saturating_sub(acc);
+            let wait = next_frame
+                .min(next_tick)
+                .saturating_duration_since(Instant::now());
+            if event::poll(wait)? {
+                self.handle_event(event::read()?);
+                while event::poll(Duration::ZERO)? {
+                    self.handle_event(event::read()?);
+                }
+            }
+
+            let now = Instant::now();
+            if self.ticking() {
+                acc += now - last;
+                let mut steps = 0;
+                while acc >= TICK {
+                    if steps == MAX_CATCH_UP {
+                        acc = Duration::ZERO;
+                        break;
+                    }
+                    if let Screen::Play(play) = &mut self.screen {
+                        play.game.tick(TICK);
+                    }
+                    acc -= TICK;
+                    steps += 1;
+                }
+            } else {
+                acc = Duration::ZERO;
+            }
+            last = now;
+
+            self.after_update();
+            if now >= next_size_check {
+                self.check_size();
+                next_size_check = now + RESIZE_CHECK;
+            }
+        }
+    }
+
+    /// Whether game time runs now. The size test against the last frame
+    /// keeps the game from running unseen before the next size check
+    /// pauses it.
+    fn ticking(&self) -> bool {
+        let (w, h) = self.term_size;
+        let (lw, lh) = self.launch_size;
+        match &self.screen {
+            Screen::Play(play) => {
+                self.confirm.is_none() && !play.over && !play.too_small && w >= lw && h >= lh
+            }
+            _ => false,
+        }
+    }
+
+    /// Play the game's sounds, spot game over, and expire the notice.
+    fn after_update(&mut self) {
+        if let Screen::Play(play) = &mut self.screen {
+            for event in play.game.take_events() {
+                if let (Some(sfx), Some(audio)) = (sfx_for(event), self.audio.as_mut()) {
+                    audio.play(sfx);
+                }
+            }
+            if !play.over && *play.game.phase() == Phase::GameOver {
+                play.over = true;
+                if self.scores.qualifies(play.game.mode(), play.game.score()) {
+                    play.name = Some(self.last_name.clone());
+                }
+            }
+        }
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, until)| Instant::now() >= *until)
+        {
+            self.notice = None;
+        }
+    }
+
+    fn show_notice(&mut self, text: &str) {
+        self.notice = Some((text.to_string(), Instant::now() + NOTICE_TIME));
+    }
+
+    /// The once-a-second size check during play. Smaller than at launch:
+    /// pause and freeze until restored. Bigger: say the board stays put.
+    fn check_size(&mut self) {
+        let Ok((w, h)) = terminal::size() else {
+            return;
+        };
+        let Screen::Play(play) = &mut self.screen else {
+            return;
+        };
+        let (lw, lh) = self.launch_size;
+        let small = w < lw || h < lh;
+        if small && !play.too_small && !play.over && *play.game.phase() == Phase::Playing {
+            play.game.handle(Action::TogglePause);
+        }
+        play.too_small = small;
+        let bigger = !small && (w > lw || h > lh);
+        let newly_bigger = bigger && !play.grown;
+        play.grown = bigger;
+        if newly_bigger {
+            self.show_notice("The window got bigger. The board stays the same size.");
+        }
+    }
+
+    fn sound_on(&self) -> bool {
+        !self.muted && self.audio.as_ref().is_some_and(Audio::available)
+    }
+
+    /// (Re)open the audio output for the configured device.
+    fn start_audio(&mut self) {
+        self.audio = None; // close the old device first
+        if self.config.sound && !self.devices.is_empty() {
+            self.audio = Some(Audio::start(
+                self.config.audio_device.as_deref(),
+                self.config.volume,
+                self.muted,
+            ));
+        }
+    }
+
+    fn save_config(&mut self) {
+        self.settings_error = match self.store.save_config(&self.config) {
+            Ok(()) => None,
+            Err(_) => Some("Could not save settings.".into()),
+        };
+    }
+
+    fn new_game(&self, mode: Mode) -> Screen {
+        let layout = self.layout.expect("the startup check fixes the layout");
+        let game = Game::new(GameConfig {
+            mode,
+            start_level: self.cli.level.unwrap_or(1),
+            seed: self.cli.seed.unwrap_or_else(time_seed),
+            grid_w: layout.grid_w,
+            grid_h: layout.grid_h,
+        });
+        Screen::Play(Box::new(Play {
+            game,
+            over: false,
+            name: None,
+            too_small: false,
+            grown: false,
+        }))
+    }
+
+    fn handle_event(&mut self, event: Event) {
+        let Event::Key(key) = event else {
+            return;
+        };
+        if !keys::is_press(&key) {
+            return;
+        }
+        if keys::is_ctrl_c(&key) {
+            self.outcome = Some(Outcome::Quit);
+            return;
+        }
+        if let Some(confirm) = self.confirm {
+            if let Some(yes) = keys::confirm_key(&key) {
+                self.confirm = None;
+                if yes {
+                    match confirm {
+                        Confirm::ToMenu => self.screen = Screen::Title { sel: 0 },
+                        Confirm::QuitApp => self.outcome = Some(Outcome::Quit),
+                    }
+                }
+            }
+            return;
+        }
+        let screen = std::mem::replace(&mut self.screen, Screen::HowTo);
+        self.screen = self.handle_key(screen, key);
+    }
+
+    /// Handle a key on `screen` and return the screen to show next.
+    fn handle_key(&mut self, screen: Screen, key: KeyEvent) -> Screen {
+        match screen {
+            Screen::Startup { sound_sel } => self.startup_key(sound_sel, key),
+            Screen::Title { sel } => match keys::menu_key(&key) {
+                Some(MenuKey::Up) => Screen::Title {
+                    sel: (sel + MENU.len() - 1) % MENU.len(),
+                },
+                Some(MenuKey::Down) => Screen::Title {
+                    sel: (sel + 1) % MENU.len(),
+                },
+                Some(MenuKey::Select) => match MENU[sel].0 {
+                    TitleItem::Play => Screen::Modes { sel: 0 },
+                    TitleItem::HowTo => Screen::HowTo,
+                    TitleItem::HighScores => Screen::HighScores {
+                        mode: 0,
+                        highlight: None,
+                    },
+                    TitleItem::Settings => Screen::Settings { sel: 0 },
+                    TitleItem::Quit => {
+                        self.confirm = Some(Confirm::QuitApp);
+                        Screen::Title { sel }
+                    }
+                },
+                Some(MenuKey::Back) => {
+                    self.confirm = Some(Confirm::QuitApp);
+                    Screen::Title { sel }
+                }
+                _ => Screen::Title { sel },
+            },
+            Screen::Modes { sel } => {
+                let n = Mode::ALL.len();
+                match keys::menu_key(&key) {
+                    Some(MenuKey::Up) => Screen::Modes {
+                        sel: (sel + n - 1) % n,
+                    },
+                    Some(MenuKey::Down) => Screen::Modes { sel: (sel + 1) % n },
+                    Some(MenuKey::Select) => self.new_game(Mode::ALL[sel]),
+                    Some(MenuKey::Back) => Screen::Title { sel: 0 },
+                    _ => Screen::Modes { sel },
+                }
+            }
+            Screen::Play(play) => self.play_key(play, key),
+            Screen::HighScores { mode, highlight } => {
+                let n = Mode::ALL.len();
+                match keys::menu_key(&key) {
+                    Some(MenuKey::Left | MenuKey::Up) => Screen::HighScores {
+                        mode: (mode + n - 1) % n,
+                        highlight: None,
+                    },
+                    Some(MenuKey::Right | MenuKey::Down) => Screen::HighScores {
+                        mode: (mode + 1) % n,
+                        highlight: None,
+                    },
+                    Some(MenuKey::Select | MenuKey::Back) => Screen::Title { sel: 2 },
+                    None => Screen::HighScores { mode, highlight },
+                }
+            }
+            Screen::HowTo => match keys::menu_key(&key) {
+                Some(MenuKey::Select | MenuKey::Back) => Screen::Title { sel: 1 },
+                _ => Screen::HowTo,
+            },
+            Screen::Settings { sel } => self.settings_key(sel, key),
+        }
+    }
+
+    fn startup_key(&mut self, sound_sel: usize, key: KeyEvent) -> Screen {
+        let options = self.devices.len() + 1;
+        let (w, h) = self.term_size;
+        match keys::menu_key(&key) {
+            Some(MenuKey::Up) => Screen::Startup {
+                sound_sel: sound_sel.saturating_sub(1),
+            },
+            Some(MenuKey::Down) => Screen::Startup {
+                sound_sel: (sound_sel + 1).min(options - 1),
+            },
+            Some(MenuKey::Back) => {
+                // Too small means they never saw the test: just quit.
+                self.outcome = Some(if startup::big_enough(w, h) {
+                    Outcome::NoSextants
+                } else {
+                    Outcome::Quit
+                });
+                Screen::Startup { sound_sel }
+            }
+            Some(MenuKey::Select) => {
+                let layout = startup::big_enough(w, h)
+                    .then(|| BoardLayout::fit(w, h))
+                    .flatten();
+                let Some(layout) = layout else {
+                    return Screen::Startup { sound_sel };
+                };
+                self.layout = Some(layout);
+                self.launch_size = (w, h);
+                let choice = settings::sound_options(&self.devices)[sound_sel];
+                settings::set_sound(&mut self.config, choice);
+                self.save_config();
+                self.start_audio();
+                match (self.cli.mode, self.cli.level) {
+                    (Some(mode), _) => self.new_game(mode),
+                    (None, Some(_)) => Screen::Modes { sel: 0 },
+                    (None, None) => Screen::Title { sel: 0 },
+                }
+            }
+            _ => Screen::Startup { sound_sel },
+        }
+    }
+
+    fn play_key(&mut self, mut play: Box<Play>, key: KeyEvent) -> Screen {
+        let mode_index = Mode::ALL
+            .iter()
+            .position(|m| *m == play.game.mode())
+            .unwrap_or(0);
+        if play.over {
+            match play.name.as_mut() {
+                Some(name) => match keys::text_key(&key) {
+                    Some(TextKey::Char(c)) if name.chars().count() < MAX_NAME => name.push(c),
+                    Some(TextKey::Backspace) => {
+                        name.pop();
+                    }
+                    Some(TextKey::Done) => {
+                        let rank = self.save_score(&play.game, name.trim());
+                        return Screen::HighScores {
+                            mode: mode_index,
+                            highlight: rank,
+                        };
+                    }
+                    _ => {}
+                },
+                None => match keys::menu_key(&key) {
+                    Some(MenuKey::Select) => {
+                        return Screen::HighScores {
+                            mode: mode_index,
+                            highlight: None,
+                        };
+                    }
+                    Some(MenuKey::Back) => return Screen::Title { sel: 0 },
+                    _ => {}
+                },
+            }
+            return Screen::Play(play);
+        }
+
+        let playing = *play.game.phase() == Phase::Playing;
+        match keys::play_input(&key, playing) {
+            Some(PlayInput::Quit) => self.confirm = Some(Confirm::ToMenu),
+            Some(PlayInput::Mute) => {
+                self.muted = !self.muted;
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.set_muted(self.muted);
+                }
+            }
+            Some(PlayInput::Game(action)) if !play.too_small => {
+                if let Some(action) = keys::route_action(play.game.phase(), action) {
+                    play.game.handle(action);
+                }
+            }
+            _ => {}
+        }
+        Screen::Play(play)
+    }
+
+    /// Add the score to the table and save it. Returns its place.
+    fn save_score(&mut self, game: &Game, name: &str) -> Option<usize> {
+        let name = if name.is_empty() { "Player" } else { name };
+        self.last_name = name.to_string();
+        let entry = ScoreEntry {
+            name: name.to_string(),
+            score: game.score(),
+            level: game.level(),
+            date: store::today(),
+        };
+        let rank = self.scores.insert(game.mode(), entry);
+        if self.store.save_scores(&self.scores).is_err() {
+            self.show_notice("Could not save the high scores.");
+        }
+        rank
+    }
+
+    fn settings_key(&mut self, sel: usize, key: KeyEvent) -> Screen {
+        let n = settings::ROWS.len();
+        let row = settings::ROWS[sel];
+        let delta = match keys::menu_key(&key) {
+            Some(MenuKey::Up) => {
+                return Screen::Settings {
+                    sel: (sel + n - 1) % n,
+                };
+            }
+            Some(MenuKey::Down) => return Screen::Settings { sel: (sel + 1) % n },
+            Some(MenuKey::Back) => return Screen::Title { sel: 3 },
+            Some(MenuKey::Select) if row == Row::Back => return Screen::Title { sel: 3 },
+            Some(MenuKey::Left) => -1,
+            Some(MenuKey::Right | MenuKey::Select) => 1,
+            None => return Screen::Settings { sel },
+        };
+        if settings::adjust(&mut self.config, row, delta, &self.devices) {
+            match row {
+                Row::Color | Row::Theme => {
+                    self.palette = Palette::new(self.config.color.depth(), self.config.theme);
+                    self.style = UiStyle::new(self.config.theme);
+                }
+                Row::Volume => {
+                    if let Some(audio) = self.audio.as_mut() {
+                        audio.set_volume(self.config.volume);
+                    }
+                }
+                Row::Sound => self.start_audio(),
+                Row::Back => {}
+            }
+            self.save_config();
+        }
+        Screen::Settings { sel }
+    }
+
+    fn render(&self, area: Rect, buf: &mut Buffer) {
+        let st = &self.style;
+        let time = self.start.elapsed().as_secs_f32();
+        let logo = || Logo {
+            palette: &self.palette,
+            time,
+        };
+        let need = match self.screen {
+            Screen::Startup { .. } => (0, 0), // the startup screen says it itself
+            Screen::Play(_) => self.launch_size,
+            _ => (startup::MIN_COLS, startup::MIN_ROWS),
+        };
+        if area.width < need.0 || area.height < need.1 {
+            let extra = match self.screen {
+                Screen::Play(_) => "The game is paused until then.",
+                _ => "",
+            };
+            startup::render_too_small(area, buf, need, extra, st);
+            return;
+        }
+
+        match &self.screen {
+            Screen::Startup { sound_sel } => {
+                let view = StartupView {
+                    devices: &self.devices,
+                    sound_sel: *sound_sel,
+                };
+                let test = SextantTest {
+                    palette: &self.palette,
+                };
+                startup::render(area, buf, &view, test, st);
+            }
+            Screen::Title { sel } => crate::ui::title::render(area, buf, *sel, logo(), st),
+            Screen::Modes { sel } => {
+                modes::render(area, buf, *sel, self.cli.level.unwrap_or(1), st);
+            }
+            Screen::Play(play) => {
+                let ctx = PlayCtx {
+                    layout: self.layout.expect("the startup check fixes the layout"),
+                    palette: &self.palette,
+                    time,
+                    sound_on: self.sound_on(),
+                    notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
+                    name_entry: play.name.as_deref(),
+                    style: st,
+                };
+                render_play(area, buf, &play.game, &ctx);
+            }
+            Screen::HighScores { mode, highlight } => {
+                let mode = Mode::ALL[*mode];
+                scores::render(area, buf, mode, self.scores.top(mode), *highlight, st);
+            }
+            Screen::HowTo => howto::render(area, buf, st),
+            Screen::Settings { sel } => {
+                let view = SettingsView {
+                    selected: *sel,
+                    config: &self.config,
+                    devices: &self.devices,
+                    message: self.settings_error.as_deref(),
+                };
+                settings::render(area, buf, &view, st);
+            }
+        }
+
+        if !matches!(self.screen, Screen::Play(_))
+            && let Some((text, _)) = &self.notice
+        {
+            let line = Line::styled(text.clone(), st.bad);
+            centered_lines(row(area, area.height.saturating_sub(2)), buf, vec![line]);
+        }
+        if let Some(confirm) = self.confirm {
+            render_confirm(area, buf, confirm.question(), st);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_event_maps_to_its_sound() {
+        let cases = [
+            (GameEvent::Moved, Some(Sfx::Move)),
+            (GameEvent::CorrectEat, Some(Sfx::Correct)),
+            (GameEvent::WrongEat, Some(Sfx::Wrong)),
+            (GameEvent::SnarkWarning, Some(Sfx::Warning)),
+            (GameEvent::Caught, Some(Sfx::Caught)),
+            (GameEvent::LevelClear, Some(Sfx::LevelClear)),
+            (GameEvent::ExtraLife, Some(Sfx::ExtraLife)),
+            (GameEvent::Intermission, Some(Sfx::Intermission)),
+            (GameEvent::GameOver, None),
+        ];
+        for (event, sfx) in cases {
+            assert_eq!(sfx_for(event), sfx, "{event:?}");
+        }
+        // Every effect except none is reachable from some event.
+        for sfx in Sfx::ALL {
+            assert!(cases.iter().any(|(_, s)| *s == Some(sfx)), "{sfx:?}");
+        }
+    }
+
+    #[test]
+    fn timing_constants() {
+        assert_eq!(TICK.as_micros(), 16_666);
+        assert_eq!(FRAME.as_micros(), 33_333);
+        assert!(TICK * MAX_CATCH_UP <= Duration::from_millis(100));
+    }
+}
