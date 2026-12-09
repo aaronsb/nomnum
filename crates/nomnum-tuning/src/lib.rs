@@ -38,7 +38,9 @@ pub use gates::{
 pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 
 pub use recipes::{
-    EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS, PRIMES_BUILDERS, Recipes, Stage,
+    ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MAX_TABLE,
+    MULTIPLES_BUILDERS, MULTIPLICATION_BUILDERS, PRIMES_BUILDERS, Recipes, SUBTRACTION_BUILDERS,
+    Stage,
 };
 
 /// An inclusive range of values, drawn uniformly unless a field says
@@ -85,6 +87,7 @@ pub struct Tuning {
     pub power_ups: PowerUps,
     pub mixed: Mixed,
     pub recipes: Recipes,
+    pub operations: Operations,
     pub demo: Demo,
 }
 
@@ -344,6 +347,44 @@ impl Default for Equals {
             sub_amount: Span::new(1, 12),
             divisor: Span::new(2, 10),
             slips: Slips::default(),
+        }
+    }
+}
+
+/// The operation modes (Addition, Subtraction, Multiplication,
+/// Division): weights of the slips their wrong answers are built from.
+/// Every slip keeps the board's one operation and lands near the target;
+/// one that can't apply to a builder passes to the others. Their recipes
+/// are in [`Recipes`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Operations {
+    /// A number of a right answer off by one or two, or a dividend off by
+    /// the divisor once or twice, a neighbouring fact: `7+6` for 12,
+    /// `4×7` for 24, `35÷5` for 6.
+    pub near_miss: u32,
+    /// A sum or difference that is right only with a carry or borrow
+    /// slip, ten out: `27+5` for 42. Only from a recipe stage of tier 2
+    /// on: a first stage keeps to small facts.
+    pub carry_slip: u32,
+    /// A right answer's dividend over another divisor, a wrong division
+    /// fact: `42÷6` for 6.
+    pub wrong_fact: u32,
+    /// Fewest different right answers a target should have among its
+    /// stage's builders. A target with fewer is redrawn a few times, and
+    /// failing that the draw with the most stands; a times-table stage
+    /// with only ×2 ×5 ×10 has at most four for any target, so there the
+    /// best of the draws stands.
+    pub variety: u32,
+}
+
+impl Default for Operations {
+    fn default() -> Self {
+        Operations {
+            near_miss: 4,
+            carry_slip: 2,
+            wrong_fact: 3,
+            variety: 6,
         }
     }
 }
@@ -650,6 +691,12 @@ impl Tuning {
             &mut bad,
             e.divisor.min >= 1,
             "equals.divisor must not include 0",
+        );
+        let o = &self.operations;
+        need(
+            &mut bad,
+            o.near_miss > 0,
+            "operations.near_miss must be above 0: every builder can make one",
         );
 
         let k = &self.snarks;
@@ -1037,7 +1084,7 @@ mod tests {
         let t = Tuning::default();
         let counts: Vec<usize> = (1..=8).map(|l| t.mixed_kinds(l).len()).collect();
         assert_eq!(counts, [2, 2, 3, 3, 4, 4, 4, 4]);
-        assert_eq!(t.mixed_kinds(99), RuleKind::ALL);
+        assert_eq!(t.mixed_kinds(99), RuleKind::MIXED);
 
         let fails = |edit: fn(&mut Tuning), what: &str| {
             let mut t = Tuning::default();
@@ -1068,6 +1115,15 @@ mod tests {
         fails(
             |t| t.mixed.stages[1].kinds = vec![Factors, Factors],
             "a kind is listed twice",
+        );
+        // The operation modes stay out of Mixed.
+        fails(
+            |t| t.mixed.stages[0].kinds.push(Addition),
+            "Mixed does not deal Addition",
+        );
+        fails(
+            |t| t.mixed.stages[2].kinds[0] = Division,
+            "Mixed does not deal Division",
         );
         fails(
             |t| t.mixed.badge_max = 100,
@@ -1381,6 +1437,100 @@ mod tests {
             |t| t.recipes.multiples[0].other_targets = 0,
             "every table weighs 0",
         );
+    }
+
+    /// An operation mode's recipe that can't draw a target, or names
+    /// another operation's builder, is caught and named.
+    #[test]
+    fn broken_operation_recipes_are_named() {
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(|t| t.recipes.addition.clear(), "recipes.addition is empty");
+        fails(
+            |t| t.recipes.subtraction[1].answers = None,
+            "recipes.subtraction from level 3: needs answers",
+        );
+        fails(
+            |t| t.recipes.division[0].answers = Some(Span::new(1, 10)),
+            "recipes.division from level 1: answers must run from 2 up",
+        );
+        fails(
+            |t| t.recipes.addition[2].answers = Some(Span::new(40, 30)),
+            "recipes.addition from level 5: answers must run from 2 up",
+        );
+        fails(
+            |t| t.recipes.multiplication[0].tables = vec![(2, 0), (5, 0)],
+            "recipes.multiplication from level 1: every table weighs 0",
+        );
+        fails(
+            |t| t.recipes.division[2].tables.push((13, 1)),
+            "recipes.division from level 5: tables must run from 2 to 12",
+        );
+        fails(
+            |t| t.recipes.multiplication[3].times_max = 13,
+            "recipes.multiplication from level 8: times_max must be from 2 to 12",
+        );
+        fails(
+            |t| {
+                t.recipes.multiplication[0]
+                    .builders
+                    .insert("add_facts".to_string(), 1);
+            },
+            "unknown builder \"add_facts\"",
+        );
+        fails(|t| t.recipes.division[1].from_level = 1, "rising levels");
+        fails(|t| t.operations.near_miss = 0, "operations.near_miss");
+        // One builder is enough: a times-table board is all ×.
+        let mut t = Tuning::default();
+        t.recipes.addition[0]
+            .builders
+            .retain(|k, _| k == "add_facts");
+        assert_eq!(t.validate(), Ok(()));
+    }
+
+    /// The operation modes grow by level: their answers and tables never
+    /// shrink from one level to the next, and the times tables come in as
+    /// the design says: ×2 ×5 ×10, then ×3 ×4, then up to ×9, then ×11
+    /// and ×12.
+    #[test]
+    fn operation_recipes_grow_by_level() {
+        let t = Tuning::default();
+        for (mode, stages, _) in t.recipes.operations() {
+            let at = |level| Recipes::stage(stages, level).unwrap();
+            let size = |level| {
+                let s = at(level);
+                let answers = s.answers.map_or((0, 0), |a| (a.min, a.max));
+                let top = s.tables.iter().map(|(n, _)| *n).max().unwrap_or(0);
+                (answers, top, s.times_max, s.tier)
+            };
+            for level in 1..20 {
+                let (a, b) = (size(level), size(level + 1));
+                assert!(
+                    b.0.0 >= a.0.0 && b.0.1 >= a.0.1 && b.1 >= a.1 && b.2 >= a.2 && b.3 >= a.3,
+                    "{mode} shrinks at level {}: {a:?} then {b:?}",
+                    level + 1
+                );
+            }
+            assert!(size(20) > size(1), "{mode} never grows");
+        }
+        let tables = |stages: &[Stage], level| -> Vec<u32> {
+            let s = Recipes::stage(stages, level).unwrap();
+            s.tables.iter().map(|(n, _)| *n).collect()
+        };
+        for stages in [&t.recipes.multiplication, &t.recipes.division] {
+            assert_eq!(tables(stages, 1), [2, 5, 10]);
+            assert_eq!(tables(stages, 2), [2, 5, 10]);
+            assert_eq!(tables(stages, 3), [2, 3, 4, 5, 10]);
+            assert_eq!(tables(stages, 5), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+            assert_eq!(tables(stages, 8), (2..=12).collect::<Vec<_>>());
+        }
+        // Small sums first: level 1 asks for 6 to 14.
+        let first = Recipes::stage(&t.recipes.addition, 1).unwrap();
+        assert_eq!(first.answers, Some(Span::new(6, 14)));
     }
 
     #[test]

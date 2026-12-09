@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::Tuning;
 
-/// A kind of rule, as Mixed lists the ones its boards deal.
+/// A kind of rule: one for each single mode, and the ones Mixed lists
+/// for its boards to deal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuleKind {
@@ -15,10 +16,28 @@ pub enum RuleKind {
     Factors,
     Primes,
     Equals,
+    /// The operation modes: a target, and cells that use one operation.
+    Addition,
+    Subtraction,
+    Multiplication,
+    Division,
 }
 
 impl RuleKind {
-    pub const ALL: [RuleKind; 4] = [
+    pub const ALL: [RuleKind; 8] = [
+        RuleKind::Multiples,
+        RuleKind::Factors,
+        RuleKind::Primes,
+        RuleKind::Equals,
+        RuleKind::Addition,
+        RuleKind::Subtraction,
+        RuleKind::Multiplication,
+        RuleKind::Division,
+    ];
+
+    /// The kinds a Mixed board may deal. The operation modes stay out of
+    /// Mixed: an `=t` badge already asks for any operation.
+    pub const MIXED: [RuleKind; 4] = [
         RuleKind::Multiples,
         RuleKind::Factors,
         RuleKind::Primes,
@@ -116,6 +135,9 @@ impl Tuning {
             {
                 bad.push(format!("{at}: a kind is listed twice"));
             }
+            for kind in s.kinds.iter().filter(|k| !RuleKind::MIXED.contains(k)) {
+                bad.push(format!("{at}: Mixed does not deal {kind:?}"));
+            }
         }
     }
 
@@ -141,7 +163,12 @@ impl Tuning {
                     .factors_targets(level)
                     .iter()
                     .any(|&(t, w)| t <= max && w > 0),
-                RuleKind::Primes => true,
+                // Not dealt in Mixed: `check_mixed` refuses them.
+                RuleKind::Primes
+                | RuleKind::Addition
+                | RuleKind::Subtraction
+                | RuleKind::Multiplication
+                | RuleKind::Division => true,
             };
             if !ok {
                 bad.push(format!(

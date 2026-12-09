@@ -8,7 +8,7 @@ use rand::seq::IndexedRandom;
 use rand::{Rng, RngExt};
 
 use crate::expr::{Expr, Op};
-use crate::{Ask, Builder, Rule, Value, numbers, weighted_order};
+use crate::{Ask, Builder, Rule, Value, numbers, ops, weighted_order};
 
 /// Tries for a label not already on the board before one repeats.
 const FRESH_TRIES: usize = 8;
@@ -82,7 +82,7 @@ impl<'a> Dealer<'a> {
             })
             .unwrap_or_default();
         let deck = match rule {
-            Rule::Equals(_) => None,
+            Rule::Equals(_) | Rule::Using(..) => None,
             _ => {
                 let mut answers = numbers::answers(&ask);
                 let mut once = None;
@@ -186,6 +186,7 @@ impl<'a> Dealer<'a> {
             (Rule::FactorsOf(t), false) => Value::Num(t + 1),
             (Rule::Primes, true) => Value::Num(2),
             (Rule::Primes, false) => Value::Num(1),
+            (Rule::Using(op, t), _) => Value::Expr(ops::fallback(op, t, correct)),
         }
     }
 }

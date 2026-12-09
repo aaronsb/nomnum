@@ -48,7 +48,7 @@ pub(crate) fn wrong(e: &Expr, t: i64) -> bool {
 }
 
 /// Every expression of `form` that `b` would write for `t`, unchecked.
-fn candidates(b: Builder, form: &str, t: i64, tier: u8, tuning: &Tuning) -> Vec<Expr> {
+pub(crate) fn candidates(b: Builder, form: &str, t: i64, tier: u8, tuning: &Tuning) -> Vec<Expr> {
     use Op::*;
     let e = &tuning.equals;
     let times = e.times_factors.min.max(2)..=e.times_factors.max;
