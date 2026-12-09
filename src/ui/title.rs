@@ -2,6 +2,7 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
@@ -42,6 +43,17 @@ pub fn logo_area(area: Rect) -> Rect {
 pub fn render(area: Rect, buf: &mut Buffer, selected: usize, logo: impl Widget, st: &UiStyle) {
     clear(area, buf, st);
     logo.render(logo_area(area), buf);
+    // The logo draws its empty pixels in the terminal's own background,
+    // which is not the base's black on every terminal: it would show as a
+    // box on the screen.
+    if let Some(bg) = st.base.bg {
+        let logo_cells = logo_area(area).intersection(buf.area);
+        for pos in logo_cells.positions() {
+            if buf[pos].bg == Color::Reset {
+                buf[pos].bg = bg;
+            }
+        }
+    }
 
     let mut y = 1 + LOGO_H + 1;
     centered_lines(
@@ -83,6 +95,46 @@ mod tests {
             assert!(text.contains(item), "{item}");
         }
         assert_snapshot("title", &text);
+    }
+
+    /// The title is one background from edge to edge, the logo's box
+    /// included: a cell left to the terminal's own background shows as a
+    /// rectangle wherever that is not the base's black.
+    #[test]
+    fn title_has_no_terminal_default_background() {
+        use crate::gfx::Logo;
+        use crate::gfx::palette::{ColorDepth, Palette};
+        for depth in [
+            ColorDepth::TrueColor,
+            ColorDepth::Ansi256,
+            ColorDepth::Ansi16,
+        ] {
+            for theme in [Theme::Color, Theme::Green] {
+                let palette = Palette::new(depth, theme);
+                let st = UiStyle::new(theme);
+                for (w, h) in [(100, 32), (80, 24)] {
+                    let area = Rect::new(0, 0, w, h);
+                    let mut buf = Buffer::empty(area);
+                    render(
+                        area,
+                        &mut buf,
+                        0,
+                        Logo {
+                            palette: &palette,
+                            time: 0.0,
+                        },
+                        &st,
+                    );
+                    for pos in area.positions() {
+                        assert_ne!(
+                            buf[pos].bg,
+                            Color::Reset,
+                            "{depth:?} {theme:?} {w}x{h} at {pos:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

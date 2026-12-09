@@ -176,9 +176,13 @@ def main():
     fonts = Fonts(16)
     img = Image.new("RGB", (cols * CW, rows * CH), DEFAULT_BG)
     draw = ImageDraw.Draw(img)
+    # tmux capture-pane -e prints an SGR only where the colours change, does
+    # not reset the background at a line break, and trims trailing blanks,
+    # so a row starts in the colours the row above ended in and its trimmed
+    # tail is blank in the colours it ended in.
+    fg = bg = None
+    bold = rev = False
     for y, line in enumerate(lines):
-        fg = bg = None
-        bold = rev = False
         x = 0
         for m in token.finditer(line):
             if m.group(1) is not None:
@@ -220,6 +224,9 @@ def main():
                 draw.text((x0 + dx, y0 + 1), ch, font=font, fill=f,
                           stroke_width=1 if bold else 0, stroke_fill=f)
             x += 1
+        if x < cols and not rev:
+            draw.rectangle([x * CW, y * CH, cols * CW - 1, (y + 1) * CH - 1],
+                           fill=bg or DEFAULT_BG)
     img.save(out)
 
 
