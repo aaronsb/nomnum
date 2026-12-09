@@ -98,7 +98,9 @@ Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycl
 | Extra life | Fast trill |
 | Intermission | A short original tune (8–16 notes) |
 
-**Output.** cpal, ALSA by default (PipeWire desktops route it via pipewire-alsa); a `pipewire` cargo feature enables cpal's native backend. The game thread sends sound events over a lock-free ring buffer; the cpal callback runs the synth with no locks or allocation. With no audio device the game runs silent and the status line shows "sound off". `--mute` and the M key silence it. `nomnum --dump-sfx <dir>` writes each effect as a WAV.
+**Music.** Background music uses the same instruments: triangle bass, pulse lead, noise drums, on 3–4 voices of its own so effects never cut it off, mixed below the effects. A title tune and three in-game loops, rotated by level. When 3 or fewer correct cells are left, the loop plays about 20% faster with an extra layer (Hurry); the next level starts Calm again. Music holds still while the game is paused or an explanation box is up. `--dump-sfx` also writes each loop, calm and hurry, as WAV.
+
+**Output.** cpal, ALSA by default (PipeWire desktops route it via pipewire-alsa); a `pipewire` cargo feature enables cpal's native backend. The game thread sends sound events over a lock-free ring buffer; the cpal callback runs the synth with no locks or allocation. With no audio device the game runs silent and the status line shows "sound off". `--mute` silences everything; M toggles music and N toggles effects, and both choices are saved. `nomnum --dump-sfx <dir>` writes each effect as a WAV.
 
 **Device choice.** At startup, enumerate the output devices and let the player pick one. The choice is saved in config and preselected next time.
 
@@ -127,10 +129,11 @@ Screens: startup check (sextant test + audio device pick), title (animated sexta
 | Arrows, WASD, hjkl | Move |
 | Space, Enter | Eat |
 | P | Pause |
-| M | Mute or unmute |
+| M | Music on or off |
+| N | Sound effects on or off |
 | Q, Esc | Quit to the menu (asks to confirm) |
 
-Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
+Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `music = true|false`, `sfx = true|false`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
 
 Flags: `--mode`, `--level`, `--seed` (repeatable boards), `--mute`, `--dump-sfx <dir>`.
 
