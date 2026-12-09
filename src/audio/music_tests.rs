@@ -692,10 +692,15 @@ fn level_run(seed: u64, secs: f32, tunes_muted: bool, ambience_muted: bool) -> V
 /// and keeps quiet between them. Either way it keeps time: the same
 /// sections start on the same samples, each section that is on sounds
 /// exactly as with everything on once a 2 ms ramp is past, and each
-/// that is off is silent past the same ramp.
+/// that is off is silent past the same ramp. (The one exception: with the
+/// music off the tune's last notes do not ring into the ambience as they
+/// do with everything on, so the ambience is compared from its first
+/// event; `a_muted_tune_does_not_ring_into_the_ambience` covers the
+/// silence before it.)
 #[test]
 fn music_and_ambience_mute_apart_and_the_director_keeps_time() {
     let ramp = ramp_len(FAST_RATE);
+    let first_event = (super::ambience::params::DRONE_FIRST.0 * FAST_RATE as f32) as usize;
     for seed in [1, 2] {
         let all = level_run(seed, 240.0, false, false);
         let no_music = level_run(seed, 240.0, true, false);
@@ -719,12 +724,39 @@ fn music_and_ambience_mute_apart_and_the_director_keeps_time() {
                 Now::Ambient => (no_music[i].1, no_ambience[i].1),
                 _ => (no_ambience[i].1, no_music[i].1),
             };
-            assert_eq!(on, full, "seed {seed} sample {i} {now:?}");
+            let tail = now == Now::Ambient && since_change < first_event;
+            if !tail {
+                assert_eq!(on, full, "seed {seed} sample {i} {now:?}");
+            }
             assert_eq!(off, 0.0, "seed {seed} sample {i} {now:?}");
-            heard[usize::from(now == Now::Ambient)] += usize::from(on != 0.0);
+            heard[usize::from(now == Now::Ambient)] += usize::from(on != 0.0 && !tail);
         }
         assert!(heard[0] > 0 && heard[1] > 0, "seed {seed}: {heard:?}");
     }
+}
+
+/// With the music off and the ambience on, nothing sounds from each
+/// tune-to-ambience handover (once the gate's ramp is past) until the
+/// ambience's first event: the muted tune's last bass note and drum hit
+/// do not ring into the stretch.
+#[test]
+fn a_muted_tune_does_not_ring_into_the_ambience() {
+    let ramp = ramp_len(FAST_RATE);
+    let quiet = (super::ambience::params::DRONE_FIRST.0 * FAST_RATE as f32) as usize;
+    let mut boundaries = 0;
+    for seed in 1..=5 {
+        let run = level_run(seed, 300.0, true, false);
+        for i in 1..run.len() {
+            if run[i].0 == Now::Ambient && run[i - 1].0 != Now::Ambient {
+                boundaries += 1;
+                let end = (i + quiet).min(run.len());
+                for (j, x) in run.iter().enumerate().take(end).skip(i + ramp) {
+                    assert_eq!(x.1, 0.0, "seed {seed} boundary {i} sample {j}");
+                }
+            }
+        }
+    }
+    assert!(boundaries >= 5, "only {boundaries} boundaries");
 }
 
 /// Muting the music cuts the tune at once, as it always has, and the

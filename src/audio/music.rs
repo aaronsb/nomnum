@@ -102,6 +102,11 @@ impl MVoice {
         self.wobble_hz = hz;
     }
 
+    /// End the note now; everything else about the voice stays.
+    fn cut(&mut self) {
+        self.pos = self.len;
+    }
+
     pub fn next(&mut self, sr: f32) -> f32 {
         if self.pos >= self.len {
             return 0.0;
@@ -312,6 +317,13 @@ impl Music {
             Section::Ambient { secs } => {
                 let (root, major) = self.tune.chords[0];
                 self.ambient = true;
+                if self.tunes_muted {
+                    // The tune's last notes still ring; the gate now opens
+                    // by the ambience and would let them through.
+                    for v in &mut self.voices {
+                        v.cut();
+                    }
+                }
                 self.amb
                     .start(secs, root, major, &mut self.amb_rng, self.sr);
             }

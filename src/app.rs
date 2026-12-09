@@ -500,12 +500,8 @@ impl App {
     /// The status line's note about sound, or `None` when all is on.
     fn sound_note(&self) -> Option<&'static str> {
         let available = self.audio.as_ref().is_some_and(Audio::available);
-        match (self.muted || !available, self.config.music, self.config.sfx) {
-            (true, _, _) | (false, false, false) => Some("sound off"),
-            (false, false, true) => Some("music off"),
-            (false, true, false) => Some("effects off"),
-            (false, true, true) => None,
-        }
+        let c = &self.config;
+        sound_note_for(self.muted || !available, c.music, c.ambience, c.sfx)
     }
 
     /// What the music should be doing on the current screen.
@@ -1063,9 +1059,42 @@ impl App {
     }
 }
 
+/// What the status line says is off: "sound off" only when nothing
+/// plays, else the settings that are off (the ambience has no note of
+/// its own: it is on or the sound is off).
+fn sound_note_for(silent: bool, music: bool, ambience: bool, sfx: bool) -> Option<&'static str> {
+    match (silent || !(music || ambience || sfx), music, sfx) {
+        (true, _, _) => Some("sound off"),
+        (false, false, false) => Some("music and effects off"),
+        (false, false, true) => Some("music off"),
+        (false, true, false) => Some("effects off"),
+        (false, true, true) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sound_note_names_what_is_off() {
+        // (music, ambience, effects) -> the note, with the sound available.
+        let cases = [
+            ((true, true, true), None),
+            ((false, true, true), Some("music off")),
+            ((true, false, true), None),
+            ((true, true, false), Some("effects off")),
+            ((false, false, true), Some("music off")),
+            ((false, true, false), Some("music and effects off")),
+            ((true, false, false), Some("effects off")),
+            ((false, false, false), Some("sound off")),
+        ];
+        for ((m, a, e), note) in cases {
+            assert_eq!(sound_note_for(false, m, a, e), note, "{m} {a} {e}");
+            // Muted or no device: silent whatever the settings say.
+            assert_eq!(sound_note_for(true, m, a, e), Some("sound off"));
+        }
+    }
 
     #[test]
     fn every_event_maps_to_its_sound() {
