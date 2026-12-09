@@ -1,0 +1,142 @@
+# nomnum design
+
+nomnum is a math arcade game for the Linux terminal, written in Rust on ratatui (crossterm backend) and cpal. You steer the Nommer around a grid, eat every cell that fits the rule shown above the board, and dodge Snarks that wander in from the edges. It exists to build quick mental arithmetic in a player around 12–13 years old, so every wrong answer explains itself.
+
+It must run well in kitty and in vtium (a Linux-console terminal that draws Symbols for Legacy Computing glyphs, including sextants, with its own sprite font). The game is original: its own names, sprites, sounds, title screen and text. It does not reproduce any existing game's characters, art, music or level data.
+
+## Goals
+
+- Plays in any modern Linux terminal at 80×24 or larger; installs with `cargo install`.
+- Teaches: every wrong answer shows why it was wrong.
+- Degrades cleanly: works with no sound device and without truecolor.
+- Non-goals for v1: mouse support, network play.
+
+## Gameplay
+
+The board is a grid of cells, each holding a number or an expression. It is 6 columns × 5 rows at 80×24 and gains cells on larger terminals. A rule sits above the board. A level is cleared by eating every cell that fits the rule.
+
+| Mode | Rule shown | Correct examples | How it gets harder |
+|---|---|---|---|
+| Multiples | MULTIPLES OF 7 | 21, 56 | n runs 2–5 at level 1, up to 12; values up to 12n |
+| Factors | FACTORS OF 36 | 4, 9, 18 | targets start at 12–30 and rise to 100 |
+| Primes | PRIMES | 13, 29 | range 2–29 at level 1, widening to 2–150 |
+| Equals | EQUALS 12 | 7+5, 3×4, 36÷3 | + only at level 1; −, × and ÷ join at levels 2, 3 and 4 |
+| Mixed | rotates through the four, one per level | — | as above |
+
+**Board generation.** About 40% of cells are correct, with at least 7 correct per 30 cells (scale for larger boards). Wrong values come from the same range so they look plausible, such as near-miss expressions in Equals (8+5 when the target is 12). Equals expressions use whole numbers only: no negative results, ÷ only when it divides evenly. Labels must fit in 9 columns.
+
+**Moving and eating.** Each key press moves the Nommer one cell (no wrap at edges). Space or Enter eats the cell it sits on. Eating an empty cell does nothing.
+
+- Correct: the cell empties; score += 5 × level.
+- Wrong: lose a life, play freezes, and a box explains the mistake. The wrong value stays on the board.
+
+Example explanations:
+
+- 15 is not a multiple of 4: 4×3 = 12 and 4×4 = 16.
+- 20 is not a factor of 36: 36 ÷ 20 = 1 remainder 16.
+- 1 is not prime: a prime has exactly two factors, 1 and itself.
+- 9 is not prime: 9 = 3×3.
+- 8+5 = 13, not 12.
+
+**Levels and lives.** Clearing a level scores a bonus of 25 × level. Every third level ends with a short intermission. Start with 3 lives, earn one more every 1,000 points, hold at most 6.
+
+## Snarks
+
+Snarks enter from the board's edges; one touch costs a life. A new type joins at each of the first four levels.
+
+| Snark | Colour | Behaviour | First level |
+|---|---|---|---|
+| Drifter | red | Enters and crosses the board in a straight line, then leaves | 1 |
+| Hopper | magenta | Hops at random for about 10 moves, then exits by the nearest edge | 2 |
+| Stalker | yellow | Steps toward the Nommer 80% of the time; moves at 1.4× the base step interval so it can be outrun | 3 |
+| Scrambler | cyan | Wanders at random and replaces each number it leaves with a new one (new value drawn by the board generator for the current rule) | 4 |
+
+**Entry warning.** A flashing marker shows at the board edge by the entry cell 1.5 s before a Snark steps in. A Snark is never queued to enter at the Nommer's cell.
+
+**Collision.** A Snark stepping onto the Nommer, or the Nommer walking into a Snark, costs a life. All Snarks then leave the board and the spawn timer restarts.
+
+**Difficulty**, with level L:
+
+- Most Snarks on the board at once: min(1 + ⌊L/2⌋, 5)
+- Seconds between spawns: max(2.5, 8 − 0.6L), ±20% jitter
+- Seconds per Snark step: max(0.35, 1.1 − 0.07L)
+
+## Graphics
+
+The board is drawn as a pixel image and packed into terminal cells with sextant glyphs (U+1FB00–U+1FB3B; each cell is 2×3 pixels). The sextant set lacks the empty, full, left-half and right-half patterns; use space, █, ▌ and ▐ for those. No fallback glyph set: a startup check shows a test pattern so the player can tell at once whether their font draws sextants.
+
+**Two-colour cell packer.** Per frame:
+
+1. Draw the scene into an indexed-colour framebuffer at sub-cell resolution: grid lines, cell backgrounds, sprites.
+2. For each terminal cell, read its 6 pixels, pick the two most common colours, snap every pixel to the nearer of the two.
+3. Turn the on/off pattern into a glyph, first colour as foreground, second as background.
+
+A cell holding three or more colours loses detail; sprites keep at most two colours per cell where it counts (eyes, mouth). The board colour under a sprite is the second colour, so sprites blend in with no box.
+
+**Layout.** At 80×24 the board is 6×5 grid cells, 60 columns × 20 rows. Each grid cell is 10 × 4 terminal cells (20 × 12 sextant pixels). Grid lines are 1-pixel lines in the framebuffer, not box-drawing characters. In each grid cell the top 3 rows are pixel space for sprites and the bottom row is the number or expression as crisp text. A status line above the board shows level, score and lives, plus the rule line; a message line sits below.
+
+**Startup check.** At launch, measure the terminal and fit as many grid cells as the space allows (minimum 6×5 at 80×24). Draw a sextant test pattern in the same screen. If it doesn't render, the player can exit and read a short note on getting a font and terminal that draw sextants (kitty, vtium, WezTerm, foot, or a font such as Iosevka / Cascadia that carries Legacy Computing).
+
+**Resizing during play.** A low-frequency check re-reads the terminal size. Smaller than launch: pause and ask for the window to be restored. Larger: keep playing, show a notice. The board keeps its launch layout either way.
+
+**Sprites and motion.** Sprites are small bitmaps at sextant resolution, stored as text art in the source (`..##..` rows with a palette key). Nommer: idle plus two chomp frames. Each Snark: two walk frames. Game logic stays on the grid; rendering interpolates sprites between cells over 100 ms for the Nommer and over each Snark's step time. Sprites cross label rows while moving; the pixels win for those frames. Render at 30 fps; ratatui only writes changed cells.
+
+**Colour.** Default palette: 16 colours in the spirit of 1980s home-computer low-res palettes. 24-bit colour when `COLORTERM` is `truecolor` or `24bit`, otherwise nearest of the 256 xterm colours, otherwise 16 ANSI colours. An optional green-screen theme draws everything in shades of phosphor green.
+
+## Sound
+
+Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycle, sawtooth, triangle, plus noise. Each effect is a short sequence of steps (waveform, pitch fixed or linear sweep, length), written in code. Notes start and stop at full level, no attack-decay envelope (a 1–2 ms click guard at boundaries is fine). Waveform edges band-limited with PolyBLEP. A few voices summed, then master volume and mute. cpal is the only audio dependency (plus rtrb for the lock-free queue).
+
+| Event | Sound |
+|---|---|
+| Move | One soft click |
+| Correct eat | Two quick rising blips |
+| Wrong eat | Low falling buzz, about 300 ms |
+| Snark warning | Two short high chirps |
+| Caught by a Snark | Long downward sweep |
+| Level clear | A short rising run of 5 notes |
+| Extra life | Fast trill |
+| Intermission | A short original tune (8–16 notes) |
+
+**Output.** cpal, ALSA by default (PipeWire desktops route it via pipewire-alsa); a `pipewire` cargo feature enables cpal's native backend. The game thread sends sound events over a lock-free ring buffer; the cpal callback runs the synth with no locks or allocation. With no audio device the game runs silent and the status line shows "sound off". `--mute` and the M key silence it. `nomnum --dump-sfx <dir>` writes each effect as a WAV.
+
+**Device choice.** At startup, enumerate the output devices and let the player pick one. The choice is saved in config and preselected next time.
+
+## Architecture
+
+Single binary. Input and game logic share the main thread with the renderer; sound runs on cpal's callback thread and only reads from the queue.
+
+**Main loop.** Poll input until the next tick. Advance the game in fixed 1/60 s steps. Render at 30 fps.
+
+| Module | Owns |
+|---|---|
+| `game/` | rules, board generation, Nommer, Snarks, scoring, phases. Pure logic, no terminal or audio code. |
+| `gfx/` | framebuffer, cell packer, sprites, palette, board widget, sextant test, title logo |
+| `audio/` | oscillators, effect sequencer, cpal output, device list, WAV dump |
+| `ui/` | screens, status line, key mapping |
+| `app.rs` | main loop, screen state machine, resize check |
+| `store.rs` | config and high scores |
+| `cli.rs` | flags |
+
+## Screens, controls, settings
+
+Screens: startup check (sextant test + audio device pick), title (animated sextant-pixel logo and menu), mode select, level intro, play, pause, intermission, game over with name entry, high scores, how to play, settings.
+
+| Key | Action |
+|---|---|
+| Arrows, WASD, hjkl | Move |
+| Space, Enter | Eat |
+| P | Pause |
+| M | Mute or unmute |
+| Q, Esc | Quit to the menu (asks to confirm) |
+
+Files (XDG): `~/.config/nomnum/config.toml` with `color = "auto" | "truecolor" | "256" | "16"`, `theme = "color" | "green"`, `volume = 0.0–1.0`, `audio_device = "<name>"`; `~/.local/share/nomnum/scores.json`, top 10 per mode with name, score, level, date.
+
+Flags: `--mode`, `--level`, `--seed` (repeatable boards), `--mute`, `--dump-sfx <dir>`.
+
+## Testing
+
+- Unit tests for each rule mode and board generation, including the minimum correct-cell count.
+- Packer tests: known pixel patterns map to the expected glyph and colours.
+- Screen snapshots with ratatui's `TestBackend`, fixed seed.
+- Audio checked by ear from `--dump-sfx` WAVs; unit tests for sequence lengths and no NaN/clipping.
