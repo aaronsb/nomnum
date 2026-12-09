@@ -1,7 +1,7 @@
 //! Oscillators and the voice pool. Everything here is allocation-free so
 //! it can run inside the audio callback.
 
-use super::music::{MUSIC_GAIN, Music, MusicCmd};
+use super::music::{MUSIC_GAIN, Music, MusicCmd, Now};
 
 /// Sample rate used for offline rendering and WAV dumps.
 pub const RENDER_RATE: u32 = 44_100;
@@ -252,6 +252,10 @@ impl Synth {
 
     pub fn music_command(&mut self, cmd: MusicCmd) {
         self.music.command(cmd);
+    }
+
+    pub fn music_now(&self) -> Now {
+        self.music.now()
     }
 
     /// Start every track of an effect, stealing the oldest voices if full.

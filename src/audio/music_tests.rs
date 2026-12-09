@@ -1,0 +1,477 @@
+//! Tests of the tunes, the director and the ambience.
+
+use super::ambience::{Ambience, Counts};
+use super::director::{Plan, Rng, Section, params};
+use super::music::{self, Music, MusicCmd, Now};
+use super::synth::{self, RENDER_RATE};
+use super::tunes::{Loop, POOL, TITLE};
+use super::{Sfx, Track};
+
+/// A low rate for long simulated runs; the timing logic is the same.
+const FAST_RATE: u32 = 8_000;
+
+fn every_tune() -> Vec<(&'static str, MusicCmd, &'static Loop)> {
+    let mut v = vec![("title", MusicCmd::Play(Track::Title), &TITLE)];
+    for (n, l) in POOL.iter().enumerate() {
+        v.push((l.name, MusicCmd::Loop(n), *l));
+    }
+    v
+}
+
+fn peak(b: &[f32]) -> f32 {
+    b.iter().fold(0.0f32, |m, x| m.max(x.abs()))
+}
+
+fn rms(b: &[f32]) -> f32 {
+    (b.iter().map(|x| x * x).sum::<f32>() / b.len().max(1) as f32).sqrt()
+}
+
+fn fnv(b: &[f32]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for s in b {
+        for byte in s.to_bits().to_le_bytes() {
+            h = (h ^ byte as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{h:016x}")
+}
+
+/// Seconds in one pass of a tune, calm.
+fn pass_secs(l: &Loop) -> f32 {
+    l.bars as f32 * 16.0 * 60.0 / (l.bpm * 4.0)
+}
+
+#[test]
+fn tunes_are_well_formed() {
+    assert!(POOL.len() >= 8);
+    for (name, _, l) in every_tune() {
+        let total: usize = l.lead.iter().map(|&(_, n)| n as usize).sum();
+        assert_eq!(total, l.bars * 16, "{name} lead length");
+        // Every bar line falls between two notes.
+        let mut at = 0;
+        let mut starts = vec![];
+        for &(_, n) in l.lead {
+            starts.push(at);
+            at += n as usize;
+        }
+        for bar in 0..l.bars {
+            assert!(starts.contains(&(bar * 16)), "{name} bar {bar}");
+        }
+        assert_eq!(l.chords.len(), l.bars, "{name}");
+        assert!((8..=16).contains(&l.bars), "{name}");
+        assert_eq!(l.bass.len(), 16, "{name}");
+        assert!(l.bass.bytes().all(|b| b"rotf.".contains(&b)), "{name}");
+        assert!(l.drums.iter().all(|d| d.len() == 16), "{name}");
+        assert!((100.0..=140.0).contains(&l.bpm), "{name}");
+        assert!((0.0..0.4).contains(&l.swing), "{name}");
+        assert!(
+            l.lead
+                .iter()
+                .all(|&(m, _)| m == 0 || (60..=96).contains(&m))
+        );
+    }
+}
+
+/// Checksums of the title and the first three level tunes as the
+/// operator approved them, before the director existed.
+#[test]
+fn existing_tunes_unchanged() {
+    let gold = [
+        (
+            MusicCmd::Play(Track::Title),
+            "92dd6134decc3356",
+            "f1f4bf8b7054c209",
+        ),
+        (MusicCmd::Loop(0), "413c09388000ea62", "42a2a984da116edd"),
+        (MusicCmd::Loop(1), "f2d9e108bae83de4", "e813c4f95e4ea2e2"),
+        (MusicCmd::Loop(2), "5c19bed2e22fb4f1", "046b7adae8691f5f"),
+    ];
+    for (cmd, calm, hurry) in gold {
+        assert_eq!(fnv(&music::render(cmd, false, 2)), calm, "{cmd:?} calm");
+        assert_eq!(fnv(&music::render(cmd, true, 2)), hurry, "{cmd:?} hurry");
+    }
+}
+
+#[test]
+fn tunes_render_sanely() {
+    for (name, cmd, _) in every_tune() {
+        for hurry in [false, true] {
+            let b = music::render(cmd, hurry, 1);
+            assert!(b.iter().all(|x| x.is_finite()), "{name}");
+            let p = peak(&b);
+            assert!(p > 0.05 && p <= 1.0, "{name} peak {p}");
+        }
+    }
+}
+
+#[test]
+fn tunes_mix_under_effects() {
+    for (name, cmd, _) in every_tune() {
+        let mut s = synth::Synth::new(RENDER_RATE);
+        s.music_command(MusicCmd::Hurry(name.len() % 2 == 0));
+        s.music_command(cmd);
+        let mut out = Vec::new();
+        for i in 0..RENDER_RATE * 3 {
+            if i % 3000 == 0 {
+                s.trigger(Sfx::ALL[(i / 3000) as usize % Sfx::ALL.len()]);
+            }
+            out.push(s.next_sample());
+        }
+        assert!(
+            out.iter().all(|x| x.is_finite() && x.abs() <= 1.0),
+            "{name}"
+        );
+        assert!(rms(&out) > 0.02, "{name} silent");
+    }
+}
+
+#[test]
+fn hurry_is_shorter() {
+    for (name, cmd, _) in every_tune() {
+        let calm = music::render(cmd, false, 1).len() as f32;
+        let hurry = music::render(cmd, true, 1).len() as f32;
+        let ratio = calm / hurry;
+        assert!((ratio - 1.2).abs() < 0.01, "{name} ratio {ratio}");
+    }
+}
+
+fn mix(music_muted: bool, sfx_muted: bool, with_music: bool, with_sfx: bool) -> Vec<f32> {
+    let mut s = synth::Synth::new(RENDER_RATE);
+    s.music_muted = music_muted;
+    s.sfx_muted = sfx_muted;
+    if with_music {
+        s.music_command(MusicCmd::Play(Track::Play(3)));
+    }
+    let mut out = Vec::new();
+    for i in 0..RENDER_RATE {
+        if with_sfx && i % 4000 == 0 {
+            s.trigger(Sfx::Caught);
+            s.trigger(Sfx::Intermission);
+        }
+        out.push(s.next_sample());
+    }
+    out
+}
+
+#[test]
+fn music_and_sfx_mutes_are_independent() {
+    let sfx_only = mix(false, false, false, true);
+    assert_eq!(mix(true, false, true, true), sfx_only);
+    let music_only = mix(false, false, true, false);
+    assert_eq!(mix(false, true, true, true), music_only);
+    assert!(music_only.iter().any(|&x| x != 0.0));
+    let both = mix(true, true, true, true);
+    assert!(both.iter().all(|&x| x == 0.0));
+    let all = mix(false, false, true, true);
+    assert!(all.iter().all(|x| x.abs() <= 1.0 && x.is_finite()));
+}
+
+#[test]
+fn plan_alternates_and_never_repeats_a_tune() {
+    let (lo, hi) = params::AMBIENT_SECS;
+    for seed in 0..300 {
+        let mut last: Vec<usize> = vec![];
+        for (i, s) in Plan::fresh(seed).take(120).enumerate() {
+            match s {
+                Section::Tune { tune, passes } => {
+                    assert_eq!(i % 2, 0, "seed {seed}: a tune must follow ambience");
+                    assert!(!last.contains(&tune), "seed {seed}: tune {tune} again");
+                    assert!((1..=2).contains(&passes));
+                    last.insert(0, tune);
+                    last.truncate(params::AVOID_RECENT);
+                }
+                Section::Ambient { secs } => {
+                    assert_eq!(i % 2, 1, "seed {seed}");
+                    assert!((lo..hi).contains(&secs), "seed {seed}: {secs}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn plan_uses_the_whole_pool_and_both_pass_counts() {
+    let mut seen = [0; POOL.len()];
+    let mut passes = [0; 3];
+    for s in Plan::fresh(42).take(400) {
+        if let Section::Tune { tune, passes: p } = s {
+            seen[tune] += 1;
+            passes[p as usize] += 1;
+        }
+    }
+    assert!(seen.iter().all(|&n| n > 5), "{seen:?}");
+    assert!(passes[1] > 40 && passes[2] > 40, "{passes:?}");
+}
+
+#[test]
+fn a_new_level_does_not_open_with_the_last_tune() {
+    for seed in 0..100 {
+        let mut first = Plan::fresh(seed);
+        let Some(Section::Tune { tune, .. }) = first.next() else {
+            panic!("a level starts with a tune");
+        };
+        let mut next = Plan::new(seed + 1, first.recent());
+        let Some(Section::Tune { tune: t2, .. }) = next.next() else {
+            panic!("a level starts with a tune");
+        };
+        assert_ne!(tune, t2);
+    }
+}
+
+/// The sections a level actually plays, as (start second, what).
+fn timeline(seed: u64, secs: f32) -> Vec<(f32, Now)> {
+    let mut m = Music::new(FAST_RATE);
+    m.command(MusicCmd::Play(Track::Play(seed)));
+    let mut out: Vec<(f32, Now)> = vec![];
+    for i in 0..(secs * FAST_RATE as f32) as usize {
+        m.next_sample();
+        let now = m.now();
+        if out.last().map(|l| l.1) != Some(now) {
+            out.push((i as f32 / FAST_RATE as f32, now));
+        }
+    }
+    out
+}
+
+#[test]
+fn director_follows_its_plan() {
+    for seed in [1, 2, 99] {
+        let tl = timeline(seed, 600.0);
+        let plan: Vec<Section> = Plan::fresh(seed).take(tl.len()).collect();
+        assert!(tl.len() >= 10, "seed {seed}: only {} sections", tl.len());
+        for (i, w) in tl.windows(2).enumerate() {
+            let len = w[1].0 - w[0].0;
+            match (w[0].1, plan[i]) {
+                (Now::Tune(t), Section::Tune { tune, passes }) => {
+                    assert_eq!(t, tune, "seed {seed} section {i}");
+                    let want = passes as f32 * pass_secs(POOL[t]);
+                    assert!((len - want).abs() < 0.01, "seed {seed}: {len} vs {want}");
+                }
+                (Now::Ambient, Section::Ambient { secs }) => {
+                    assert!((len - secs).abs() < 0.02, "seed {seed}: {len} vs {secs}");
+                    let (lo, hi) = params::AMBIENT_SECS;
+                    assert!((lo - 0.02..hi + 0.02).contains(&len));
+                }
+                other => panic!("seed {seed} section {i}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_run_is_deterministic() {
+    let run = |seed| {
+        let mut m = Music::new(FAST_RATE);
+        m.command(MusicCmd::Play(Track::Play(seed)));
+        (0..FAST_RATE * 90)
+            .map(|_| m.next_sample())
+            .collect::<Vec<_>>()
+    };
+    let a = run(5);
+    assert_eq!(a, run(5));
+    assert_ne!(a, run(6));
+}
+
+#[test]
+fn a_level_starts_with_a_tune() {
+    let mut m = Music::new(FAST_RATE);
+    m.command(MusicCmd::Play(Track::Play(1)));
+    m.next_sample();
+    assert!(matches!(m.now(), Now::Tune(_)));
+    while m.now() != Now::Ambient {
+        m.next_sample();
+    }
+    // A new level during ambience starts its tune at once.
+    m.command(MusicCmd::Play(Track::Play(2)));
+    assert!(matches!(m.now(), Now::Tune(_)));
+    // Resending the same level changes nothing.
+    let before = m.now();
+    for _ in 0..1000 {
+        m.next_sample();
+    }
+    m.command(MusicCmd::Play(Track::Play(2)));
+    assert_eq!(m.now(), before);
+}
+
+/// Pause a copy of the music at `at` samples for a while; once resumed
+/// it must sound exactly like the copy that never paused.
+fn pause_matches(cmd: MusicCmd, at: usize) -> Now {
+    let mut a = Music::new(FAST_RATE);
+    let mut b = Music::new(FAST_RATE);
+    a.command(cmd);
+    b.command(cmd);
+    for _ in 0..at {
+        a.next_sample();
+        b.next_sample();
+    }
+    let now = a.now();
+    b.command(MusicCmd::Pause(true));
+    assert!((0..FAST_RATE * 5).all(|_| b.next_sample() == 0.0));
+    assert_eq!(b.now(), now);
+    b.command(MusicCmd::Pause(false));
+    let rest_a: Vec<f32> = (0..FAST_RATE * 60).map(|_| a.next_sample()).collect();
+    let rest_b: Vec<f32> = (0..FAST_RATE * 60).map(|_| b.next_sample()).collect();
+    assert_eq!(rest_a, rest_b, "{cmd:?} at {at}");
+    now
+}
+
+#[test]
+fn pause_holds_position() {
+    let r = FAST_RATE as usize;
+    assert_eq!(
+        pause_matches(MusicCmd::Play(Track::Title), r / 2),
+        Now::Title
+    );
+    let level = MusicCmd::Play(Track::Play(1));
+    assert!(matches!(pause_matches(level, r * 3), Now::Tune(_)));
+    let tl = timeline(1, 120.0);
+    let amb = tl.iter().find(|s| s.1 == Now::Ambient).unwrap().0;
+    let at = ((amb + 5.0) * FAST_RATE as f32) as usize;
+    assert_eq!(pause_matches(level, at), Now::Ambient);
+}
+
+#[test]
+fn ambience_is_quiet_and_sparse() {
+    for (n, l) in POOL.iter().enumerate() {
+        let amb = music::render_ambient(n, n as u64, 30.0, false);
+        assert!((amb.len() as f32 / RENDER_RATE as f32 - 30.0).abs() < 0.02);
+        assert!(amb.iter().all(|x| x.is_finite()));
+        let tune = music::render(MusicCmd::Loop(n), false, 1);
+        let (a, t) = (rms(&amb), rms(&tune));
+        assert!(a > 0.002, "{} ambience silent: {a}", l.name);
+        assert!(a < t * 0.35, "{}: ambience {a} vs tune {t}", l.name);
+        assert!(peak(&amb) < peak(&tune), "{}", l.name);
+    }
+}
+
+#[test]
+fn ambience_ends_quietly() {
+    // Nothing is left sounding when the next tune starts.
+    for seed in 0..20 {
+        let amb = music::render_ambient(seed as usize % POOL.len(), seed, 15.0, false);
+        let tail = &amb[amb.len() - RENDER_RATE as usize / 4..];
+        assert!(tail.iter().all(|&x| x == 0.0), "seed {seed}");
+    }
+}
+
+/// Run ambient stretches for seeds `0..seeds` and add up their events.
+fn ambience_counts(seeds: u64, secs: f32, hurry: bool) -> Counts {
+    let mut total = Counts::default();
+    for seed in 0..seeds {
+        let mut amb = Ambience::IDLE;
+        let mut rng = Rng::new(seed);
+        let mut v = [music::MVoice::IDLE; 4];
+        amb.start(secs, 45, false, &mut rng, FAST_RATE as f32);
+        while amb.step(&mut v, &mut rng, hurry) {}
+        let c = amb.counts;
+        total.drones += c.drones;
+        total.fragments += c.fragments;
+        total.chirps += c.chirps;
+        total.gusts += c.gusts;
+        total.walks += c.walks;
+        total.creaks += c.creaks;
+    }
+    total
+}
+
+#[test]
+fn hurry_speeds_up_the_blips() {
+    let calm = ambience_counts(10, 40.0, false);
+    let hurry = ambience_counts(10, 40.0, true);
+    let blips = |c: Counts| (c.fragments + c.chirps) as f32;
+    assert!(blips(hurry) > blips(calm) * 1.4, "{calm:?} {hurry:?}");
+}
+
+#[test]
+fn ambience_uses_every_sound_sparingly() {
+    let secs = 30.0;
+    let c = ambience_counts(20, secs, false);
+    let per_stretch = |n: u32| n as f32 / 20.0;
+    assert!(
+        c.chirps > 0 && c.creaks > 0 && c.gusts > 0 && c.walks > 0,
+        "{c:?}"
+    );
+    // Sparse: a few texture events and a handful of blips per stretch.
+    assert!(per_stretch(c.gusts + c.walks) <= 4.0, "{c:?}");
+    assert!(per_stretch(c.creaks) <= 2.0, "{c:?}");
+    assert!(per_stretch(c.fragments + c.chirps) <= secs / 2.0, "{c:?}");
+}
+
+fn note_name(m: u8) -> String {
+    const N: [&str; 12] = [
+        "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+    ];
+    format!("{}{}", N[m as usize % 12], m / 12 - 1)
+}
+
+/// Numbers for the operator, who cannot be asked to listen to every
+/// render: `cargo test --release music_report -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints a report"]
+fn music_report() {
+    println!("\nTUNES");
+    println!(
+        "  # | name                 | key | bpm | swing | bars | notes | range    | pass s | rms"
+    );
+    for (i, (name, cmd, l)) in every_tune().into_iter().enumerate() {
+        let notes: Vec<u8> = l.lead.iter().map(|n| n.0).filter(|&m| m != 0).collect();
+        let lo = *notes.iter().min().unwrap();
+        let hi = *notes.iter().max().unwrap();
+        let (root, major) = l.chords[0];
+        let key = format!(
+            "{}{}",
+            note_name(root).trim_end_matches(char::is_numeric),
+            if major { "" } else { "m" }
+        );
+        let r = rms(&music::render(cmd, false, 1));
+        let idx = if i == 0 {
+            "T".to_string()
+        } else {
+            (i - 1).to_string()
+        };
+        println!(
+            "  {idx} | {name:20} | {key:3} | {:3} | {:5.2} | {:4} | {:5} | {:>3}–{:<4} | {:6.1} | {:.3}",
+            l.bpm,
+            l.swing,
+            l.bars,
+            notes.len(),
+            note_name(lo),
+            note_name(hi),
+            pass_secs(l),
+            r
+        );
+    }
+    println!("\nAMBIENCE vs TUNE (RMS, 30 s ambience vs one pass)");
+    for (n, l) in POOL.iter().enumerate() {
+        let a = rms(&music::render_ambient(n, 7, 30.0, false));
+        let t = rms(&music::render(MusicCmd::Loop(n), false, 1));
+        println!(
+            "  after {n} {:20} ambience {a:.4}  tune {t:.4}  ratio {:.2}",
+            l.name,
+            a / t
+        );
+    }
+    let c = ambience_counts(100, 30.0, false);
+    println!("\nAMBIENCE events per 30 s stretch, mean of 100 seeds: {c:?} / 100");
+    let h = ambience_counts(100, 30.0, true);
+    println!("  in Hurry: {h:?} / 100");
+    for seed in [1u64, 2] {
+        println!("\nLEVEL seed {seed}, 10 minutes");
+        let tl = timeline(seed, 600.0);
+        for (i, (at, now)) in tl.iter().enumerate() {
+            let end = tl.get(i + 1).map(|n| n.0).unwrap_or(600.0);
+            let what = match now {
+                Now::Tune(t) => format!("tune {t} {}", POOL[*t].name),
+                other => format!("{other:?}"),
+            };
+            println!(
+                "  {:3}:{:04.1} – {:3}:{:04.1}  {:5.1}s  {what}",
+                (at / 60.0) as u32,
+                at % 60.0,
+                (end / 60.0) as u32,
+                end % 60.0,
+                end - at
+            );
+        }
+    }
+}

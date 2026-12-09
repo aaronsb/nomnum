@@ -210,35 +210,145 @@ where
     let flags = Arc::clone(flags);
     dev.build_output_stream(
         config,
-        move |data: &mut [T], _| {
-            synth.volume = f32::from_bits(flags.volume.load(Ordering::Relaxed));
-            synth.muted = flags.muted.load(Ordering::Relaxed);
-            synth.music_muted = flags.music_muted.load(Ordering::Relaxed);
-            synth.sfx_muted = flags.sfx_muted.load(Ordering::Relaxed);
-            while let Ok(ev) = rx.pop() {
-                match ev {
-                    Event::Sfx(sfx) => {
-                        if !synth.muted {
-                            synth.trigger(sfx);
-                        }
-                    }
-                    Event::Music(cmd) => synth.music_command(cmd),
-                }
-            }
-            for frame in data.chunks_mut(channels) {
-                let v = T::from_sample(synth.next_sample());
-                frame.fill(v);
-            }
-        },
+        move |data: &mut [T], _| fill(&mut synth, &mut rx, &flags, data, channels),
         |_err| {},
         None,
     )
     .ok()
 }
 
+/// The body of the real-time callback: read the flags, drain the queue,
+/// fill the buffer. No locks, no allocation.
+pub fn fill<T>(
+    synth: &mut Synth,
+    rx: &mut Consumer<Event>,
+    flags: &Flags,
+    data: &mut [T],
+    channels: usize,
+) where
+    T: SizedSample + FromSample<f32>,
+{
+    synth.volume = f32::from_bits(flags.volume.load(Ordering::Relaxed));
+    synth.muted = flags.muted.load(Ordering::Relaxed);
+    synth.music_muted = flags.music_muted.load(Ordering::Relaxed);
+    synth.sfx_muted = flags.sfx_muted.load(Ordering::Relaxed);
+    while let Ok(ev) = rx.pop() {
+        match ev {
+            Event::Sfx(sfx) => {
+                if !synth.muted {
+                    synth.trigger(sfx);
+                }
+            }
+            Event::Music(cmd) => synth.music_command(cmd),
+        }
+    }
+    for frame in data.chunks_mut(channels) {
+        let v = T::from_sample(synth.next_sample());
+        frame.fill(v);
+    }
+}
+
+/// Counts the allocations each thread makes, so a test can check that
+/// the callback path makes none.
+#[cfg(test)]
+mod alloc_count {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ALLOCS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    struct Counting;
+
+    // SAFETY: every call forwards to the system allocator unchanged;
+    // the count is a thread-local with no destructor, which never
+    // allocates. `realloc` and `alloc_zeroed` default to `alloc`.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let _ = ALLOCS.try_with(|c| c.set(c.get() + 1));
+            // SAFETY: the caller upholds `alloc`'s contract.
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: the caller upholds `dealloc`'s contract.
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    /// Allocations made on this thread so far.
+    pub fn count() -> u64 {
+        ALLOCS.with(|c| c.get())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::friendly_devices;
+    use super::*;
+    use crate::audio::Track;
+    use crate::audio::music::Now;
+
+    #[test]
+    fn counter_sees_allocations() {
+        let before = alloc_count::count();
+        let v = std::hint::black_box(vec![1u8; 64]);
+        assert!(alloc_count::count() > before);
+        drop(v);
+    }
+
+    /// Drive the callback body through title, a level's tunes and
+    /// ambience, Hurry, pause and effects, and count allocations.
+    #[test]
+    fn callback_allocates_nothing() {
+        const SR: u32 = 8_000;
+        const FRAMES: usize = 256;
+        let mut synth = Synth::new(SR);
+        let (mut tx, mut rx) = RingBuffer::<Event>::new(QUEUE);
+        let flags = Flags {
+            volume: AtomicU32::new(0.8f32.to_bits()),
+            muted: AtomicBool::new(false),
+            music_muted: AtomicBool::new(false),
+            sfx_muted: AtomicBool::new(false),
+        };
+        let mut buf = vec![0.0f32; FRAMES * 2];
+        let buffers = SR as usize * 300 / FRAMES;
+        let at = |secs: usize| secs * SR as usize / FRAMES;
+        let mut allocs = 0;
+        let mut seen = Vec::new();
+        for i in 0..buffers {
+            let cmd = match i {
+                0 => Some(MusicCmd::Play(Track::Title)),
+                n if n == at(5) => Some(MusicCmd::Play(Track::Play(7))),
+                n if n == at(20) => Some(MusicCmd::Hurry(true)),
+                n if n == at(30) => Some(MusicCmd::Pause(true)),
+                n if n == at(32) => Some(MusicCmd::Pause(false)),
+                n if n == at(60) => Some(MusicCmd::Hurry(false)),
+                n if n == at(200) => Some(MusicCmd::Play(Track::Play(8))),
+                _ => None,
+            };
+            if let Some(cmd) = cmd {
+                tx.push(Event::Music(cmd)).unwrap();
+            }
+            if i % 50 == 0 {
+                tx.push(Event::Sfx(crate::audio::Sfx::ALL[i / 50 % 8]))
+                    .unwrap();
+            }
+            let before = alloc_count::count();
+            fill(&mut synth, &mut rx, &flags, &mut buf, 2);
+            allocs += alloc_count::count() - before;
+            let now = synth.music_now();
+            if !seen.contains(&now) {
+                seen.push(now);
+            }
+        }
+        assert_eq!(allocs, 0, "the callback allocated");
+        assert!(seen.contains(&Now::Title) && seen.contains(&Now::Ambient));
+        let tunes = seen.iter().filter(|n| matches!(n, Now::Tune(_))).count();
+        assert!(tunes >= 2, "{seen:?}");
+    }
 
     /// The list cpal reported on a PipeWire desktop with HDMI and USB
     /// outputs, trimmed.
