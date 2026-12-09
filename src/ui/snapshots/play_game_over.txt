@@ -21,4 +21,4 @@
           │                                                          │
           └──────────────────────────────────────────────────────────┘
                                   6 left to eat
-          Arrows move  ·  Space eat  ·  P pause  ·  M sound  ·  Q menu
+   Arrows move  ·  Space eat  ·  P pause  ·  M music  ·  N effects  ·  Q menu

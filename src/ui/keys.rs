@@ -67,7 +67,10 @@ fn is_back(key: &KeyEvent) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayInput {
     Game(Action),
-    Mute,
+    /// M: background music on or off.
+    ToggleMusic,
+    /// N: sound effects on or off.
+    ToggleSfx,
     /// Back to the menu (after a confirm).
     Quit,
 }
@@ -91,7 +94,8 @@ pub fn play_input(key: &KeyEvent, playing: bool) -> Option<PlayInput> {
     }
     match letter(key)? {
         'p' => Some(PlayInput::Game(Action::TogglePause)),
-        'm' => Some(PlayInput::Mute),
+        'm' => Some(PlayInput::ToggleMusic),
+        'n' => Some(PlayInput::ToggleSfx),
         _ => None,
     }
 }
@@ -235,7 +239,8 @@ mod tests {
         let pause = Some(PlayInput::Game(Action::TogglePause));
         assert_eq!(play_input(&ch('p'), true), pause);
         assert_eq!(play_input(&ch('P'), false), pause);
-        assert_eq!(play_input(&ch('m'), true), Some(PlayInput::Mute));
+        assert_eq!(play_input(&ch('m'), true), Some(PlayInput::ToggleMusic));
+        assert_eq!(play_input(&ch('n'), true), Some(PlayInput::ToggleSfx));
         assert_eq!(play_input(&ch('q'), true), Some(PlayInput::Quit));
         assert_eq!(play_input(&ch('Q'), true), Some(PlayInput::Quit));
         assert_eq!(play_input(&key(KeyCode::Esc), true), Some(PlayInput::Quit));

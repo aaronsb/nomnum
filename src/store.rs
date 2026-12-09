@@ -60,6 +60,10 @@ pub struct Config {
     pub audio_device: Option<String>,
     /// False when the player picked "No sound".
     pub sound: bool,
+    /// Background music on (M key).
+    pub music: bool,
+    /// Sound effects on (N key).
+    pub sfx: bool,
 }
 
 impl Default for Config {
@@ -70,6 +74,8 @@ impl Default for Config {
             volume: 0.7,
             audio_device: None,
             sound: true,
+            music: true,
+            sfx: true,
         }
     }
 }
@@ -103,6 +109,12 @@ impl Config {
         }
         if let Some(toml::Value::Boolean(b)) = table.get("sound") {
             cfg.sound = *b;
+        }
+        if let Some(toml::Value::Boolean(b)) = table.get("music") {
+            cfg.music = *b;
+        }
+        if let Some(toml::Value::Boolean(b)) = table.get("sfx") {
+            cfg.sfx = *b;
         }
         cfg
     }
@@ -341,6 +353,8 @@ mod tests {
             volume: 0.25,
             audio_device: Some("USB Speakers".into()),
             sound: true,
+            music: false,
+            sfx: true,
         };
         store.save_config(&cfg).unwrap();
         assert_eq!(store.load_config(), cfg);

@@ -20,7 +20,7 @@ use ratatui::crossterm::{execute, terminal};
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 
-use crate::audio::{self, Audio, Sfx};
+use crate::audio::{self, Audio, Intensity, Sfx, Track};
 use crate::cli::Cli;
 use crate::game::{Action, Game, GameConfig, GameEvent, Mode, Phase};
 use crate::gfx::{BoardLayout, Logo, Palette, SextantTest};
@@ -46,6 +46,26 @@ pub enum Outcome {
     Quit,
     /// The player said the sextant test looked wrong: print the font note.
     NoSextants,
+}
+
+/// Correct cells left when the music switches to Hurry.
+const HURRY_AT: usize = 3;
+
+/// What the background music is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MusicState {
+    /// `None` = no music.
+    track: Option<Track>,
+    paused: bool,
+    intensity: Intensity,
+}
+
+impl MusicState {
+    const OFF: MusicState = MusicState {
+        track: None,
+        paused: false,
+        intensity: Intensity::Calm,
+    };
 }
 
 /// The sound for a game event. Game over has none of its own: the wrong
@@ -179,7 +199,11 @@ struct App {
     devices: Vec<String>,
     /// `None` until the startup check, and when "No sound" is chosen.
     audio: Option<Audio>,
+    /// Master mute from `--mute`.
     muted: bool,
+    /// The music state last sent to `audio`, so commands go out only on
+    /// a change. `None` forces a resend.
+    music_sent: Option<MusicState>,
     palette: Palette,
     style: UiStyle,
     screen: Screen,
@@ -211,6 +235,7 @@ impl App {
             scores,
             devices,
             audio: None,
+            music_sent: None,
             palette,
             style,
             screen: Screen::Startup { sound_sel },
@@ -303,6 +328,7 @@ impl App {
 
     /// Play the game's sounds, spot game over, and expire the notice.
     fn after_update(&mut self) {
+        self.sync_music();
         if let Screen::Play(play) = &mut self.screen {
             for event in play.game.take_events() {
                 if let (Some(sfx), Some(audio)) = (sfx_for(event), self.audio.as_mut()) {
@@ -352,20 +378,94 @@ impl App {
         }
     }
 
-    fn sound_on(&self) -> bool {
-        !self.muted && self.audio.as_ref().is_some_and(Audio::available)
+    /// The status line's note about sound, or `None` when all is on.
+    fn sound_note(&self) -> Option<&'static str> {
+        let available = self.audio.as_ref().is_some_and(Audio::available);
+        match (self.muted || !available, self.config.music, self.config.sfx) {
+            (true, _, _) | (false, false, false) => Some("sound off"),
+            (false, false, true) => Some("music off"),
+            (false, true, false) => Some("effects off"),
+            (false, true, true) => None,
+        }
+    }
+
+    /// What the music should be doing on the current screen.
+    fn wanted_music(&self) -> MusicState {
+        match &self.screen {
+            Screen::Startup { .. } => MusicState::OFF,
+            Screen::Play(play) => {
+                let phase = play.game.phase();
+                if play.over || *phase == Phase::GameOver {
+                    return MusicState::OFF;
+                }
+                // Hold the music while play is frozen: paused, reading an
+                // explanation, the level-clear and intermission jingles,
+                // the quit confirm, or a too-small window.
+                let held = self.confirm.is_some()
+                    || play.too_small
+                    || matches!(
+                        phase,
+                        Phase::Paused
+                            | Phase::Explaining(_)
+                            | Phase::LevelClear
+                            | Phase::Intermission
+                    );
+                let left = play.game.remaining();
+                let hurry = *phase == Phase::Playing && (1..=HURRY_AT).contains(&left);
+                MusicState {
+                    track: Some(Track::Play((play.game.level().saturating_sub(1) % 3) as u8)),
+                    paused: held,
+                    intensity: if hurry {
+                        Intensity::Hurry
+                    } else {
+                        Intensity::Calm
+                    },
+                }
+            }
+            _ => MusicState {
+                track: Some(Track::Title),
+                paused: false,
+                intensity: Intensity::Calm,
+            },
+        }
+    }
+
+    /// Send the music commands for any change since the last call.
+    fn sync_music(&mut self) {
+        let want = self.wanted_music();
+        let Some(audio) = self.audio.as_mut() else {
+            return;
+        };
+        let sent = self.music_sent;
+        if sent.map(|s| s.track) != Some(want.track) {
+            match want.track {
+                Some(track) => audio.play_music(track),
+                None => audio.stop_music(),
+            }
+        }
+        if sent.map(|s| s.intensity) != Some(want.intensity) {
+            audio.set_intensity(want.intensity);
+        }
+        if sent.map(|s| s.paused) != Some(want.paused) {
+            audio.set_music_paused(want.paused);
+        }
+        self.music_sent = Some(want);
     }
 
     /// (Re)open the audio output for the configured device.
     fn start_audio(&mut self) {
         self.audio = None; // close the old device first
         if self.config.sound && !self.devices.is_empty() {
-            self.audio = Some(Audio::start(
+            let mut audio = Audio::start(
                 self.config.audio_device.as_deref(),
                 self.config.volume,
                 self.muted,
-            ));
+            );
+            audio.set_music_muted(!self.config.music);
+            audio.set_sfx_muted(!self.config.sfx);
+            self.audio = Some(audio);
         }
+        self.music_sent = None;
     }
 
     fn save_config(&mut self) {
@@ -566,11 +666,19 @@ impl App {
         let playing = *play.game.phase() == Phase::Playing;
         match keys::play_input(&key, playing) {
             Some(PlayInput::Quit) => self.confirm = Some(Confirm::ToMenu),
-            Some(PlayInput::Mute) => {
-                self.muted = !self.muted;
+            Some(PlayInput::ToggleMusic) => {
+                self.config.music = !self.config.music;
                 if let Some(audio) = self.audio.as_mut() {
-                    audio.set_muted(self.muted);
+                    audio.set_music_muted(!self.config.music);
                 }
+                self.save_config();
+            }
+            Some(PlayInput::ToggleSfx) => {
+                self.config.sfx = !self.config.sfx;
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.set_sfx_muted(!self.config.sfx);
+                }
+                self.save_config();
             }
             Some(PlayInput::Game(action)) if !play.too_small => {
                 if let Some(action) = keys::route_action(play.game.phase(), action) {
@@ -675,7 +783,7 @@ impl App {
                     layout: self.layout.expect("the startup check fixes the layout"),
                     palette: &self.palette,
                     time,
-                    sound_on: self.sound_on(),
+                    sound_note: self.sound_note(),
                     notice: self.notice.as_ref().map(|(text, _)| text.as_str()),
                     name_entry: play.name.as_deref(),
                     style: st,

@@ -25,12 +25,13 @@ pub struct PlayInfo {
     pub lives: u8,
     pub rule: String,
     pub remaining: usize,
-    /// False when muted or no sound device is open.
-    pub sound_on: bool,
+    /// What the status line says about sound, e.g. "music off". `None`
+    /// when everything is on.
+    pub sound_note: Option<&'static str>,
 }
 
 impl PlayInfo {
-    pub fn from_game(game: &Game, sound_on: bool) -> PlayInfo {
+    pub fn from_game(game: &Game, sound_note: Option<&'static str>) -> PlayInfo {
         PlayInfo {
             mode: game.mode(),
             level: game.level(),
@@ -38,7 +39,7 @@ impl PlayInfo {
             lives: game.lives(),
             rule: game.rule().title(),
             remaining: game.remaining(),
-            sound_on,
+            sound_note,
         }
     }
 }
@@ -108,7 +109,7 @@ pub struct PlayCtx<'a> {
     pub palette: &'a Palette,
     /// Seconds since launch.
     pub time: f32,
-    pub sound_on: bool,
+    pub sound_note: Option<&'static str>,
     /// A short note for the message line, e.g. after a resize.
     pub notice: Option<&'a str>,
     /// The name being typed at game over, if the score made the top ten.
@@ -118,7 +119,7 @@ pub struct PlayCtx<'a> {
 
 /// Draw the whole play screen for a live game.
 pub fn render_play(area: Rect, buf: &mut Buffer, game: &Game, ctx: &PlayCtx) {
-    let info = PlayInfo::from_game(game, ctx.sound_on);
+    let info = PlayInfo::from_game(game, ctx.sound_note);
     let overlay = Overlay::from_phase(game.phase(), ctx.name_entry);
     let board = BoardWidget {
         game,
@@ -164,12 +165,19 @@ pub fn render_parts(
             ("Arrows", "move"),
             ("Space", "eat"),
             ("P", "pause"),
-            ("M", "sound"),
+            ("M", "music"),
+            ("N", "effects"),
             ("Q", "menu"),
         ],
         st,
     );
-    centered_lines(rects.hints, buf, vec![hints]);
+    // The hints are wider than the board, so they use the full width.
+    let hints_area = Rect {
+        x: area.x,
+        width: area.width,
+        ..rects.hints
+    };
+    centered_lines(hints_area, buf, vec![hints]);
     render_overlay(rects.board, buf, info, overlay, logo, st);
 }
 
@@ -184,8 +192,8 @@ fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
     Paragraph::new(left).render(area, buf);
 
     let mut right = Vec::new();
-    if !info.sound_on {
-        right.push(Span::styled("sound off   ", st.dim));
+    if let Some(note) = info.sound_note {
+        right.push(Span::styled(format!("{note}   "), st.dim));
     }
     let hearts = "♥ ".repeat(info.lives as usize);
     right.push(Span::styled(hearts.trim_end().to_string(), st.heart));
@@ -362,7 +370,7 @@ mod tests {
             lives: 3,
             rule: "MULTIPLES OF 7".into(),
             remaining: 6,
-            sound_on: true,
+            sound_note: None,
         }
     }
 
@@ -388,6 +396,57 @@ mod tests {
         assert_eq!(r.board, Rect::new(20, 5, 60, 20));
     }
 
+    /// The real board, from a seeded game: the rule line and every cell's
+    /// label land on screen, each in its own grid cell's label row.
+    #[test]
+    fn live_game_board() {
+        use crate::game::{Action, GameConfig, Pos};
+        use crate::gfx::{ColorDepth, Palette};
+        let mut game = Game::new(GameConfig {
+            mode: Mode::Equals,
+            start_level: 4,
+            seed: 7,
+            grid_w: LAYOUT.grid_w,
+            grid_h: LAYOUT.grid_h,
+        });
+        game.handle(Action::Continue); // past the level intro
+        let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
+        let st = UiStyle::new(Theme::Color);
+        let ctx = PlayCtx {
+            layout: LAYOUT,
+            palette: &palette,
+            time: 0.0,
+            sound_note: None,
+            notice: None,
+            name_entry: None,
+            style: &st,
+        };
+        let text = draw(80, 24, |area, buf| render_play(area, buf, &game, &ctx));
+        let rows: Vec<&str> = text.lines().collect();
+        assert!(rows[1].contains(&game.rule().title()), "{text}");
+        let board = play_rects(Rect::new(0, 0, 80, 24), LAYOUT).board;
+        for y in 0..LAYOUT.grid_h {
+            // The snapshot text drops trailing spaces; pad back to 80.
+            let mut row: Vec<char> = rows[(board.y + y * 4 + 3) as usize].chars().collect();
+            row.resize(80, ' ');
+            for x in 0..LAYOUT.grid_w {
+                let label = &game
+                    .cell(Pos {
+                        x: x as i32,
+                        y: y as i32,
+                    })
+                    .unwrap()
+                    .label;
+                let left = (board.x + x * 10) as usize;
+                let cell: String = row[left..left + 10].iter().collect();
+                assert!(
+                    cell.contains(label.as_str()),
+                    "cell {x},{y} {label:?} not in {cell:?}\n{text}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn playing_screen() {
         let text = frame(80, 24, &info(), &Overlay::None, None);
@@ -403,7 +462,7 @@ mod tests {
     #[test]
     fn sound_off_and_notice() {
         let i = PlayInfo {
-            sound_on: false,
+            sound_note: Some("sound off"),
             ..info()
         };
         let text = frame(80, 24, &i, &Overlay::None, Some("The window got bigger."));
