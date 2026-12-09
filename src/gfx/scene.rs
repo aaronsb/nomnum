@@ -537,61 +537,6 @@ fn still(cell: Pos) -> Motion {
     }
 }
 
-/// The terminal cell of a gate's marker glyph: on a gate between cells
-/// side by side, the right-hand cell's first column, one row down; on a
-/// gate between cells one above the other, the lower cell's first row,
-/// its fifth column, on a dash.
-pub fn gate_mark_cell(gate: &GateView) -> (u16, u16) {
-    let (cx, cy) = (gate.cell.x as u16, gate.cell.y as u16);
-    match gate.side {
-        Dir::Right => ((cx + 1) * CELL_COLS, cy * CELL_ROWS + 1),
-        _ => (cx * CELL_COLS + 4, (cy + 1) * CELL_ROWS),
-    }
-}
-
-/// A gate on the grid line on its side of its cell, [`WALL_PX`] thick
-/// into the next cell, as a wall: shut, a bar dashed one terminal cell on
-/// and one off (between cells side by side, three rows on and the label
-/// row off); open, only a post at each end; sealed, solid. Unlike a wall
-/// it stops at its own ends, so it never joins one.
-fn draw_gate(fb: &mut Framebuffer, gate: &GateView) {
-    let (x, y) = (gate.cell.x * CELL_PX_W, gate.cell.y * CELL_PX_H);
-    let colour = match gate.state {
-        GateState::Closed => GATE_SHUT,
-        GateState::Open => GATE_OPEN,
-        GateState::Sealed => GATE_SEALED,
-    };
-    // Runs along the gate: (start, length) in pixels from its first end.
-    let (len, rows) = match gate.side {
-        Dir::Right => (CELL_PX_H, true),
-        _ => (CELL_PX_W, false),
-    };
-    let runs: Vec<(i32, i32)> = match (gate.state, rows) {
-        (GateState::Sealed, _) => vec![(0, len)],
-        (GateState::Open, true) => vec![(0, 3), (len - 3, 3)],
-        (GateState::Open, false) => vec![(0, 4), (len - 4, 4)],
-        (GateState::Closed, true) => vec![(0, len - 3)],
-        (GateState::Closed, false) => (0..len).step_by(4).map(|k| (k, 2)).collect(),
-    };
-    for (start, n) in runs {
-        if rows {
-            fb.fill_rect(x + CELL_PX_W, y + start, WALL_PX, n, colour);
-        } else {
-            fb.fill_rect(x + start, y + CELL_PX_H, n, WALL_PX, colour);
-        }
-    }
-}
-
-/// The arrow a Peek puts over a right answer's label: a small green
-/// chevron at the foot of the cell's sprite space, pointing down.
-fn draw_peek(fb: &mut Framebuffer, p: Pos) {
-    let (x, y) = (p.x * CELL_PX_W + 8, p.y * CELL_PX_H + 7);
-    fb.set(x, y, LABEL_PEEK);
-    fb.set(x + 3, y, LABEL_PEEK);
-    fb.set(x + 1, y + 1, LABEL_PEEK);
-    fb.set(x + 2, y + 1, LABEL_PEEK);
-}
-
 /// The X on a crossed-out cell: two diagonals of [`MARK_SIZE`] pixels.
 fn draw_mark(fb: &mut Framebuffer, gx: i32, gy: i32, mark: Mark) {
     let c = match mark {
@@ -829,9 +774,10 @@ fn shifted(label: &str, shift: i32) -> impl Iterator<Item = (u16, char)> + '_ {
 #[cfg(test)]
 mod abilities;
 
-/// Gates, power-ups, the Helper's friend and a Peek on the board.
-#[cfg(test)]
+/// Gates and Peek marks: drawn here, and their tests.
 mod gates;
+pub use gates::gate_mark_cell;
+use gates::{draw_gate, draw_peek};
 
 #[cfg(test)]
 pub(crate) mod tests {
