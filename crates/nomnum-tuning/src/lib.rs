@@ -574,6 +574,11 @@ pub struct Marks {
     /// Highest the multiplier goes, however many wrong numbers are
     /// crossed out. Whole hundredths, 1–10.
     pub bonus_max: f64,
+    /// What each cross the player puts on a right answer takes off the
+    /// multiplier for the rest of the level, even if the cross is cleared
+    /// (0.2: two such crosses cost as much as four wrong numbers earn).
+    /// Whole hundredths, 0–1.
+    pub miss_cost: f64,
 }
 
 impl Default for Marks {
@@ -582,6 +587,7 @@ impl Default for Marks {
             auto_mark_through_level: 5,
             bonus_step: 0.1,
             bonus_max: 2.0,
+            miss_cost: 0.2,
         }
     }
 }
@@ -808,6 +814,11 @@ impl Tuning {
             (1.0..=10.0).contains(&mk.bonus_max) && hundredths(mk.bonus_max).is_some(),
             "marks.bonus_max must be whole hundredths in 1..=10",
         );
+        need(
+            &mut bad,
+            (0.0..=1.0).contains(&mk.miss_cost) && hundredths(mk.miss_cost).is_some(),
+            "marks.miss_cost must be whole hundredths in 0..=1",
+        );
         self.check_mixed(&mut bad);
         self.check_abilities(&mut bad);
         self.check_gates(&mut bad);
@@ -866,13 +877,17 @@ impl Tuning {
     }
 
     /// The marks bonus multiplier, in hundredths (130 is ×1.3), with
-    /// `wrong` of the player's own crosses on wrong numbers: 1 +
-    /// `bonus_step` × `wrong`, at most `bonus_max`.
-    pub fn mark_multiplier(&self, wrong: u32) -> u64 {
+    /// `wrong` of the player's own crosses on wrong numbers now and
+    /// `misses` crosses put on right answers this level: 1 + `bonus_step`
+    /// × `wrong` − `miss_cost` × `misses`, held between ×1 and
+    /// `bonus_max`.
+    pub fn mark_multiplier(&self, wrong: u32, misses: u32) -> u64 {
         let m = &self.marks;
-        let step = hundredths(m.bonus_step).unwrap_or(0);
-        let max = hundredths(m.bonus_max).unwrap_or(100).max(100);
-        (100 + step * u64::from(wrong)).min(max)
+        let step = hundredths(m.bonus_step).unwrap_or(0) as i64;
+        let cost = hundredths(m.miss_cost).unwrap_or(0) as i64;
+        let max = hundredths(m.bonus_max).unwrap_or(100).max(100) as i64;
+        let raw = 100 + step * i64::from(wrong) - cost * i64::from(misses);
+        raw.clamp(100, max) as u64
     }
 
     /// Points for a correct eat at `level` with `wrong` of the player's
@@ -880,8 +895,8 @@ impl Tuning {
     /// [`Tuning::mark_multiplier`], to the nearest whole point, a half
     /// rounding up. Whole numbers all the way, so no float rounding can
     /// move a score.
-    pub fn marked_eat_points(&self, level: u32, wrong: u32) -> u64 {
-        (self.eat_points(level) * self.mark_multiplier(wrong) + 50) / 100
+    pub fn marked_eat_points(&self, level: u32, wrong: u32, misses: u32) -> u64 {
+        (self.eat_points(level) * self.mark_multiplier(wrong, misses) + 50) / 100
     }
 
     /// Bonus for clearing `level`.
@@ -1046,24 +1061,31 @@ mod tests {
         assert_eq!(t.min_correct(30), 7);
         assert_eq!(t.min_correct(31), 8);
         assert_eq!((t.eat_points(3), t.clear_bonus(3)), (15, 75));
-        let mult: Vec<u64> = [0, 1, 3, 10, 11, 40].map(|n| t.mark_multiplier(n)).into();
+        let mult: Vec<u64> = [0, 1, 3, 10, 11, 40]
+            .map(|n| t.mark_multiplier(n, 0))
+            .into();
         assert_eq!(mult, [100, 110, 130, 200, 200, 200]);
+        // Each miss takes 0.2, never below ×1 and never past the cap.
+        let missed: Vec<u64> = [(3, 1), (3, 2), (1, 1), (0, 4), (12, 1), (20, 0)]
+            .map(|(n, m)| t.mark_multiplier(n, m))
+            .into();
+        assert_eq!(missed, [110, 100, 100, 100, 200, 200]);
         // 5 × 1.1 = 5.5 rounds up to 6; 15 × 1.3 = 19.5 to 20; 10 × 1.3
         // is 13 exactly; the cap holds at ×2.
-        assert_eq!(t.marked_eat_points(1, 0), 5);
-        assert_eq!(t.marked_eat_points(1, 1), 6);
-        assert_eq!(t.marked_eat_points(3, 3), 20);
-        assert_eq!(t.marked_eat_points(2, 3), 13);
-        assert_eq!(t.marked_eat_points(1, 2), 6);
-        assert_eq!(t.marked_eat_points(4, 25), 40);
+        assert_eq!(t.marked_eat_points(1, 0, 0), 5);
+        assert_eq!(t.marked_eat_points(1, 1, 0), 6);
+        assert_eq!(t.marked_eat_points(3, 3, 0), 20);
+        assert_eq!(t.marked_eat_points(2, 3, 0), 13);
+        assert_eq!(t.marked_eat_points(1, 2, 0), 6);
+        assert_eq!(t.marked_eat_points(4, 25, 0), 40);
         // The step and the cap come from the tuning.
         let mut tuned = Tuning::default();
         tuned.marks.bonus_step = 0.25;
         tuned.marks.bonus_max = 1.5;
         assert_eq!(tuned.validate(), Ok(()));
-        let mult: Vec<u64> = [0, 1, 2, 3].map(|n| tuned.mark_multiplier(n)).into();
+        let mult: Vec<u64> = [0, 1, 2, 3].map(|n| tuned.mark_multiplier(n, 0)).into();
         assert_eq!(mult, [100, 125, 150, 150]);
-        assert_eq!(tuned.marked_eat_points(1, 1), 6, "6.25 rounds down");
+        assert_eq!(tuned.marked_eat_points(1, 1, 0), 6, "6.25 rounds down");
         assert_eq!(t.max_snarks(1), 1);
         assert_eq!(t.max_snarks(12), 5);
         assert!((t.spawn_gap(4) - 5.6).abs() < 1e-4);
@@ -1131,6 +1153,10 @@ mod tests {
         fails(|t| t.marks.bonus_max = 0.9, "marks.bonus_max");
         fails(|t| t.marks.bonus_max = 11.0, "marks.bonus_max");
         fails(|t| t.marks.bonus_max = 1.555, "marks.bonus_max");
+        fails(|t| t.marks.miss_cost = -0.1, "marks.miss_cost");
+        fails(|t| t.marks.miss_cost = 1.5, "marks.miss_cost");
+        fails(|t| t.marks.miss_cost = 0.225, "marks.miss_cost");
+        fails(|t| t.marks.miss_cost = f64::NAN, "marks.miss_cost");
         fails(|t| t.walls.from_level = 1, "walls.from_level");
         fails(|t| t.walls.density_first = -0.1, "walls.density_first");
         fails(|t| t.walls.density_max = 0.5, "walls.density_max");

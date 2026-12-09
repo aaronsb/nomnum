@@ -11,6 +11,7 @@ mod bot;
 mod gates;
 mod hatch;
 mod hints;
+mod marks;
 mod menagerie;
 mod power_ups;
 mod reviver;
@@ -31,6 +32,7 @@ use board::Board;
 use gates::{Gate, GateBox, Helper, Item};
 use hatch::Hatch;
 use hints::Gaze;
+pub use marks::MarkBonus;
 use reviver::Reviver;
 use rules::Rules;
 use snark::Snark;
@@ -148,40 +150,6 @@ pub enum Mark {
     Guess,
     /// A wrong eat proved it wrong; it stays until the value changes.
     Proven,
-}
-
-/// The marks bonus as it stands: the player's own crosses, how many sit
-/// on wrong numbers, the multiplier they make, and what it has earned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MarkBonus {
-    /// The player's own crosses on the board (guesses, not proven ones).
-    pub marks: u32,
-    /// How many of them sit on wrong numbers: the honest count, which
-    /// alone raises the multiplier. A cross on a right answer adds
-    /// nothing and takes nothing away.
-    pub wrong: u32,
-    /// The multiplier on a right eat's points now, in hundredths (130 is
-    /// ×1.3).
-    pub percent: u64,
-    /// Points the multiplier has added this level, over what the eats
-    /// alone would have scored.
-    pub points: u64,
-    /// Wrong numbers the player had crossed out when the level's last
-    /// right answer went: what the level-clear box shows. 0 before then.
-    pub found: u32,
-}
-
-impl Default for MarkBonus {
-    /// No crosses: ×1, nothing earned.
-    fn default() -> Self {
-        MarkBonus {
-            marks: 0,
-            wrong: 0,
-            percent: 100,
-            points: 0,
-            found: 0,
-        }
-    }
 }
 
 /// The rule for the current level, with its title, fit and explanations:
@@ -573,6 +541,11 @@ pub struct Game {
     mark_points: u64,
     /// Wrong numbers crossed out when the level cleared.
     marks_found: u32,
+    /// Crosses put on right answers this level, each placement counted,
+    /// even when the cross is cleared again.
+    mark_misses: u32,
+    /// Cells eaten wrongly this level, which the marks bonus leaves out.
+    eaten_wrong: Vec<Pos>,
     events: Vec<GameEvent>,
     footsteps: Vec<Footstep>,
 }
@@ -640,6 +613,8 @@ impl Game {
             helpers: Vec::new(),
             mark_points: 0,
             marks_found: 0,
+            mark_misses: 0,
+            eaten_wrong: Vec::new(),
             events: Vec::new(),
             footsteps: Vec::new(),
         };
@@ -793,19 +768,6 @@ impl Game {
             .iter()
             .any(|h| h.cell == pos && h.wobbling(wobble))
     }
-    /// The marks bonus: the player's crosses, the honest count of those
-    /// on wrong numbers, the multiplier it makes and what it has earned
-    /// this level.
-    pub fn mark_bonus(&self) -> MarkBonus {
-        let (marks, wrong) = self.board.guesses();
-        MarkBonus {
-            marks,
-            wrong,
-            percent: self.cfg.tuning.mark_multiplier(wrong),
-            points: self.mark_points,
-            found: self.marks_found,
-        }
-    }
     /// Correct cells still on the board.
     pub fn remaining(&self) -> usize {
         self.board.remaining()
@@ -889,8 +851,7 @@ impl Game {
             ..Effects::default()
         };
         self.helpers.clear();
-        self.mark_points = 0;
-        self.marks_found = 0;
+        self.reset_marks();
         self.gate_box = None;
         self.phase = Phase::LevelIntro;
         self.phase_secs = 0.0;
@@ -1000,9 +961,9 @@ impl Game {
         if slot.cell.correct {
             // The marks bonus as it stands at the eat: the player's own
             // crosses on wrong numbers raise the points.
-            let (_, wrong) = self.board.guesses();
+            let (_, wrong) = self.board.guesses(&self.eaten_wrong);
             let tuning = &self.cfg.tuning;
-            let points = tuning.marked_eat_points(self.level, wrong);
+            let points = tuning.marked_eat_points(self.level, wrong, self.mark_misses);
             self.mark_points += points.saturating_sub(tuning.eat_points(self.level));
             self.board.eat_correct(pos);
             self.events.push(GameEvent::CorrectEat);
@@ -1012,6 +973,7 @@ impl Game {
             }
         } else {
             let text = rules::wrong_text(&slot.rule, &slot.value, slot.cell.badge.is_some());
+            self.note_wrong_eat(pos);
             // On easier levels the box's Continue crosses the number out.
             if self.level <= self.cfg.tuning.marks.auto_mark_through_level {
                 self.proven = Some(pos);
@@ -1039,11 +1001,12 @@ impl Game {
             Some(Some(Mark::Proven)) | None => return,
         };
         self.board.set_mark(pos, mark);
+        self.note_cross(pos, mark);
         self.events.push(event);
     }
 
     fn level_clear(&mut self) {
-        self.marks_found = self.board.guesses().1;
+        self.marks_found = self.board.guesses(&self.eaten_wrong).1;
         self.board.clear_marks();
         self.board.clear_ghosts();
         self.reviver = None;
@@ -1228,6 +1191,8 @@ impl Game {
                 .set(left, board::Slot::dealt(&rule, value, badged));
             // The wrong number that was to hatch is gone.
             self.hatches.retain(|h| h.cell != left);
+            // A fresh number is a new cell to the marks bonus.
+            self.eaten_wrong.retain(|&p| p != left);
             if self.board.remaining() == 0 {
                 self.board_cleared();
                 return true;

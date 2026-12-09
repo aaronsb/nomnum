@@ -299,37 +299,6 @@ fn footer<'a>(info: &PlayInfo, overlay: &Overlay, st: &UiStyle) -> Line<'a> {
     )
 }
 
-/// The cross the status line counts the player's marks with. U+2717
-/// BALLOT X is one column wide, East Asian Width neutral and not in
-/// Unicode's `Emoji` set, so no terminal draws it as a colour emoji.
-pub const MARK_GLYPH: char = '✗';
-
-/// A multiplier in hundredths as the player reads it: `×1.3`, `×2.0`,
-/// and two decimals only when a tuning's step needs them (`×1.25`).
-pub fn multiplier_text(percent: u64) -> String {
-    let (whole, frac) = (percent / 100, percent % 100);
-    if frac % 10 == 0 {
-        format!("×{whole}.{}", frac / 10)
-    } else {
-        format!("×{whole}.{frac:02}")
-    }
-}
-
-/// The marks bonus beside the score, `×1.3 (3 ✗)`: the multiplier and
-/// how many of the player's crosses are on wrong numbers. It shows while
-/// the player has a cross of their own on the board, so five crosses
-/// over `(3 ✗)` tell them two are on right answers; with none it is
-/// not there at all.
-fn bonus_spans(marks: &MarkBonus, st: &UiStyle) -> Vec<Span<'static>> {
-    if marks.marks == 0 {
-        return Vec::new();
-    }
-    vec![
-        Span::styled(format!("  {}", multiplier_text(marks.percent)), st.good),
-        Span::styled(format!(" ({} {MARK_GLYPH})", marks.wrong), st.dim),
-    ]
-}
-
 fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
     let mut left = vec![
         Span::styled("Level ", st.dim),
@@ -337,7 +306,7 @@ fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
         Span::styled("   Score ", st.dim),
         Span::styled(info.score.to_string(), st.title),
     ];
-    let bonus = bonus_spans(&info.marks, st);
+    let bonus = marks::bonus_spans(&info.marks, st);
     let mut mode = Some(Span::styled(format!("   {}", info.mode.name()), st.dim));
     let mut note = info
         .sound_note
@@ -347,20 +316,18 @@ fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
         st.heart,
     );
 
-    // The marks bonus takes room the line may not have: the mode's name
-    // gives way first, since the rule line under it names the rule, and
-    // then the sound note. Level, score, bonus and hearts always stay.
-    if !bonus.is_empty() {
-        let spans = |opt: &Option<Span>| opt.as_ref().map_or(0, Span::width);
-        let fixed: usize =
-            left.iter().chain(&bonus).map(Span::width).sum::<usize>() + hearts.width() + 2;
-        let room = usize::from(area.width);
-        if fixed + spans(&mode) + spans(&note) > room {
-            mode = None;
-        }
-        if fixed + spans(&note) > room {
-            note = None;
-        }
+    // The line may not have room for all of it: the mode's name gives way
+    // first, since the rule line under it names the rule, and then the
+    // sound note. Level, score, the marks bonus and hearts always stay.
+    let spans = |opt: &Option<Span>| opt.as_ref().map_or(0, Span::width);
+    let fixed: usize =
+        left.iter().chain(&bonus).map(Span::width).sum::<usize>() + hearts.width() + 2;
+    let room = usize::from(area.width);
+    if fixed + spans(&mode) + spans(&note) > room {
+        mode = None;
+    }
+    if fixed + spans(&note) > room {
+        note = None;
     }
     left.extend(bonus);
     left.extend(mode);
@@ -390,31 +357,6 @@ fn render_message(
         }
     };
     centered_lines(area, buf, vec![line.centered()]);
-}
-
-/// The level-clear box's lines on the marks bonus: how many wrong
-/// numbers the player had crossed out when the level cleared, and the
-/// points the multiplier added over the level. None for a level played
-/// without it.
-fn marks_lines(marks: &MarkBonus, st: &UiStyle) -> Vec<Line<'static>> {
-    if marks.found == 0 && marks.points == 0 {
-        return Vec::new();
-    }
-    let answers = if marks.found == 1 {
-        "answer"
-    } else {
-        "answers"
-    };
-    vec![
-        Line::from(vec![
-            Span::styled("Marks bonus: ", st.title),
-            Span::styled(format!("{} wrong {answers} found", marks.found), st.text),
-        ]),
-        Line::styled(
-            format!("+{} points from the multiplier", marks.points),
-            st.good,
-        ),
-    ]
 }
 
 /// Cheerful lines for the intermission, picked by level.
@@ -491,8 +433,9 @@ fn render_overlay(
                 format!("Level {} done. Great nomming!", info.level),
                 st.text,
             ));
-            lines.extend(marks_lines(&info.marks, st));
-            let inner = popup(board, buf, 40, 3 + lines.len() as u16, "", st);
+            lines.extend(marks::marks_lines(&info.marks, st));
+            let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
+            let inner = popup(board, buf, wide.max(40), 3 + lines.len() as u16, "", st);
             centered_lines(inner, buf, lines);
         }
         Overlay::Intermission => {
@@ -555,7 +498,7 @@ fn render_overlay(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::gfx::Theme;
     use crate::ui::bigtext;
@@ -1029,170 +972,13 @@ mod tests {
         assert!(text.contains("6 left to eat"), "{text}");
         assert_snapshot("play_bordered", &text);
     }
-
-    /// The status line of `info` drawn at `w`×`h`, with a border when the
-    /// window has room for one.
-    fn status_row(w: u16, h: u16, info: &PlayInfo) -> String {
-        use crate::gfx::{ColorDepth, Palette};
-        let st = UiStyle::new(Theme::Color);
-        let text = draw(w, h, |area, buf| {
-            let palette = Palette::new(ColorDepth::TrueColor, Theme::Color);
-            let frame = BorderWidget {
-                motif: 0,
-                palette,
-                smooth: true,
-            };
-            let parts = Parts {
-                layout: LAYOUT,
-                palette: &palette,
-                info,
-                overlay: &Overlay::None,
-                notice: None,
-                style: &st,
-            };
-            render_parts(area, buf, &parts, Block::new(), Some(frame), Block::new())
-        });
-        text.lines()
-            .find(|l| l.contains("Level "))
-            .expect("a status line")
-            .to_string()
-    }
-
-    /// The multiplier and the honest count sit beside the score while the
-    /// player has a cross of their own on the board, and not otherwise:
-    /// five crosses over `(3 ✗)` say two are on right answers, and
-    /// crosses all on right answers show `(0 ✗)`.
-    #[test]
-    fn the_marks_bonus_sits_beside_the_score() {
-        let marks = |marks, wrong, percent| PlayInfo {
-            marks: MarkBonus {
-                marks,
-                wrong,
-                percent,
-                ..MarkBonus::default()
-            },
-            ..info()
-        };
-        let row = status_row(80, 24, &info());
-        assert!(!row.contains(MARK_GLYPH), "{row}");
-        assert!(row.contains("Score 1250   Multiples"), "{row}");
-
-        let row = status_row(80, 24, &marks(5, 3, 130));
-        assert!(row.contains("Score 1250  ×1.3 (3 ✗)   Multiples"), "{row}");
-        assert!(row.trim_end().ends_with("♥ ♥ ♥"), "{row}");
-        let row = status_row(80, 24, &marks(2, 0, 100));
-        assert!(row.contains("Score 1250  ×1.0 (0 ✗)"), "{row}");
-
-        let t = frame(80, 24, &marks(5, 3, 130), &Overlay::None, None);
-        assert_snapshot("play_marks", &t);
-    }
-
-    /// On the most crowded line, at 80×24 and at bordered sizes, level,
-    /// score, the bonus and every heart show whole: the mode's name gives
-    /// way first, then the sound note.
-    #[test]
-    fn the_marks_bonus_fits_a_crowded_status_line() {
-        let crowded = PlayInfo {
-            mode: Mode::Multiplication,
-            level: 12,
-            score: 123_456,
-            lives: 6,
-            sound_note: Some("music and effects off"),
-            marks: MarkBonus {
-                marks: 14,
-                wrong: 12,
-                percent: 200,
-                ..MarkBonus::default()
-            },
-            ..info()
-        };
-        for (w, h) in [(80, 24), (88, 30), (100, 33), (140, 44)] {
-            let row = status_row(w, h, &crowded);
-            for part in ["Level 12", "Score 123456  ×2.0 (12 ✗)", "♥ ♥ ♥ ♥ ♥ ♥"] {
-                assert!(row.contains(part), "{w}×{h} {part:?}: {row}");
-            }
-        }
-        // 60 columns, and a border's 72, hold neither the mode nor the
-        // note on this line; with a shorter score the border's hold the
-        // note.
-        for (w, h) in [(80, 24), (100, 33)] {
-            let row = status_row(w, h, &crowded);
-            assert!(
-                !row.contains("Multiplication") && !row.contains("off"),
-                "{row}"
-            );
-        }
-        let shorter = PlayInfo {
-            score: 1250,
-            ..crowded.clone()
-        };
-        let row = status_row(100, 33, &shorter);
-        assert!(row.contains("music and effects off   ♥"), "{row}");
-        assert!(!row.contains("Multiplication"), "{row}");
-        // A quieter line keeps everything.
-        let row = status_row(
-            100,
-            33,
-            &PlayInfo {
-                sound_note: None,
-                ..crowded.clone()
-            },
-        );
-        assert!(row.contains("(12 ✗)   Multiplication"), "{row}");
-    }
-
-    #[test]
-    fn multipliers_read_as_the_player_says_them() {
-        let read: Vec<String> = [100, 110, 130, 200, 125, 105].map(multiplier_text).into();
-        assert_eq!(read, ["×1.0", "×1.1", "×1.3", "×2.0", "×1.25", "×1.05"]);
-    }
-
-    /// The count's cross is one column wide and never an emoji, even in a
-    /// terminal set to the CJK convention.
-    #[test]
-    fn the_mark_glyph_is_one_column_and_not_emoji() {
-        use unicode_width::UnicodeWidthChar;
-        assert_eq!(crate::gfx::border::tests::unsafe_glyph(MARK_GLYPH), None);
-        assert_eq!(MARK_GLYPH.width_cjk(), Some(1));
-        // The check would catch the heavy ✖, which is an emoji.
-        assert!(crate::gfx::border::tests::unsafe_glyph('✖').is_some());
-    }
-
-    /// The level-clear box says how many wrong numbers were crossed out
-    /// and what the multiplier earned; a level played without it keeps
-    /// the box as it was.
-    #[test]
-    fn the_level_clear_box_counts_the_marks() {
-        let cleared = |found, points| PlayInfo {
-            marks: MarkBonus {
-                found,
-                points,
-                ..MarkBonus::default()
-            },
-            ..info()
-        };
-        let t = frame(80, 24, &cleared(6, 42), &Overlay::LevelClear, None);
-        assert!(t.contains("Marks bonus: 6 wrong answers found"), "{t}");
-        assert!(t.contains("+42 points from the multiplier"), "{t}");
-        assert!(t.contains("Level 3 done"), "{t}");
-        assert_snapshot("play_clear_marks", &t);
-
-        let t = frame(80, 24, &cleared(1, 3), &Overlay::LevelClear, None);
-        assert!(t.contains("Marks bonus: 1 wrong answer found"), "{t}");
-
-        let t = frame(80, 24, &info(), &Overlay::LevelClear, None);
-        assert!(!t.contains("Marks bonus"), "{t}");
-        assert!(!t.contains("multiplier"), "{t}");
-        let rows = t.lines().filter(|l| l.contains('╭') || l.contains('╰'));
-        assert_eq!(rows.count(), 2, "{t}");
-        let top = t.lines().position(|l| l.contains('╭')).unwrap();
-        let bottom = t.lines().position(|l| l.contains('╰')).unwrap();
-        assert_eq!(bottom - top, 7, "the box is 8 rows, as before\n{t}");
-    }
 }
 
 #[path = "play_gate.rs"]
 mod gate;
+
+#[path = "play_marks.rs"]
+mod marks;
 
 #[cfg(test)]
 #[path = "play_shadow_tests.rs"]
