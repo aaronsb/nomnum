@@ -163,17 +163,24 @@ def parse_sgr(params, fg, bg, bold, rev):
     return fg, bg, bold, rev
 
 
-def main():
-    out = sys.argv[1]
-    token = re.compile(r"\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[A-Za-z]|(.)", re.S)
-    lines = sys.stdin.read().split("\n")
+TOKEN = re.compile(r"\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[A-Za-z]|(.)", re.S)
+_FONTS = None
+
+
+def render(text, cols=None, rows=None):
+    """Render capture text to a PIL image, fitted to the text unless sized."""
+    global _FONTS
+    token = TOKEN
+    lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     widths = [sum(1 for m in token.finditer(ln) if m.group(2) is not None) for ln in lines]
-    cols = int(sys.argv[2]) if len(sys.argv) > 2 else max(widths, default=80)
-    rows = int(sys.argv[3]) if len(sys.argv) > 3 else len(lines)
+    cols = cols or max(widths, default=80)
+    rows = rows or len(lines)
     lines = lines[:rows]
-    fonts = Fonts(16)
+    if _FONTS is None:
+        _FONTS = Fonts(16)
+    fonts = _FONTS
     img = Image.new("RGB", (cols * CW, rows * CH), DEFAULT_BG)
     draw = ImageDraw.Draw(img)
     # tmux capture-pane -e prints an SGR only where the colours change, does
@@ -227,7 +234,13 @@ def main():
         if x < cols and not rev:
             draw.rectangle([x * CW, y * CH, cols * CW - 1, (y + 1) * CH - 1],
                            fill=bg or DEFAULT_BG)
-    img.save(out)
+    return img
+
+
+def main():
+    cols = int(sys.argv[2]) if len(sys.argv) > 2 else None
+    rows = int(sys.argv[3]) if len(sys.argv) > 3 else None
+    render(sys.stdin.read(), cols, rows).save(sys.argv[1])
 
 
 if __name__ == "__main__":
