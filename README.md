@@ -12,16 +12,16 @@ Every level brings something new: twisting maze walls, gates that open only when
 
 ## Install on Arch
 
-The AUR carries `nomnum`, built from the latest release. The release tag is signed, and makepkg checks the signature, so import the key once:
+The AUR carries `nomnum`, built from the latest release. The release tag is signed, and makepkg checks the signature before it builds. The AUR repository carries a copy of the signing key in `keys/pgp/`, so import it once from the clone:
 
 ```
-gpg --recv-keys 33F9B54FD2A4B6A4110749B3BA464FC9847A832A
 git clone https://aur.archlinux.org/nomnum.git
 cd nomnum
+gpg --import keys/pgp/*.asc
 makepkg -si
 ```
 
-An AUR helper such as `paru -S nomnum` or `yay -S nomnum` does the same. The `PKGBUILD` in this repository is the one the AUR carries.
+The key's fingerprint is `33F9B54FD2A4B6A4110749B3BA464FC9847A832A`, and this repository has the same file in `keys/pgp/`. The `PKGBUILD` in this repository is the one the AUR carries. An AUR helper such as paru or yay builds it too once the key is imported.
 
 ## Run it locally
 
