@@ -1,50 +1,74 @@
-//! Step sequencer for the background music. It owns four voices (lead,
-//! bass, drums, arpeggio) separate from the effect pool, and runs inside
-//! the audio callback without locks or allocation.
+//! The music: a step sequencer for the tunes and, in a level, a director
+//! that alternates tunes with ambient stretches (see `director` for the
+//! plan and `ambience` for the quiet parts). It owns four voices (lead,
+//! bass, drums, arpeggio) separate from the effect pool, plus the reflect
+//! cue's two (see `reflect`), and runs inside the audio callback without
+//! locks or allocation.
 
 use super::Track;
+use super::ambience::Ambience;
+use super::director::{AMBIENCE_STREAM, Plan, Rng, Section};
+use super::reflect::Reflect;
 use super::synth::{Osc, RENDER_RATE, Wave, guard_gain};
-use super::tunes::{self, Loop};
+use super::tunes::{Loop, POOL, TITLE};
 
 /// Hurry plays this much faster than Calm.
 pub const HURRY_SPEEDUP: f32 = 1.2;
 /// Music level relative to the effects.
 pub const MUSIC_GAIN: f32 = 0.5;
+/// Held or resumed, the director's sound fades out or in over this long,
+/// so a note cut off mid-way does not click.
+pub const HOLD_RAMP: f32 = 0.002;
 
 /// Commands from the game thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MusicCmd {
     Play(Track),
+    /// Loop `POOL[n]` (taken modulo the pool size) for ever: for offline
+    /// renders and tests.
+    Loop(usize),
     Stop,
     Hurry(bool),
     Pause(bool),
+    /// The cue under the explanation box, on or off. While it is on the
+    /// director holds still, as in a pause.
+    Reflect(bool),
 }
 
-pub fn loop_for(track: Track) -> &'static Loop {
-    match track {
-        Track::Title => &tunes::TITLE,
-        Track::Play(n) => tunes::PLAY[(n % 3) as usize],
-    }
+/// What the music is sounding now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Now {
+    Silent,
+    Title,
+    /// `POOL[n]`.
+    Tune(usize),
+    Ambient,
 }
 
-fn midi_hz(m: u8) -> f32 {
+pub fn midi_hz(m: u8) -> f32 {
     440.0 * ((m as f32 - 69.0) / 12.0).exp2()
 }
 
+/// One music voice: a hard-edged note, fixed or swept, with an optional
+/// pitch wobble. The ambience changes `level` and the pitch while a note
+/// sounds.
 #[derive(Clone, Copy)]
-struct MVoice {
+pub struct MVoice {
     osc: Osc,
     wave: Wave,
-    f0: f32,
-    f1: f32,
+    pub f0: f32,
+    pub f1: f32,
     duty: f32,
-    level: f32,
+    pub level: f32,
     len: u32,
     pos: u32,
+    wobble_depth: f32,
+    wobble_hz: f32,
+    wobble_phase: f32,
 }
 
 impl MVoice {
-    const IDLE: MVoice = MVoice {
+    pub const IDLE: MVoice = MVoice {
         osc: Osc::NEW,
         wave: Wave::Square,
         f0: 0.0,
@@ -53,10 +77,12 @@ impl MVoice {
         level: 0.0,
         len: 0,
         pos: 0,
+        wobble_depth: 0.0,
+        wobble_hz: 0.0,
+        wobble_phase: 0.0,
     };
 
-    #[allow(clippy::too_many_arguments)]
-    fn start(&mut self, wave: Wave, f0: f32, f1: f32, duty: f32, level: f32, len: u32) {
+    pub fn start(&mut self, wave: Wave, f0: f32, f1: f32, duty: f32, level: f32, len: u32) {
         self.osc.restart();
         self.wave = wave;
         self.f0 = f0;
@@ -65,95 +91,246 @@ impl MVoice {
         self.level = level;
         self.len = len.max(1);
         self.pos = 0;
+        self.wobble_depth = 0.0;
+        self.wobble_phase = 0.0;
     }
 
-    fn next(&mut self, sr: f32) -> f32 {
+    /// Wobble the pitch of the note just started by `depth` (a fraction)
+    /// at `hz`.
+    pub fn wobble(&mut self, depth: f32, hz: f32) {
+        self.wobble_depth = depth;
+        self.wobble_hz = hz;
+    }
+
+    pub fn next(&mut self, sr: f32) -> f32 {
         if self.pos >= self.len {
             return 0.0;
         }
         let frac = self.pos as f32 / self.len as f32;
-        let f = self.f0 + (self.f1 - self.f0) * frac;
+        let mut f = self.f0 + (self.f1 - self.f0) * frac;
+        if self.wobble_depth != 0.0 {
+            f *= 1.0 + self.wobble_depth * (self.wobble_phase * std::f32::consts::TAU).sin();
+            self.wobble_phase = (self.wobble_phase + self.wobble_hz / sr).fract();
+        }
         let g = guard_gain(self.pos, self.len, sr);
         self.pos += 1;
         self.osc.sample(self.wave, f, self.duty, sr) * self.level * g
     }
 }
 
-const LEAD: usize = 0;
-const BASS: usize = 1;
-const DRUM: usize = 2;
-const ARP: usize = 3;
+pub const LEAD: usize = 0;
+pub const BASS: usize = 1;
+pub const DRUM: usize = 2;
+pub const ARP: usize = 3;
+
+/// What was asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Title,
+    /// A level's director with this seed.
+    Level(u64),
+    Loop(usize),
+}
+
+impl Source {
+    fn of(track: Track) -> Source {
+        match track {
+            Track::Title => Source::Title,
+            Track::Play(seed) => Source::Level(seed),
+        }
+    }
+}
 
 pub struct Music {
     sr: f32,
-    cur: Option<&'static Loop>,
-    next: Option<&'static Loop>,
+    source: Option<Source>,
+    /// Waiting for the next bar line of the tune playing now.
+    pending: Option<Source>,
+    tune: &'static Loop,
+    tune_idx: Option<usize>,
+    /// Passes before the director moves on; 0 loops for ever.
+    passes_wanted: u32,
+    /// Completed passes through the current tune (for offline rendering).
+    pub passes: u32,
     step: usize,
     countdown: f32,
+    ambient: bool,
     hurry: bool,
     pending_hurry: bool,
     paused: bool,
-    /// Completed passes through the current loop (for offline rendering).
-    pub passes: u32,
+    plan: Plan,
+    amb_rng: Rng,
+    pub amb: Ambience,
     voices: [MVoice; 4],
+    /// The director's level: 0 while held, ramping back to 1 on resume.
+    gain: f32,
+    /// A copy of the notes sounding when the director was held, played
+    /// out under a falling gain while the director itself stays frozen.
+    fade: [MVoice; 4],
+    /// The fading copy's level, falling to 0.
+    fade_gain: f32,
+    reflect: Reflect,
+    /// Whether an effect is sounding; the reflect cue waits for quiet.
+    pub effects_busy: bool,
 }
 
 impl Music {
     pub fn new(sample_rate: u32) -> Music {
         Music {
             sr: sample_rate as f32,
-            cur: None,
-            next: None,
+            source: None,
+            pending: None,
+            tune: &TITLE,
+            tune_idx: None,
+            passes_wanted: 0,
+            passes: 0,
             step: 0,
             countdown: 0.0,
+            ambient: false,
             hurry: false,
             pending_hurry: false,
             paused: false,
-            passes: 0,
+            plan: Plan::fresh(0),
+            amb_rng: Rng::new(0),
+            amb: Ambience::IDLE,
             voices: [MVoice::IDLE; 4],
+            gain: 1.0,
+            fade: [MVoice::IDLE; 4],
+            fade_gain: 0.0,
+            reflect: Reflect::new(sample_rate as f32),
+            effects_busy: false,
         }
     }
 
     pub fn command(&mut self, cmd: MusicCmd) {
         match cmd {
-            MusicCmd::Play(track) => {
-                let l = loop_for(track);
-                match self.cur {
-                    None => {
-                        self.cur = Some(l);
-                        self.next = None;
-                        self.step = 0;
-                        self.countdown = 0.0;
-                        self.passes = 0;
-                    }
-                    Some(c) if std::ptr::eq(c, l) => self.next = None,
-                    Some(_) => self.next = Some(l),
-                }
-            }
+            MusicCmd::Play(track) => self.request(Source::of(track)),
+            MusicCmd::Loop(n) => self.request(Source::Loop(n % POOL.len())),
             MusicCmd::Stop => {
-                self.cur = None;
-                self.next = None;
+                self.source = None;
+                self.pending = None;
+                self.ambient = false;
                 self.voices = [MVoice::IDLE; 4];
+                self.gain = 1.0;
+                self.fade_gain = 0.0;
+                // The next game starts with no tunes remembered.
+                self.plan = Plan::fresh(0);
+                self.reflect.set(false);
             }
             MusicCmd::Hurry(h) => self.pending_hurry = h,
             MusicCmd::Pause(p) => self.paused = p,
+            MusicCmd::Reflect(on) => self.reflect.set(on),
         }
     }
 
-    fn step_len(&self) -> f32 {
-        let Some(l) = self.cur else { return 0.0 };
-        let mut s = self.sr * 60.0 / (l.bpm * 4.0);
+    /// Paused, or holding still under the reflect cue.
+    fn held(&self) -> bool {
+        self.paused || self.reflect.wanted()
+    }
+
+    /// Whether the reflect cue's notes are sounding.
+    pub fn reflecting(&self) -> bool {
+        self.reflect.sounding()
+    }
+
+    pub fn now(&self) -> Now {
+        match self.source {
+            None => Now::Silent,
+            Some(_) if self.ambient => Now::Ambient,
+            Some(_) => match self.tune_idx {
+                Some(n) => Now::Tune(n),
+                None => Now::Title,
+            },
+        }
+    }
+
+    /// A tune playing on switches at its next bar line; otherwise the
+    /// new music starts at once.
+    fn request(&mut self, src: Source) {
+        if self.source == Some(src) {
+            self.pending = None;
+        } else if self.source.is_some() && !self.ambient && !self.held() {
+            self.pending = Some(src);
+        } else {
+            self.voices = [MVoice::IDLE; 4];
+            self.countdown = 0.0;
+            self.begin(src);
+        }
+    }
+
+    fn begin(&mut self, src: Source) {
+        self.source = Some(src);
+        self.pending = None;
+        self.ambient = false;
+        match src {
+            Source::Title => {
+                // A new game starts with no tunes remembered, so the same
+                // seeds open on the same tunes every game.
+                self.plan = Plan::fresh(0);
+                self.start_tune(&TITLE, None, 0);
+            }
+            Source::Loop(n) => self.start_tune(POOL[n], Some(n), 0),
+            Source::Level(seed) => {
+                // Carry the last tunes over so a level does not open
+                // with one the last level played.
+                self.plan = Plan::new(seed, self.plan.recent());
+                self.amb_rng = Rng::new(seed ^ AMBIENCE_STREAM);
+                self.advance();
+            }
+        }
+    }
+
+    fn start_tune(&mut self, tune: &'static Loop, idx: Option<usize>, passes: u32) {
+        self.tune = tune;
+        self.tune_idx = idx;
+        self.passes_wanted = passes;
+        self.passes = 0;
+        self.step = 0;
+        self.ambient = false;
+    }
+
+    /// Move a level's director to its next section.
+    fn advance(&mut self) {
+        match self.plan.next_section() {
+            Section::Tune { tune, passes } => self.start_tune(POOL[tune], Some(tune), passes),
+            Section::Ambient { secs } => {
+                let (root, major) = self.tune.chords[0];
+                self.ambient = true;
+                self.amb
+                    .start(secs, root, major, &mut self.amb_rng, self.sr);
+            }
+        }
+    }
+
+    /// Samples in one straight step at the current tempo.
+    fn base_step_len(&self) -> f32 {
+        let mut s = self.sr * 60.0 / (self.tune.bpm * 4.0);
         if self.hurry {
             s /= HURRY_SPEEDUP;
         }
         s
     }
 
-    fn samples(&self, steps: f32) -> u32 {
-        (steps * self.step_len()) as u32
+    /// Samples in `step`, with swing: the first eighth of each beat is
+    /// longer, the second shorter, so a beat keeps its length.
+    fn step_len(&self, step: usize) -> f32 {
+        let s = self.base_step_len();
+        let swing = self.tune.swing;
+        if swing == 0.0 {
+            s
+        } else if step % 4 < 2 {
+            s * (1.0 + swing)
+        } else {
+            s * (1.0 - swing)
+        }
     }
 
-    fn trigger_step(&mut self, l: &'static Loop, step: usize) {
+    fn samples(&self, steps: f32) -> u32 {
+        (steps * self.base_step_len()) as u32
+    }
+
+    fn trigger_step(&mut self, step: usize) {
+        let l = self.tune;
         let bar = step / 16;
         let in_bar = step % 16;
         // Lead.
@@ -179,6 +356,7 @@ impl Music {
             b'r' => Some(0),
             b'o' => Some(12),
             b'f' => Some(7),
+            b't' => Some(if major { 4 } else { 3 }),
             _ => None,
         };
         if let Some(off) = off {
@@ -220,45 +398,112 @@ impl Music {
         }
     }
 
-    pub fn next_sample(&mut self) -> f32 {
-        let Some(mut l) = self.cur else { return 0.0 };
-        if self.paused {
-            return 0.0;
-        }
+    /// Step the tune by one sample. Once a level's tune has played its
+    /// passes, the director moves on to the ambience instead, unless a
+    /// request is waiting: that starts at the bar line just reached.
+    fn tune_sample(&mut self) {
         if self.countdown <= 0.0 {
-            if self.step >= l.bars * 16 {
+            if self.step >= self.tune.bars * 16 {
                 self.step = 0;
                 self.passes += 1;
+                if self.pending.is_none()
+                    && self.passes_wanted > 0
+                    && self.passes >= self.passes_wanted
+                {
+                    self.advance();
+                    return;
+                }
             }
             if self.step.is_multiple_of(16)
-                && let Some(n) = self.next.take()
+                && let Some(src) = self.pending.take()
             {
-                self.cur = Some(n);
-                l = n;
-                self.step = 0;
-                self.passes = 0;
+                self.begin(src);
             }
             if self.step.is_multiple_of(4) {
                 self.hurry = self.pending_hurry;
             }
-            self.trigger_step(l, self.step);
-            self.countdown += self.step_len();
+            self.trigger_step(self.step);
+            self.countdown += self.step_len(self.step);
             self.step += 1;
         }
         self.countdown -= 1.0;
+    }
+
+    /// Gain change per sample in a hold or resume ramp.
+    fn ramp_step(&self) -> f32 {
+        1.0 / (HOLD_RAMP * self.sr).max(1.0)
+    }
+
+    /// One sample of the notes fading out after a hold.
+    fn fade_sample(&mut self) -> f32 {
+        let g = self.fade_gain;
+        let mut sum = 0.0;
+        for v in &mut self.fade {
+            sum += v.next(self.sr);
+        }
+        self.fade_gain = (g - self.ramp_step()).max(0.0);
+        sum * g
+    }
+
+    pub fn next_sample(&mut self) -> f32 {
+        let cue = self.reflect.next(self.effects_busy);
+        if self.source.is_none() {
+            return cue;
+        }
+        if self.held() {
+            if self.gain > 0.0 {
+                // Fade out a copy of what is sounding; the director
+                // itself stays exactly where it is.
+                self.fade = self.voices;
+                self.fade_gain = self.gain;
+                self.gain = 0.0;
+            }
+            if self.fade_gain > 0.0 {
+                return self.fade_sample() + cue;
+            }
+            return cue;
+        }
+        if !self.ambient {
+            // A level's tune may end here and hand over to the ambience.
+            self.tune_sample();
+        }
+        if self.ambient {
+            self.hurry = self.pending_hurry;
+            if !self
+                .amb
+                .step(&mut self.voices, &mut self.amb_rng, self.hurry)
+            {
+                self.advance();
+                self.tune_sample();
+            }
+        }
         let mut sum = 0.0;
         for v in &mut self.voices {
             sum += v.next(self.sr);
+        }
+        // Ramp back in after a hold. Skipped at full level, so the tunes
+        // render bit for bit as before.
+        if self.gain < 1.0 {
+            self.gain = (self.gain + self.ramp_step()).min(1.0);
+            sum *= self.gain;
+        }
+        if self.fade_gain > 0.0 {
+            sum += self.fade_sample();
+        }
+        // Left out when off, so the tunes render bit for bit as before.
+        if !self.reflect.off() {
+            sum += cue;
         }
         sum
     }
 }
 
-/// Render `passes` passes of a loop offline, music only, at full level.
-pub fn render(track: Track, hurry: bool, passes: u32) -> Vec<f32> {
+/// Render `passes` passes of a tune offline, music only, at full level.
+/// `cmd` is `Play(Track::Title)` or `Loop(n)`.
+pub fn render(cmd: MusicCmd, hurry: bool, passes: u32) -> Vec<f32> {
     let mut m = Music::new(RENDER_RATE);
     m.command(MusicCmd::Hurry(hurry));
-    m.command(MusicCmd::Play(track));
+    m.command(cmd);
     let mut out = Vec::new();
     loop {
         let s = m.next_sample();
@@ -268,4 +513,37 @@ pub fn render(track: Track, hurry: bool, passes: u32) -> Vec<f32> {
         out.push(s * MUSIC_GAIN);
     }
     out
+}
+
+/// Render `secs` of ambience in the key of `POOL[tune]`, music only.
+pub fn render_ambient(tune: usize, seed: u64, secs: f32, hurry: bool) -> Vec<f32> {
+    let sr = RENDER_RATE as f32;
+    let mut amb = Ambience::IDLE;
+    let mut rng = Rng::new(seed ^ AMBIENCE_STREAM);
+    let mut voices = [MVoice::IDLE; 4];
+    let (root, major) = POOL[tune].chords[0];
+    amb.start(secs, root, major, &mut rng, sr);
+    let mut out = Vec::new();
+    while amb.step(&mut voices, &mut rng, hurry) {
+        let s: f32 = voices.iter_mut().map(|v| v.next(sr)).sum();
+        out.push(s * MUSIC_GAIN);
+    }
+    out
+}
+
+/// Render `secs` of a level's director with `seed`, music only.
+pub fn render_level(seed: u64, secs: f32) -> Vec<f32> {
+    let mut m = Music::new(RENDER_RATE);
+    m.command(MusicCmd::Play(Track::Play(seed)));
+    let n = (secs * RENDER_RATE as f32) as usize;
+    (0..n).map(|_| m.next_sample() * MUSIC_GAIN).collect()
+}
+
+/// Render `secs` of the reflect cue alone, music only. It starts after
+/// its half second of quiet.
+pub fn render_reflect(secs: f32) -> Vec<f32> {
+    let mut m = Music::new(RENDER_RATE);
+    m.command(MusicCmd::Reflect(true));
+    let n = (secs * RENDER_RATE as f32) as usize;
+    (0..n).map(|_| m.next_sample() * MUSIC_GAIN).collect()
 }

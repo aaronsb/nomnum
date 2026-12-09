@@ -1,7 +1,7 @@
 //! Oscillators and the voice pool. Everything here is allocation-free so
 //! it can run inside the audio callback.
 
-use super::music::{MUSIC_GAIN, Music, MusicCmd};
+use super::music::{MUSIC_GAIN, Music, MusicCmd, Now};
 
 /// Sample rate used for offline rendering and WAV dumps.
 pub const RENDER_RATE: u32 = 44_100;
@@ -254,6 +254,15 @@ impl Synth {
         self.music.command(cmd);
     }
 
+    pub fn music_now(&self) -> Now {
+        self.music.now()
+    }
+
+    /// Whether the reflect cue's notes are sounding.
+    pub fn music_reflecting(&self) -> bool {
+        self.music.reflecting()
+    }
+
     /// Start every track of an effect, stealing the oldest voices if full.
     pub fn trigger(&mut self, sfx: super::Sfx) {
         if self.sfx_muted {
@@ -281,6 +290,7 @@ impl Synth {
         for v in &mut self.voices {
             sum += v.next(self.sample_rate);
         }
+        self.music.effects_busy = self.active();
         // The sequencer always advances so it stays in time when muted.
         let music = self.music.next_sample() * MUSIC_GAIN;
         if self.muted {

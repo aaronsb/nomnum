@@ -51,6 +51,9 @@ pub enum Outcome {
     NoSextants,
 }
 
+/// Spreads the level number over the bits of a level's music seed.
+const LEVEL_MIX: u64 = 0x9e37_79b9_7f4a_7c15;
+
 /// What the background music is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MusicState {
@@ -58,6 +61,8 @@ struct MusicState {
     track: Option<Track>,
     paused: bool,
     intensity: Intensity,
+    /// The quiet cue under the explanation box.
+    reflect: bool,
 }
 
 impl MusicState {
@@ -65,6 +70,7 @@ impl MusicState {
         track: None,
         paused: false,
         intensity: Intensity::Calm,
+        reflect: false,
     };
 }
 
@@ -155,6 +161,9 @@ fn time_seed() -> u64 {
 /// A game in progress, through to the game-over screen.
 struct Play {
     game: Game,
+    /// The game's seed; each level's music is seeded from it and the
+    /// level number.
+    music_seed: u64,
     /// The board's size, fixed when the game started.
     layout: BoardLayout,
     /// The game reached `GameOver`; input now goes to the name entry.
@@ -410,7 +419,8 @@ impl App {
                 }
                 // Hold the music while play is frozen: paused, reading an
                 // explanation, the level-clear and intermission jingles,
-                // the quit confirm, or a too-small window.
+                // the quit confirm, or a too-small window. Only the
+                // explanation plays a cue of its own over the held music.
                 let held = self.confirm.is_some()
                     || play.too_small
                     || matches!(
@@ -423,19 +433,25 @@ impl App {
                 let hurry =
                     *phase == Phase::Playing && play.game.tuning().hurry(play.game.remaining());
                 MusicState {
-                    track: Some(Track::Play((play.game.level().saturating_sub(1) % 3) as u8)),
+                    // A new level is a new track, so its music starts
+                    // afresh with a tune.
+                    track: Some(Track::Play(
+                        play.music_seed ^ u64::from(play.game.level()).wrapping_mul(LEVEL_MIX),
+                    )),
                     paused: held,
                     intensity: if hurry {
                         Intensity::Hurry
                     } else {
                         Intensity::Calm
                     },
+                    reflect: matches!(phase, Phase::Explaining(_)),
                 }
             }
             _ => MusicState {
                 track: Some(Track::Title),
                 paused: false,
                 intensity: Intensity::Calm,
+                reflect: false,
             },
         }
     }
@@ -458,6 +474,9 @@ impl App {
         }
         if sent.map(|s| s.paused) != Some(want.paused) {
             audio.set_music_paused(want.paused);
+        }
+        if sent.map(|s| s.reflect) != Some(want.reflect) {
+            audio.set_reflect(want.reflect);
         }
         self.music_sent = Some(want);
     }
@@ -488,10 +507,11 @@ impl App {
     fn new_game(&self, mode: Mode) -> Screen {
         let tuning = Tuning::default();
         let layout = board_layout(self.config.board, &tuning, self.launch_size);
+        let seed = self.cli.seed.unwrap_or_else(time_seed);
         let game = Game::new(GameConfig {
             mode,
             start_level: self.cli.level.unwrap_or(1),
-            seed: self.cli.seed.unwrap_or_else(time_seed),
+            seed,
             grid_w: layout.grid_w,
             grid_h: layout.grid_h,
             tuning,
@@ -499,6 +519,7 @@ impl App {
         });
         Screen::Play(Box::new(Play {
             game,
+            music_seed: seed,
             layout,
             over: false,
             name: None,

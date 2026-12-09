@@ -6,8 +6,13 @@
 
 #![allow(dead_code)]
 
+mod ambience;
+mod director;
 mod music;
+#[cfg(test)]
+mod music_tests;
 mod output;
+mod reflect;
 mod sfx;
 mod synth;
 mod tunes;
@@ -59,10 +64,12 @@ impl Sfx {
 /// A background music track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Track {
-    /// The title-screen tune.
+    /// The title-screen tune, looped.
     Title,
-    /// One of three in-game loops; the number is taken modulo 3.
-    Play(u8),
+    /// A level's music, chosen from this seed: a tune played once or
+    /// twice, a quiet ambient stretch, a different tune, and so on. A new
+    /// seed starts afresh with a tune, so send one per level.
+    Play(u64),
 }
 
 /// How urgent the music sounds.
@@ -78,7 +85,19 @@ pub fn list_devices() -> Vec<String> {
     output::list_devices()
 }
 
-/// Write every effect as a 16-bit mono WAV into `dir` (created if needed).
+/// Seed of the level written as `music_level_sample.wav`.
+const SAMPLE_LEVEL_SEED: u64 = 1;
+/// Length of `music_level_sample.wav` and `music_ambient.wav`, seconds.
+const SAMPLE_LEVEL_SECS: f32 = 180.0;
+const SAMPLE_AMBIENT_SECS: f32 = 30.0;
+/// Length of `music_reflect.wav`, and when in it the box is dismissed.
+const SAMPLE_REFLECT_SECS: f32 = 20.0;
+const SAMPLE_REFLECT_DISMISS: f32 = 17.0;
+
+/// Write every effect and the music as 16-bit mono WAVs into `dir`
+/// (created if needed): the title tune, each level tune calm and hurried,
+/// 30 s of ambience, 3 minutes of one level's director, and 20 s of a
+/// wrong eat: the buzz, the reflect cue, and the level resuming.
 pub fn dump_sfx(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let write = |name: String, samples: &[f32]| {
@@ -88,14 +107,43 @@ pub fn dump_sfx(dir: &Path) -> std::io::Result<()> {
     for sfx in Sfx::ALL {
         write(sfx.name().to_string(), &synth::render(sfx))?;
     }
-    write("music_title".into(), &music::render(Track::Title, false, 2))?;
-    for n in 0..3u8 {
+    let title = music::MusicCmd::Play(Track::Title);
+    write("music_title".into(), &music::render(title, false, 2))?;
+    for n in 0..tunes::POOL.len() {
         for (suffix, hurry) in [("calm", false), ("hurry", true)] {
-            let samples = music::render(Track::Play(n), hurry, 2);
+            let samples = music::render(music::MusicCmd::Loop(n), hurry, 2);
             write(format!("music_play_{n}_{suffix}"), &samples)?;
         }
     }
+    let ambient = music::render_ambient(0, SAMPLE_LEVEL_SEED, SAMPLE_AMBIENT_SECS, false);
+    write("music_ambient".into(), &ambient)?;
+    let level = music::render_level(SAMPLE_LEVEL_SEED, SAMPLE_LEVEL_SECS);
+    write("music_level_sample".into(), &level)?;
+    write("music_reflect".into(), &render_wrong_eat())?;
     Ok(())
+}
+
+/// What a wrong eat sounds like through the whole mix: the Wrong buzz as
+/// the level's music holds and the reflect cue begins, then the box is
+/// dismissed and the level's music resumes.
+fn render_wrong_eat() -> Vec<f32> {
+    use music::MusicCmd::{Pause, Play, Reflect};
+    let rate = synth::RENDER_RATE as f32;
+    let mut s = synth::Synth::new(synth::RENDER_RATE);
+    s.music_command(Play(Track::Play(SAMPLE_LEVEL_SEED)));
+    s.music_command(Pause(true));
+    s.music_command(Reflect(true));
+    s.trigger(Sfx::Wrong);
+    let dismiss = (SAMPLE_REFLECT_DISMISS * rate) as usize;
+    (0..(SAMPLE_REFLECT_SECS * rate) as usize)
+        .map(|i| {
+            if i == dismiss {
+                s.music_command(Reflect(false));
+                s.music_command(Pause(false));
+            }
+            s.next_sample()
+        })
+        .collect()
 }
 
 /// The running audio output. Never fails to construct: with no device it
@@ -141,8 +189,9 @@ impl Audio {
         }
     }
 
-    /// Start a loop, or switch to it at the next bar if music is playing.
-    /// It repeats until `stop_music`.
+    /// Start a track, or switch to it at the next bar line if a tune is
+    /// playing (at once during ambience or a pause). It runs until
+    /// `stop_music`. Sending the track already playing changes nothing.
     pub fn play_music(&mut self, track: Track) {
         self.send(output::Event::Music(music::MusicCmd::Play(track)));
     }
@@ -151,16 +200,26 @@ impl Audio {
         self.send(output::Event::Music(music::MusicCmd::Stop));
     }
 
-    /// Hurry changes the tempo and layers at the next beat; the loop keeps
-    /// its place.
+    /// In a tune, Hurry changes the tempo and layers at the next beat and
+    /// the tune keeps its place; in ambience the blips come faster.
     pub fn set_intensity(&mut self, i: Intensity) {
         let hurry = i == Intensity::Hurry;
         self.send(output::Event::Music(music::MusicCmd::Hurry(hurry)));
     }
 
-    /// Hold the music in place (pause screen) and resume where it left off.
+    /// Hold the music in place (pause screen) and resume where it left
+    /// off, mid-tune or mid-ambience.
     pub fn set_music_paused(&mut self, paused: bool) {
         self.send(output::Event::Music(music::MusicCmd::Pause(paused)));
+    }
+
+    /// The quiet cue under the explanation box. On, the level's music
+    /// holds still and, once the effects have been quiet for half a
+    /// second, a slow soft loop fades in; off, the loop stops within
+    /// 30 ms and the level's music resumes where it was. It is music:
+    /// the music mute silences it. Hurry does not change it.
+    pub fn set_reflect(&mut self, on: bool) {
+        self.send(output::Event::Music(music::MusicCmd::Reflect(on)));
     }
 
     pub fn set_music_muted(&mut self, muted: bool) {
@@ -317,14 +376,26 @@ mod tests {
             assert!(b.len() > 44 && &b[0..4] == b"RIFF", "{p:?}");
         }
         let mut names = vec!["music_title".to_string()];
-        for n in 0..3 {
+        for n in 0..tunes::POOL.len() {
             names.push(format!("music_play_{n}_calm"));
             names.push(format!("music_play_{n}_hurry"));
         }
+        names.push("music_ambient".into());
+        names.push("music_level_sample".into());
+        names.push("music_reflect".into());
         for name in names {
             let b = std::fs::read(dir.join(format!("{name}.wav"))).unwrap();
             assert!(b.len() > 44 && &b[0..4] == b"RIFF", "{name}");
         }
+        let secs = |name: &str| {
+            let len = std::fs::metadata(dir.join(format!("{name}.wav")))
+                .unwrap()
+                .len();
+            (len - 44) as f32 / 2.0 / RENDER_RATE as f32
+        };
+        assert!((secs("music_ambient") - SAMPLE_AMBIENT_SECS).abs() < 0.1);
+        assert!((secs("music_level_sample") - SAMPLE_LEVEL_SECS).abs() < 0.1);
+        assert!((secs("music_reflect") - SAMPLE_REFLECT_SECS).abs() < 0.1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -338,97 +409,6 @@ mod tests {
         let _ = list_devices();
     }
 
-    fn all_tracks() -> Vec<Track> {
-        vec![Track::Title, Track::Play(0), Track::Play(1), Track::Play(2)]
-    }
-
-    #[test]
-    fn tunes_are_well_formed() {
-        for t in all_tracks() {
-            let l = music::loop_for(t);
-            let total: usize = l.lead.iter().map(|&(_, n)| n as usize).sum();
-            assert_eq!(total, l.bars * 16, "{t:?} lead length");
-            assert_eq!(l.chords.len(), l.bars);
-            assert_eq!(l.bass.len(), 16);
-            assert!(l.drums.iter().all(|d| d.len() == 16));
-            assert!((110.0..=140.0).contains(&l.bpm));
-        }
-        assert!(std::ptr::eq(
-            music::loop_for(Track::Play(4)),
-            music::loop_for(Track::Play(1))
-        ));
-    }
-
-    #[test]
-    fn music_renders_sanely() {
-        for t in all_tracks() {
-            for hurry in [false, true] {
-                let b = music::render(t, hurry, 2);
-                assert!(b.iter().all(|x| x.is_finite()), "{t:?}");
-                let peak = b.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-                assert!(peak > 0.05 && peak <= 1.0, "{t:?} peak {peak}");
-            }
-        }
-    }
-
-    #[test]
-    fn hurry_is_shorter() {
-        for t in all_tracks() {
-            let calm = music::render(t, false, 1).len() as f32;
-            let hurry = music::render(t, true, 1).len() as f32;
-            let ratio = calm / hurry;
-            assert!((ratio - 1.2).abs() < 0.01, "{t:?} ratio {ratio}");
-        }
-    }
-
-    fn mix(music_muted: bool, sfx_muted: bool, with_music: bool, with_sfx: bool) -> Vec<f32> {
-        let mut s = synth::Synth::new(RENDER_RATE);
-        s.music_muted = music_muted;
-        s.sfx_muted = sfx_muted;
-        if with_music {
-            s.music_command(music::MusicCmd::Play(Track::Play(0)));
-        }
-        let mut out = Vec::new();
-        for i in 0..RENDER_RATE {
-            if with_sfx && i % 4000 == 0 {
-                s.trigger(Sfx::Caught);
-                s.trigger(Sfx::Intermission);
-            }
-            out.push(s.next_sample());
-        }
-        out
-    }
-
-    #[test]
-    fn music_and_sfx_mutes_are_independent() {
-        let sfx_only = mix(false, false, false, true);
-        assert_eq!(mix(true, false, true, true), sfx_only);
-        let music_only = mix(false, false, true, false);
-        assert_eq!(mix(false, true, true, true), music_only);
-        assert!(music_only.iter().any(|&x| x != 0.0));
-        let both = mix(true, true, true, true);
-        assert!(both.iter().all(|&x| x == 0.0));
-        let all = mix(false, false, true, true);
-        assert!(all.iter().all(|x| x.abs() <= 1.0 && x.is_finite()));
-    }
-
-    #[test]
-    fn pause_holds_and_resumes() {
-        let mut a = music::Music::new(RENDER_RATE);
-        a.command(music::MusicCmd::Play(Track::Title));
-        let mut b = music::Music::new(RENDER_RATE);
-        b.command(music::MusicCmd::Play(Track::Title));
-        let first: Vec<f32> = (0..5000).map(|_| a.next_sample()).collect();
-        let _: Vec<f32> = (0..5000).map(|_| b.next_sample()).collect();
-        b.command(music::MusicCmd::Pause(true));
-        assert!((0..3000).all(|_| b.next_sample() == 0.0));
-        b.command(music::MusicCmd::Pause(false));
-        let rest_a: Vec<f32> = (0..5000).map(|_| a.next_sample()).collect();
-        let rest_b: Vec<f32> = (0..5000).map(|_| b.next_sample()).collect();
-        assert!(!first.is_empty());
-        assert_eq!(rest_a, rest_b);
-    }
-
     #[test]
     fn silent_audio_is_inert() {
         let mut a = Audio::silent();
@@ -438,6 +418,7 @@ mod tests {
         a.play_music(Track::Title);
         a.set_intensity(Intensity::Hurry);
         a.set_music_paused(true);
+        a.set_reflect(true);
         a.stop_music();
         a.set_music_muted(true);
         assert!(a.music_muted() && !a.sfx_muted() && !a.muted());

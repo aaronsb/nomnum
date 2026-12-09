@@ -119,7 +119,23 @@ Hard-edged retro bleeps from a tiny built-in synth: square, pulse with duty cycl
 | Extra life | Fast trill |
 | Intermission | A short original tune (8–16 notes) |
 
-**Music.** Background music uses the same instruments: triangle bass, pulse lead, noise drums, on 3–4 voices of its own so effects never cut it off, mixed below the effects. A title tune and three in-game loops, rotated by level. When 3 or fewer correct cells are left, the loop plays about 20% faster with an extra layer (Hurry); the next level starts Calm again. Music holds still while the game is paused or an explanation box is up. `--dump-sfx` also writes each loop, calm and hurry, as WAV.
+**Music.** Background music uses the same instruments: triangle bass, pulse lead, noise drums, on 4 voices of its own so effects never cut it off, mixed below the effects. The title screen loops the title tune. In play a director runs each level as a series of sections:
+
+1. A tune from a pool of nine original 8–16 bar tunes, played once or twice through. They vary in key, major or minor, tempo (104–136 BPM) and feel: bright, bouncy, marching, mysterious, sneaky, a lazy swing, an adventure.
+2. An ambient stretch of 15–40 s.
+3. A different tune: never one of the last two played.
+4. Ambience again, and so on.
+
+Every level begins with a fresh tune, and its choices come from a seed made from the game seed and the level number, so `--seed` repeats each level's choices, except that a level never opens with one of the last two tunes played. Each game starts with none remembered, so the same seeds open the same way every game. The ambience is a sparse, quiet bed in the last tune's key, about a seventh of a tune's loudness. It has four parts:
+
+- a soft triangle drone on the tonic, now and then the fifth, held 5–9 s and faded in and out in a few volume steps;
+- short arpeggio blips at random 1–4 s gaps, with an occasional chirp;
+- now and then a wind gust, or a few footsteps walking by. A gust is noise whose sample-and-hold rate drifts from rumble to hiss under a stepped swell of 1–3 s. A walk is 4–8 soft low thumps at about two steps a second, sometimes fading in and out as if passing;
+- rarely, a short wobbly creak on a narrow pulse.
+
+Each note still starts and stops hard. Nothing in the ambience runs past its end, so the next tune starts clean. The director's numbers are in `audio/director.rs` and the ambience's in `audio/ambience.rs`. They are sound, not game rules, so they stay out of the tuning crate.
+
+When 3 or fewer correct cells are left, Hurry starts. A tune plays about 20% faster with an extra arpeggio layer, and the ambience's blips come twice as often. The next level starts Calm again. The whole director holds still while the game is paused or an explanation box is up; held music fades out in about 2 ms, and back in on resume, to avoid a click. Under an explanation box a quiet cue of its own plays on two more music voices: half a second after the effects fall silent, a slow triangle arpeggio in F major at 76 BPM steps up to about the ambience's loudness and loops until the box closes, then fades out in 30 ms (`music_reflect.wav` plays a wrong eat through it). `--dump-sfx` also writes each tune, calm and hurry (`music_play_<n>_*.wav`), 30 s of ambience (`music_ambient.wav`), and 3 minutes of one level's director (`music_level_sample.wav`).
 
 **Output.** cpal, ALSA by default (PipeWire desktops route it via pipewire-alsa); a `pipewire` cargo feature enables cpal's native backend. The game thread sends sound events over a lock-free ring buffer; the cpal callback runs the synth with no locks or allocation. With no audio device the game runs silent and the status line shows "sound off". `--mute` silences everything; M toggles music and N toggles effects, and both choices are saved. `nomnum --dump-sfx <dir>` writes each effect as a WAV.
 
