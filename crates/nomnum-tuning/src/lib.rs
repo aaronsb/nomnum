@@ -412,9 +412,9 @@ impl Default for Operations {
 /// from. Most are a misreading worth the target: a cell read left to
 /// right, ignoring that × and ÷ come first (`2+3×4`, worth 14, read as
 /// 20), or read with its brackets left out (`(2+3)×4`, worth 20, read as
-/// 14). The rest are near misses, a cell of the same shape worth one or
-/// two off the target. A slip that can't apply to a builder passes to
-/// the others. The recipes are [`Recipes::order`].
+/// 14). The rest are near misses, a right cell with one number one or
+/// two up or down, worth between a third of the target and about twice
+/// it. A slip that can't apply to a builder passes to the others. The recipes are [`Recipes::order`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Order {
@@ -424,8 +424,8 @@ pub struct Order {
     /// A cell with brackets worth the target only when read without
     /// them: `(2+3)×4` for 14.
     pub no_brackets: u32,
-    /// A cell of the same shape worth one or two off the target:
-    /// `3+3×4` for 14.
+    /// A right cell with one number one or two up or down, worth between
+    /// a third of the target and about twice it: `3+3×4` for 14.
     pub near_miss: u32,
 }
 
