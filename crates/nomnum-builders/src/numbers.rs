@@ -1,10 +1,10 @@
-//! Bare-number builders for Multiples, Factors and Primes: the right
-//! answers a rule has, and wrong ones that look right.
+//! Bare-number builders for Multiples, Factors, Primes and Tables: the
+//! right answers a rule has, and wrong ones that look right.
 
 use rand::Rng;
 use rand::seq::IndexedRandom;
 
-use crate::{Ask, Builder, Rule, divisors, is_prime};
+use crate::{Ask, Builder, Rule, divisors, is_prime, tables};
 
 /// Every right answer the rule has at `ask.level`, smallest first. For
 /// Factors that leaves out 1 and the target itself, which give the game
@@ -24,6 +24,7 @@ pub(crate) fn answers(ask: &Ask) -> Vec<u32> {
         Rule::Primes => (2..=ask.tuning.primes_max(ask.level))
             .filter(|n| is_prime(*n))
             .collect(),
+        Rule::Table(n) => tables::answers(n),
         Rule::Equals(_) | Rule::Using(..) | Rule::Order(_) => Vec::new(),
     }
 }
@@ -121,6 +122,7 @@ fn misses(b: Builder, ask: &Ask) -> Vec<u32> {
                 _ => Vec::new(),
             }
         }
+        (Rule::Table(n), _) => tables::misses(b, n),
         (Rule::Equals(_) | Rule::Using(..) | Rule::Order(_), _) => Vec::new(),
     }
 }

@@ -365,7 +365,7 @@ fn demos_cycle_modes_and_levels_on_normal() {
     let mut app = app("cycle");
     app.config.difficulty = Challenge::ExtraHard;
     let mut seen = Vec::new();
-    for _ in 0..11 {
+    for _ in 0..12 {
         app.update_attract(idle_out(&app));
         let game = &play(&app).game;
         seen.push((game.mode(), game.level(), game.difficulty()));
@@ -385,7 +385,8 @@ fn demos_cycle_modes_and_levels_on_normal() {
             (Mode::Multiplication, 3, n),
             (Mode::Division, 6, n),
             (Mode::Order, 2, n),
-            (Mode::Multiples, 5, n),
+            (Mode::Tables, 5, n),
+            (Mode::Multiples, 3, n),
         ]
     );
 }

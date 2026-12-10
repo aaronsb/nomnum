@@ -15,8 +15,9 @@
 //! Equals cells are [`Expr`] trees, and so are the cells of the
 //! operation modes (Addition, Subtraction, Multiplication, Division),
 //! each with one operation only, and of Order, which mixes them so the
-//! order they are worked in matters. Multiples, Factors and Primes cells
-//! stay bare numbers, since an expression would give the answer away.
+//! order they are worked in matters. Multiples, Factors, Primes and
+//! Tables cells stay bare numbers, since an expression would give the
+//! answer away.
 
 mod dealer;
 mod equals;
@@ -25,6 +26,7 @@ mod gate;
 mod numbers;
 mod ops;
 mod order;
+mod tables;
 #[cfg(test)]
 mod tests;
 
@@ -54,11 +56,14 @@ pub enum Rule {
     /// Order of operations: expressions worth the target worked in order,
     /// `2+3×4` and `(5+2)×2` for MAKE 14.
     Order(i64),
+    /// Tables: the products of the n times table, n×1 to n×12, `42` for
+    /// THE 6 TIMES TABLE; a multiple past ×12, `78`, is not one.
+    Table(u32),
 }
 
 impl Rule {
-    /// The rule line shown above the board, e.g. "MULTIPLES OF 7" or
-    /// "TAKE AWAY TO MAKE 7".
+    /// The rule line shown above the board, e.g. "MULTIPLES OF 7",
+    /// "TAKE AWAY TO MAKE 7" or "THE 6 TIMES TABLE".
     pub fn title(&self) -> String {
         match self {
             Rule::MultiplesOf(n) => format!("MULTIPLES OF {n}"),
@@ -67,16 +72,18 @@ impl Rule {
             Rule::Equals(t) => format!("EQUALS {t}"),
             Rule::Using(op, t) => format!("{} TO MAKE {t}", op_verb(*op)),
             Rule::Order(t) => format!("MAKE {t}"),
+            Rule::Table(n) => format!("THE {n} TIMES TABLE"),
         }
     }
 
     /// The rule's badge, as text: "×7", "÷36", "=12", and "P" for
     /// PRIMES, whose badge on a board is a P drawn in pixels; an
     /// operation mode's is its sign and target, "+12" or "−7", and
-    /// Order's, which asks for any sign, "=14" as in Equals.
+    /// Order's, which asks for any sign, "=14" as in Equals; a times
+    /// table's is "×6", as its multiples' is.
     pub fn badge(&self) -> String {
         match self {
-            Rule::MultiplesOf(n) => format!("×{n}"),
+            Rule::MultiplesOf(n) | Rule::Table(n) => format!("×{n}"),
             Rule::FactorsOf(t) => format!("÷{t}"),
             Rule::Primes => PRIME_BADGE.to_string(),
             Rule::Equals(t) | Rule::Order(t) => format!("={t}"),
@@ -93,6 +100,7 @@ impl Rule {
             Rule::Equals(_) => RuleKind::Equals,
             Rule::Using(op, _) => ops::op_kind(*op),
             Rule::Order(_) => RuleKind::Order,
+            Rule::Table(_) => RuleKind::Tables,
         }
     }
 
@@ -104,6 +112,7 @@ impl Rule {
             (Rule::MultiplesOf(n), Value::Num(x)) => *x > 0 && x % n == 0,
             (Rule::FactorsOf(t), Value::Num(x)) => *x > 0 && t % x == 0,
             (Rule::Primes, Value::Num(x)) => is_prime(*x),
+            (Rule::Table(n), Value::Num(x)) => tables::contains(*n, *x),
             (Rule::Equals(t) | Rule::Using(_, t) | Rule::Order(t), Value::Expr(e)) => {
                 e.eval() == Some(*t)
             }
@@ -113,7 +122,8 @@ impl Rule {
 
     /// Why `v` does not fit the rule, in a sentence or two. Order walks
     /// the order the cell is worked in: "Multiply first: 3×4 = 12, then
-    /// 2+12 = 14, not 20."
+    /// 2+12 = 14, not 20." Tables names the table the number is in, or
+    /// the product it misses: "56 is 7×8, not in the 6 times table."
     pub fn explain(&self, v: &Value) -> String {
         match (self, v) {
             (Rule::MultiplesOf(n), Value::Num(x)) => {
@@ -142,6 +152,7 @@ impl Rule {
                 let p = smallest_factor(*x);
                 format!("{x} is not prime: {x} = {p}×{}.", x / p)
             }
+            (Rule::Table(n), Value::Num(x)) if !self.fits(v) => tables::explain(*n, *x),
             (Rule::Equals(t) | Rule::Using(_, t), Value::Expr(e))
                 if e.eval().is_some_and(|r| r != *t) =>
             {
@@ -160,7 +171,8 @@ impl Rule {
 
     /// Why `v` fits the rule, in one line, the counterpart of
     /// [`Rule::explain`]: the long form first, then shorter ones for a
-    /// narrow line. "24 = 3×8, a multiple of 3" or "24 = 3×8"; "9 is a
+    /// narrow line. "24 = 3×8, a multiple of 3" or "24 = 3×8"; "42 =
+    /// 6×7, in the 6 times table" or "42 = 6×7"; "9 is a
     /// factor of 36: 36÷9 = 4" or "36÷9 = 4"; "13 is prime: only 1 and 13
     /// divide it" or "13 is prime"; an expression worked step by step,
     /// "3×(17−4) = 3×13 = 39", or straight to its value, "3×(17−4) = 39".
@@ -175,6 +187,7 @@ impl Rule {
                 let share = format!("{t}÷{x} = {}", t / x);
                 vec![format!("{x} is a factor of {t}: {share}"), share]
             }
+            (Rule::Table(n), Value::Num(x)) if self.fits(v) => tables::why_right(*n, *x),
             (Rule::Primes, Value::Num(x)) if self.fits(v) => {
                 let prime = format!("{x} is prime");
                 vec![format!("{prime}: only 1 and {x} divide it"), prime]
@@ -198,6 +211,7 @@ impl Rule {
             Rule::Equals(_) => &r.equals,
             Rule::Using(op, _) => ops::stages(*op, tuning),
             Rule::Order(_) => &r.order,
+            Rule::Table(_) => &r.tables,
         }
     }
 
@@ -312,10 +326,19 @@ pub enum Builder {
     BracketsFirst,
     /// Order: three signs, with brackets or without, `2+3×4−5`.
     ThreeSteps,
+    /// Tables: a product one or two off, 43 for 6×7 = 42.
+    TableNear,
+    /// Tables: a product of a table next door, 56 = 7×8 for the 6s.
+    TableNeighbour,
+    /// Tables: a product past ×12, 78 = 6×13; for the 1s, 13 to 24.
+    TablePast,
+    /// Tables: a number that looks like a product, its digits turned
+    /// round (65 for 56) or its tens moved (32 for 42).
+    TableLookalike,
 }
 
 impl Builder {
-    pub const ALL: [Builder; 35] = [
+    pub const ALL: [Builder; 39] = [
         Builder::MakeTen,
         Builder::NearDoubles,
         Builder::SubtractTo,
@@ -351,6 +374,10 @@ impl Builder {
         Builder::TimesFirst,
         Builder::BracketsFirst,
         Builder::ThreeSteps,
+        Builder::TableNear,
+        Builder::TableNeighbour,
+        Builder::TablePast,
+        Builder::TableLookalike,
     ];
 
     /// The name recipes use.
@@ -391,6 +418,10 @@ impl Builder {
             Builder::TimesFirst => "times_first",
             Builder::BracketsFirst => "brackets_first",
             Builder::ThreeSteps => "three_steps",
+            Builder::TableNear => "table_near",
+            Builder::TableNeighbour => "table_neighbour",
+            Builder::TablePast => "table_past",
+            Builder::TableLookalike => "table_lookalike",
         }
     }
 
@@ -413,6 +444,11 @@ impl Builder {
     /// Whether it makes Order cells, which mix operations.
     pub fn is_order(self) -> bool {
         order::serves(self)
+    }
+
+    /// Whether it makes Tables cells, near misses of a times table.
+    pub fn is_table(self) -> bool {
+        tables::serves(self)
     }
 
     /// Whether it makes expressions of some mode, not bare numbers.

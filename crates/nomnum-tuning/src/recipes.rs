@@ -55,6 +55,14 @@ pub const DIVISION_BUILDERS: [&str; 4] = [
 /// Builder names an Order recipe may use.
 pub const ORDER_BUILDERS: [&str; 3] = ["times_first", "brackets_first", "three_steps"];
 
+/// Builder names a Tables recipe may use.
+pub const TABLES_BUILDERS: [&str; 4] = [
+    "table_near",
+    "table_neighbour",
+    "table_past",
+    "table_lookalike",
+];
+
 /// Largest table in Multiplication and Division, and the most a table is
 /// multiplied by: the twelve times table.
 pub const MAX_TABLE: u32 = 12;
@@ -66,8 +74,8 @@ pub const MAX_ADJUST: u32 = 20;
 /// `nomnum-builders` crate implements every builder name.
 ///
 /// In Equals a builder makes the right answers and, through
-/// [`Slips`](crate::Slips), the wrong ones. Multiples, Factors and Primes
-/// show bare numbers, so their right answers come from the rule alone and
+/// [`Slips`](crate::Slips), the wrong ones. Multiples, Factors, Primes
+/// and Tables show bare numbers, so their right answers come from the rule alone and
 /// their builders are the kinds of tempting wrong answer.
 ///
 /// Each mode's list of stages runs in level order: the first starts at
@@ -95,6 +103,11 @@ pub struct Recipes {
     /// largest target; its `tier` says which signs it mixes (1: + and ×,
     /// 2 on: − and ÷ too).
     pub order: Vec<Stage>,
+    /// Tables: the products of one times table, n×1 to n×12, among the
+    /// near misses a player learning it trips on. Which table a level
+    /// plays is [`Tables`](crate::Tables); a stage's builders are the
+    /// kinds of wrong number.
+    pub tables: Vec<Stage>,
 }
 
 /// A recipe from one level on.
@@ -337,6 +350,7 @@ impl Default for Recipes {
             multiplication: multiplication(),
             division: division(),
             order: order(),
+            tables: tables_mode(),
         }
     }
 }
@@ -545,6 +559,32 @@ fn order() -> Vec<Stage> {
     ]
 }
 
+/// Tables: at first the plain slips, a product one or two off (43 for
+/// 6×7 = 42), the next products past ×12 (78 for the 6s) and the
+/// neighbouring tables (56 = 7×8 for the 6s); from level 4 the
+/// neighbours weigh most, and numbers that only look like a product
+/// join them, its digits turned round (65 for 7×8 = 56) or its tens
+/// moved (32 for 6×7 = 42).
+fn tables_mode() -> Vec<Stage> {
+    vec![
+        Stage::new(
+            1,
+            1,
+            &[("table_near", 3), ("table_past", 2), ("table_neighbour", 2)],
+        ),
+        Stage::new(
+            4,
+            2,
+            &[
+                ("table_near", 3),
+                ("table_past", 1),
+                ("table_neighbour", 4),
+                ("table_lookalike", 2),
+            ],
+        ),
+    ]
+}
+
 impl Recipes {
     /// The stage of `stages` in force at `level`: the last that has
     /// started. `None` only for an empty list.
@@ -586,6 +626,11 @@ impl Recipes {
         ("order", &self.order, &ORDER_BUILDERS)
     }
 
+    /// Tables' stages with the builder names it may use, for checks.
+    pub fn tables(&self) -> (&'static str, &[Stage], &'static [&'static str]) {
+        ("tables", &self.tables, &TABLES_BUILDERS)
+    }
+
     /// Every reason the recipes can't be played; empty if none.
     pub(crate) fn problems(&self) -> Vec<String> {
         let mut bad = Vec::new();
@@ -593,7 +638,7 @@ impl Recipes {
             .modes()
             .into_iter()
             .chain(self.operations())
-            .chain([self.order()]);
+            .chain([self.order(), self.tables()]);
         for (mode, stages, known) in all {
             if stages.is_empty() {
                 bad.push(format!("recipes.{mode} is empty"));

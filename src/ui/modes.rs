@@ -1,6 +1,7 @@
 //! Mode select: each mode with a one-line description, in three groups,
-//! the rule modes, the operation modes and Order, and an example of the
-//! chosen one's rule under them.
+//! the rule modes (Tables beside Multiples), the operation modes and
+//! Order, in [`Mode::MENU`] order, and an example of the chosen one's
+//! rule under them.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -12,7 +13,8 @@ use crate::game::{Challenge, Mode};
 
 pub fn description(mode: Mode) -> &'static str {
     match mode {
-        Mode::Multiples => "Eat the numbers in the times table",
+        Mode::Multiples => "Eat every multiple of the number, past ×12 too",
+        Mode::Tables => "Learn one times table a level, from 1 to 12",
         Mode::Factors => "Eat the numbers that divide the target exactly",
         Mode::Primes => "Eat the numbers with exactly two factors",
         Mode::Equals => "Find the sums that make the target",
@@ -29,6 +31,7 @@ pub fn description(mode: Mode) -> &'static str {
 pub fn example(mode: Mode) -> &'static str {
     match mode {
         Mode::Multiples => "MULTIPLES OF 7: 14, 21, 70",
+        Mode::Tables => "THE 6 TIMES TABLE: 6, 42, 72",
         Mode::Factors => "FACTORS OF 36: 4, 9, 18",
         Mode::Primes => "PRIMES: 2, 13, 29",
         Mode::Equals => "EQUALS 12: 7+5, 3×4, 36÷3",
@@ -58,6 +61,7 @@ const NAME_COLS: usize = 20;
 
 /// What the mode screen shows besides the modes.
 pub struct ModesView {
+    /// The chosen mode's place in [`Mode::MENU`].
     pub selected: usize,
     /// Shown when it is above 1 (from `--level`).
     pub start_level: u32,
@@ -84,7 +88,7 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &ModesView, st: &UiStyle) {
 
     let mut lines = Vec::new();
     let mut group = None;
-    for (i, mode) in Mode::ALL.into_iter().enumerate() {
+    for (i, mode) in Mode::MENU.into_iter().enumerate() {
         if group != Some(heading(mode)) {
             if group.is_some() {
                 lines.push(Line::raw(""));
@@ -107,7 +111,7 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &ModesView, st: &UiStyle) {
             Span::styled(format!("  {}", description(mode)), st.text),
         ]));
     }
-    if let Some(&mode) = Mode::ALL.get(view.selected) {
+    if let Some(&mode) = Mode::MENU.get(view.selected) {
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
             Span::raw(format!("{:NAME_COLS$}", "")),
@@ -143,7 +147,7 @@ mod tests {
     #[test]
     fn lists_every_mode() {
         let st = UiStyle::new(Theme::Color);
-        let v = view(3, 1, Challenge::Normal);
+        let v = view(4, 1, Challenge::Normal);
         let text = draw(80, 24, |area, buf| render(area, buf, &v, &st));
         for mode in Mode::ALL {
             assert!(text.contains(mode.name()), "{}", mode.name());
@@ -155,14 +159,15 @@ mod tests {
         assert_snapshot("modes", &text);
     }
 
-    /// The ten modes fit an 80×24 screen in three groups, with the
-    /// chosen mode's example under them and the key hints on the last
-    /// row; each choice shows its own example and no other.
+    /// The eleven modes fit an 80×24 screen in three groups, Tables
+    /// right after Multiples, with the chosen mode's example under them
+    /// and the key hints on the last row; each choice shows its own
+    /// example and no other.
     #[test]
     fn every_choice_fits_and_shows_its_example() {
         use unicode_width::UnicodeWidthStr;
         let st = UiStyle::new(Theme::Color);
-        for (i, mode) in Mode::ALL.into_iter().enumerate() {
+        for (i, mode) in Mode::MENU.into_iter().enumerate() {
             let v = view(i, 1, Challenge::Normal);
             let text = draw(80, 24, |area, buf| render(area, buf, &v, &st));
             let rows: Vec<&str> = text.lines().collect();
@@ -177,6 +182,8 @@ mod tests {
             // The headings come before their groups.
             let at = |s: &str| rows.iter().position(|r| r.contains(s)).unwrap();
             assert!(at("Number rules") < at("Multiples"), "{text}");
+            assert_eq!(at("Multiples") + 1, at("Tables  "), "{text}");
+            assert!(at("Tables  ") < at("Mixed"), "{text}");
             assert!(at("Mixed") < at("One operation"), "{text}");
             assert!(at("One operation") < at("Addition"), "{text}");
             assert!(at("Division") < at("Order of operations"), "{text}");

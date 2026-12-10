@@ -39,7 +39,7 @@ pub struct Cli {
 }
 
 /// Mode names on the command line, matching `Mode::ALL`.
-const MODE_NAMES: [&str; 10] = [
+const MODE_NAMES: [&str; 11] = [
     "multiples",
     "factors",
     "primes",
@@ -50,6 +50,7 @@ const MODE_NAMES: [&str; 10] = [
     "multiplication",
     "division",
     "order",
+    "tables",
 ];
 
 fn mode_parser() -> impl TypedValueParser<Value = Mode> {
@@ -96,8 +97,8 @@ mod tests {
         }
     }
 
-    /// The operation modes and Order take their own names on the
-    /// command line.
+    /// The operation modes, Order and Tables take their own names on
+    /// the command line.
     #[test]
     fn parses_the_operation_modes() {
         for (name, mode) in [
@@ -106,6 +107,7 @@ mod tests {
             ("multiplication", Mode::Multiplication),
             ("division", Mode::Division),
             ("order", Mode::Order),
+            ("tables", Mode::Tables),
         ] {
             let cli = Cli::try_parse_from(["nomnum", "--mode", name, "--level", "3"]).unwrap();
             assert_eq!(cli.mode, Some(mode), "{name}");

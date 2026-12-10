@@ -40,6 +40,7 @@ fn name(rule: &Rule, form: Form) -> Option<String> {
         (Form::Short, Rule::Equals(_)) => Some("EQUALS".into()),
         (Form::Short, Rule::Using(op, _)) => Some(op_verb(*op).into()),
         (Form::Short, Rule::Order(_)) => Some("MAKE".into()),
+        (Form::Short, Rule::Table(_)) => Some("TIMES TABLE".into()),
     }
 }
 
@@ -217,6 +218,15 @@ mod tests {
     fn the_order_rule_reads_make() {
         assert_eq!(text(&[Rule::Order(14)], 60), "=14 MAKE 14");
         assert_eq!(text(&[Rule::Order(60)], 8), "=60 MAKE");
+    }
+
+    /// Tables' rule line names the table after its `×` badge: THE n
+    /// TIMES TABLE, or on a narrow line TIMES TABLE alone.
+    #[test]
+    fn the_tables_rule_names_the_table() {
+        assert_eq!(text(&[Rule::Table(6)], 60), "×6 THE 6 TIMES TABLE");
+        assert_eq!(text(&[Rule::Table(1)], 60), "×1 THE 1 TIMES TABLE");
+        assert_eq!(text(&[Rule::Table(12)], 16), "×12 TIMES TABLE");
     }
 
     #[test]

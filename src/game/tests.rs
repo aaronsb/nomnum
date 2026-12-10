@@ -43,6 +43,9 @@ mod operations;
 /// Order of operations: mixed signs, the order walked, levels.
 mod order;
 
+/// Tables: one times table a level, then a review; the Oops texts.
+mod tables;
+
 /// The marks bonus: crosses on wrong numbers raise a multiplier.
 mod mark_bonus;
 
@@ -1829,7 +1832,7 @@ fn reviver_part(g: &Game) -> String {
 
 /// The seeded games the digest plays: mode, start level, seed, frames
 /// per move, the scripted player and the difficulty.
-const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 11] = [
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 12] = [
     (Mode::Mixed, 3, 2024, 12, Script::Seek, Challenge::Normal),
     (Mode::Equals, 4, 99, 12, Script::Seek, Challenge::Normal),
     (Mode::Multiples, 1, 7, 12, Script::Seek, Challenge::Normal),
@@ -1848,9 +1851,14 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 11] = [
     (Mode::Multiples, 4, 2, 12, Script::Gates, Challenge::Normal),
     (Mode::Addition, 3, 41, 12, Script::Seek, Challenge::Normal),
     (Mode::Order, 3, 17, 12, Script::Seek, Challenge::Normal),
+    (Mode::Tables, 1, 13, 12, Script::Seek, Challenge::Normal),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. The eleventh, an Order
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. The twelfth, a Tables
+/// game from level 1, the 1 times table, was added with Tables; the
+/// other eleven kept their digests, and so did every board-blind one,
+/// since Tables leaves the other modes' rules, boards and random streams
+/// as they were. The eleventh, an Order
 /// game from level 3, was added with Order; the other ten kept their
 /// digests, and so did every board-blind one, since Order leaves the
 /// other modes' rules, boards and random streams as they were.
@@ -1926,7 +1934,7 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 11] = [
 /// When an explanation box began to ignore Continue for its first
 /// `timings.box_guard_secs`, every digest held: the scripted players wait
 /// out the guard, in which nothing but the box's clock runs.
-const DIGESTS: [u64; 11] = [
+const DIGESTS: [u64; 12] = [
     0x6250_2913_3bbf_7bbf,
     0x18be_5421_411f_0c7d,
     0x6d12_cc18_3acc_71ab,
@@ -1938,6 +1946,7 @@ const DIGESTS: [u64; 11] = [
     0xe27f_7a39_2a72_b518,
     0xc2eb_56e4_bdd6_271a,
     0xb006_a5e2_34d0_f6dd,
+    0x46c2_092f_cf26_6d8b,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {

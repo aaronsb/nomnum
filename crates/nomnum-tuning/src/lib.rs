@@ -26,6 +26,7 @@ mod demo;
 mod gates;
 mod mixed;
 mod recipes;
+mod tables;
 
 pub use abilities::{Abilities, Ability, AbilityStage, Challenge, Hatching, Reviver};
 
@@ -40,8 +41,9 @@ pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 pub use recipes::{
     ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MAX_ADJUST, MAX_TABLE,
     MULTIPLES_BUILDERS, MULTIPLICATION_BUILDERS, ORDER_BUILDERS, ORDER_MIN_ANSWER, PRIMES_BUILDERS,
-    Recipes, SUBTRACTION_BUILDERS, Stage,
+    Recipes, SUBTRACTION_BUILDERS, Stage, TABLES_BUILDERS,
 };
+pub use tables::Tables;
 
 /// An inclusive range of values, drawn uniformly unless a field says
 /// otherwise.
@@ -89,6 +91,7 @@ pub struct Tuning {
     pub recipes: Recipes,
     pub operations: Operations,
     pub order: Order,
+    pub tables: Tables,
     pub demo: Demo,
 }
 
@@ -898,6 +901,7 @@ impl Tuning {
         self.check_abilities(&mut bad);
         self.check_gates(&mut bad);
         self.check_demo(&mut bad);
+        self.check_tables_mode(&mut bad);
         bad.extend(self.recipes.problems());
 
         // The formulas only run when the fields they divide or subtract by

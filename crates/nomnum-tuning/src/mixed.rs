@@ -24,10 +24,12 @@ pub enum RuleKind {
     /// Order of operations: a target, and cells that mix operations,
     /// some with brackets, worth it only when worked in order.
     Order,
+    /// Tables: one times table a level, its products n×1 to n×12.
+    Tables,
 }
 
 impl RuleKind {
-    pub const ALL: [RuleKind; 9] = [
+    pub const ALL: [RuleKind; 10] = [
         RuleKind::Multiples,
         RuleKind::Factors,
         RuleKind::Primes,
@@ -37,10 +39,13 @@ impl RuleKind {
         RuleKind::Multiplication,
         RuleKind::Division,
         RuleKind::Order,
+        RuleKind::Tables,
     ];
 
     /// The kinds a Mixed board may deal. The operation modes and Order
     /// stay out of Mixed: an `=t` badge already asks for any operation.
+    /// So does Tables: a `×n` badge already asks for multiples, and
+    /// Tables is a drill of one table, not a mix.
     pub const MIXED: [RuleKind; 4] = [
         RuleKind::Multiples,
         RuleKind::Factors,
@@ -173,7 +178,8 @@ impl Tuning {
                 | RuleKind::Subtraction
                 | RuleKind::Multiplication
                 | RuleKind::Division
-                | RuleKind::Order => true,
+                | RuleKind::Order
+                | RuleKind::Tables => true,
             };
             if !ok {
                 bad.push(format!(

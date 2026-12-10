@@ -120,8 +120,9 @@ fn avoid_repeat(
 }
 
 /// A rule of `kind` for `level` drawn from the kind's own list with the
-/// numbers of `avoid` taken out: MULTIPLES OF n and FACTORS OF t only,
-/// and `None` for them too when no other number is left.
+/// numbers of `avoid` taken out: MULTIPLES OF n, FACTORS OF t and THE n
+/// TIMES TABLE only, and `None` for them too when no other number is
+/// left (as for a Tables level in order, which has one table).
 fn fresh_rule(
     kind: RuleKind,
     level: u32,
@@ -140,6 +141,7 @@ fn fresh_rule(
             tuning.factors_targets(level),
             Rule::FactorsOf as fn(u32) -> Rule,
         ),
+        RuleKind::Tables => (tuning.tables_choices(level), Rule::Table as fn(u32) -> Rule),
         _ => return None,
     };
     let fresh: Vec<(u32, u32)> = all
@@ -151,7 +153,8 @@ fn fresh_rule(
 
 /// A rule of `kind` for `level` (1-based). The table in MULTIPLES OF n
 /// and the target in FACTORS OF t are drawn by the level's recipe weights;
-/// an Equals target is one the recipe's builders can reach.
+/// an Equals target is one the recipe's builders can reach. THE n TIMES
+/// TABLE goes up one table a level, then draws one for review by weight.
 pub(crate) fn rule_for_level(
     kind: RuleKind,
     level: u32,
@@ -186,6 +189,9 @@ fn rule_up_to(kind: RuleKind, level: u32, max: u32, tuning: &Tuning, rng: &mut S
         RuleKind::Multiplication => operation(Op::Mul, level, tuning, rng),
         RuleKind::Division => operation(Op::Div, level, tuning, rng),
         RuleKind::Order => Rule::Order(order_target(level, tuning, rng)),
+        RuleKind::Tables => Rule::Table(
+            pick_weighted(&up_to(tuning.tables_choices(level)), rng).unwrap_or(tuning.tables.last),
+        ),
     }
 }
 
@@ -287,10 +293,26 @@ mod tests {
         assert_eq!(redraws, 4);
         assert_ne!(got, Rule::MultiplesOf(6));
         assert!(matches!(got, Rule::MultiplesOf(_)));
+
+        // A Tables review level does the same with its review tables.
+        let taken = [Rule::Table(7)];
+        let got = avoid_repeat(
+            Rule::Table(7),
+            &taken,
+            |_| false,
+            |_| Rule::Table(7),
+            |r| fresh_rule(RuleKind::Tables, 13, u32::MAX, &taken, &t, r),
+            &mut rng,
+        );
+        assert!(
+            matches!(got, Rule::Table(n) if n != 7 && (2..=12).contains(&n)),
+            "{got:?}"
+        );
     }
 
     /// The fallback never hands back a number taken, nor one past `max`,
-    /// for Multiples and Factors alike; other kinds have none.
+    /// for Multiples, Factors and a Tables review alike; a Tables level
+    /// in order has its one table and no other, and other kinds have none.
     #[test]
     fn fresh_rule_leaves_out_the_numbers_taken() {
         let t = Tuning::default();
@@ -306,6 +328,15 @@ mod tests {
             let taken = [Rule::FactorsOf(aim)];
             let f = fresh_rule(RuleKind::Factors, 14, u32::MAX, &taken, &t, &mut rng);
             assert!(matches!(f, Some(Rule::FactorsOf(n)) if n != aim), "{f:?}");
+            let taken = [Rule::Table(7)];
+            let r = fresh_rule(RuleKind::Tables, 13, u32::MAX, &taken, &t, &mut rng);
+            assert!(
+                matches!(r, Some(Rule::Table(n)) if n != 7 && (2..=12).contains(&n)),
+                "{r:?}"
+            );
+            let taken = [Rule::Table(6)];
+            let o = fresh_rule(RuleKind::Tables, 6, u32::MAX, &taken, &t, &mut rng);
+            assert_eq!(o, None, "level 6 has the 6 times table alone");
         }
         let mut rng = StdRng::seed_from_u64(0);
         assert_eq!(fresh_rule(RuleKind::Equals, 14, 9, &[], &t, &mut rng), None);

@@ -602,6 +602,7 @@ pub(super) mod tests {
             (Mode::Multiplication, "MULTIPLY TO MAKE"),
             (Mode::Division, "DIVIDE TO MAKE"),
             (Mode::Order, "MAKE"),
+            (Mode::Tables, "THE 3 TIMES TABLE"),
         ] {
             let mut game = Game::new(GameConfig {
                 mode,
