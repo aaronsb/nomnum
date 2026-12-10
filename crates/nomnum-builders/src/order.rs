@@ -18,7 +18,7 @@
 //! every ÷ one turned round, the first number is at most the stage's
 //! largest target and every other number added or taken away at most 12.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
 use nomnum_tuning::{Recipes, Stage, Tuning};
@@ -443,39 +443,61 @@ pub(crate) fn slips(slip: Slip, b: Builder, t: i64, ctx: &Ctx) -> Vec<Expr> {
         .collect()
 }
 
+/// How well `t` suits the stage as a target: whether every builder of
+/// the stage has a right cell for it, and how many different right
+/// cells they write among them. Each form's cells differ from each other
+/// and from every other form's, whose signs differ.
+pub(crate) fn suits(t: i64, ctx: &Ctx) -> (bool, usize) {
+    let Some(stage) = ctx.stage else {
+        return (false, 0);
+    };
+    let (mut every, mut total) = (true, 0);
+    for name in stage.builders.keys() {
+        let n: usize = Builder::from_name(name)
+            .map(|b| forms(b, ctx).iter().map(|f| f.rights(t).len()).sum())
+            .unwrap_or(0);
+        every &= n > 0;
+        total += n;
+    }
+    (every, total)
+}
+
 /// How many different right cells the stage's builders write for `t`,
 /// or `None` if one of them has none: a board teaches every lesson of
 /// its stage, so a prime target, which no bracketed product makes, is no
-/// board of the first stages. Each form's cells differ from each other
-/// and from every other form's, whose signs differ.
+/// board of the first stages.
+#[cfg(test)]
 pub(crate) fn variety(t: i64, ctx: &Ctx) -> Option<usize> {
-    let mut total = 0;
-    for name in ctx.stage?.builders.keys() {
-        let b = Builder::from_name(name)?;
-        let n: usize = forms(b, ctx).iter().map(|f| f.rights(t).len()).sum();
-        if n == 0 {
-            return None;
-        }
-        total += n;
-    }
-    Some(total)
+    let (every, total) = suits(t, ctx);
+    every.then_some(total)
 }
+
+/// How many targets [`order_target`] draws before it settles.
+const TARGET_DRAWS: usize = 1000;
 
 /// A target for Order at `level`, drawn from the stage's answers until
 /// every builder of the stage has a right cell for it and they have at
 /// least `operations.variety` different ones among them (a board shows
-/// that many): the first that does.
+/// that many): the first that does. A stage none of whose targets does
+/// gets, after [`TARGET_DRAWS`] draws, the best one drawn: one every
+/// builder has a cell for if any, with the most right cells.
 pub fn order_target<R: Rng + ?Sized>(level: u32, tuning: &Tuning, rng: &mut R) -> i64 {
     let ctx = Ctx::new(level, tuning);
     let want = (tuning.operations.variety as usize).max(2);
+    let mut known: HashMap<i64, (bool, usize)> = HashMap::new();
+    let mut best: Option<((bool, usize), i64)> = None;
     let mut t = rng.random_range(ctx.answers());
-    for _ in 0..1000 {
-        if variety(t, &ctx).is_some_and(|n| n >= want) {
-            break;
+    for _ in 0..TARGET_DRAWS {
+        let fit = *known.entry(t).or_insert_with(|| suits(t, &ctx));
+        if fit.0 && fit.1 >= want {
+            return t;
+        }
+        if best.is_none_or(|(b, _)| fit > b) {
+            best = Some((fit, t));
         }
         t = rng.random_range(ctx.answers());
     }
-    t
+    best.map_or(t, |(_, b)| b)
 }
 
 /// A plain cell for `t`, for when no builder of the recipe has one:

@@ -643,8 +643,11 @@ impl Recipes {
     }
 }
 
-/// Smallest target an Order stage may ask for: below it a target has too
-/// few cells that mix two signs (6 is `2+2×2` and a few in brackets).
+/// Smallest target an Order stage may ask for: the smallest a cell of
+/// two signs, + and ×, makes. 6 is `2+2×2`, its only one at tier 1 (the
+/// smallest bracketed product is `(2+2)×2` = 8), and below 6 there is
+/// none, so a stage whose targets start low leans on the target draw to
+/// pass over those with too few cells.
 pub const ORDER_MIN_ANSWER: u32 = 6;
 
 /// What an Order stage needs to draw a target and its cells: answers

@@ -489,6 +489,23 @@ fn drawn_targets_teach_every_lesson_of_the_stage() {
     }
 }
 
+/// A stage none of whose targets has enough right cells settles, after
+/// its draws, on the best target it drew, not the last: one every
+/// builder has a cell for, with the most right cells. Here no target can
+/// have a hundred thousand, so every draw falls short.
+#[test]
+fn a_stage_with_no_target_good_enough_takes_the_best() {
+    let mut tuning = Tuning::default();
+    tuning.operations.variety = 100_000;
+    let ctx = order::Ctx::new(1, &tuning);
+    let best = ctx.answers().map(|t| order::suits(t, &ctx)).max().unwrap();
+    assert!(best.0, "{best:?}");
+    for seed in 0..8 {
+        let t = order_target(1, &tuning, &mut rng(seed));
+        assert_eq!(order::suits(t, &ctx), best, "seed {seed}: {t}");
+    }
+}
+
 /// A few boards' cells, to look at: `cargo test print_order_samples --
 /// --ignored --nocapture`.
 #[test]
