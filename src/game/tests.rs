@@ -574,10 +574,10 @@ fn explanations_are_short() {
 // ---- nommer, eating, scoring ----
 
 #[test]
-fn starts_in_level_intro_with_three_lives() {
+fn starts_in_level_intro_with_five_lives() {
     let mut g = Game::new(cfg(Mode::Multiples, 1, 1));
     assert_eq!(g.phase(), &Phase::LevelIntro);
-    assert_eq!((g.lives(), g.score(), g.level()), (3, 0, 1));
+    assert_eq!((g.lives(), g.score(), g.level()), (5, 0, 1));
     assert_eq!(g.nommer(), still(Pos { x: 3, y: 2 }));
     run(&mut g, 2.6);
     assert_eq!(g.phase(), &Phase::Playing);
@@ -638,7 +638,7 @@ fn wrong_eat_explains_and_costs_a_life() {
         .unwrap();
     put_nommer(&mut g, p);
     g.handle(Action::Eat);
-    assert_eq!(g.lives(), 2);
+    assert_eq!(g.lives(), 4);
     assert_eq!(g.take_events(), [GameEvent::WrongEat]);
     let Phase::Explaining(text) = g.phase().clone() else {
         panic!()
@@ -671,17 +671,17 @@ fn game_over_after_the_last_life() {
 }
 
 #[test]
-fn extra_life_every_thousand_points_up_to_six() {
+fn extra_life_every_thousand_points_up_to_eight() {
     let mut g = playing(Mode::Primes, 1, 7);
     g.add_score(999);
-    assert_eq!(g.lives(), 3);
+    assert_eq!(g.lives(), 5);
     g.add_score(1);
-    assert_eq!(g.lives(), 4);
+    assert_eq!(g.lives(), 6);
     assert_eq!(g.take_events(), [GameEvent::ExtraLife]);
     g.add_score(3000);
-    assert_eq!(g.lives(), 6);
+    assert_eq!(g.lives(), 8);
     g.add_score(5000);
-    assert_eq!(g.lives(), 6);
+    assert_eq!(g.lives(), 8);
     assert_eq!(g.next_life_at, 10_000);
 }
 
@@ -891,7 +891,7 @@ fn snark_stepping_onto_the_nommer_costs_a_life() {
         remaining: 9.0,
     });
     run(&mut g, 1.05);
-    assert_eq!(g.lives(), 2);
+    assert_eq!(g.lives(), 4);
     assert!(g.take_events().contains(&GameEvent::Caught));
     assert!(g.snarks().is_empty() && g.warnings().is_empty());
     assert!(g.spawn_secs < 10.0, "spawn timer restarted");
@@ -917,7 +917,7 @@ fn walking_into_a_snark_costs_a_life() {
         &mut rng,
     ));
     g.handle(Action::Move(Dir::Right));
-    assert_eq!(g.lives(), 2);
+    assert_eq!(g.lives(), 4);
     assert_eq!(g.take_events(), [GameEvent::Moved, GameEvent::Caught]);
     assert!(g.snarks().is_empty());
 }
@@ -936,7 +936,7 @@ fn stalker_closes_in() {
         &mut rng,
     ));
     run(&mut g, 20.0);
-    assert_eq!(g.lives(), 2, "a Stalker left alone catches a still Nommer");
+    assert_eq!(g.lives(), 4, "a Stalker left alone catches a still Nommer");
 }
 
 #[test]
@@ -955,7 +955,7 @@ fn hopper_and_scrambler_eventually_leave() {
             &mut rng,
         ));
         run(&mut g, 15.0);
-        assert!(g.snarks().is_empty() || g.lives() < 3, "{kind:?}");
+        assert!(g.snarks().is_empty() || g.lives() < 5, "{kind:?}");
     }
 }
 
@@ -1267,7 +1267,7 @@ fn x_toggles_a_guess_mark() {
     g.handle(Action::ToggleMark);
     assert_eq!(g.mark(here), None);
     assert_eq!(g.take_events(), [GameEvent::Unmarked]);
-    assert_eq!((g.lives(), g.score()), (3, 0), "marking is free");
+    assert_eq!((g.lives(), g.score()), (5, 0), "marking is free");
 }
 
 #[test]
@@ -1281,7 +1281,7 @@ fn a_marked_cell_cannot_be_eaten() {
         g.handle(Action::Eat);
         assert!(g.take_events().is_empty(), "correct={correct}");
         assert_eq!(g.phase(), &Phase::Playing);
-        assert_eq!((g.lives(), g.score(), g.remaining()), (3, 0, left));
+        assert_eq!((g.lives(), g.score(), g.remaining()), (5, 0, left));
         assert_eq!(g.cell(cell).cloned(), cell_before);
         assert!(!g.nommer_chomping());
         assert_eq!(g.mark(cell), Some(Mark::Guess));
@@ -1375,7 +1375,7 @@ fn a_wrong_eat_proves_the_mark_through_level_five() {
     assert_eq!(g.mark(here), Some(Mark::Proven));
     g.handle(Action::Eat);
     assert!(g.take_events().is_empty());
-    assert_eq!((g.phase(), g.lives()), (&Phase::Playing, 2));
+    assert_eq!((g.phase(), g.lives()), (&Phase::Playing, 4));
 }
 
 #[test]
@@ -1559,7 +1559,7 @@ fn a_ghost_cannot_be_eaten_and_is_not_remaining() {
     let score = g.score();
     g.handle(Action::Eat);
     assert!(g.take_events().is_empty());
-    assert_eq!((g.score(), g.remaining(), g.lives()), (score, 1, 3));
+    assert_eq!((g.score(), g.remaining(), g.lives()), (score, 1, 5));
     assert_eq!(g.ghost(here), Some("7"));
     // Nor can it be crossed out.
     g.handle(Action::ToggleMark);
@@ -1828,18 +1828,22 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 11] = [
 /// all six came out as before, so the walls alone moved them. Before that
 /// they were recorded when the problem builders took over board
 /// generation.
+/// When the lives went to five at the start and eight at most, all eleven moved
+/// and every board-blind digest with them, since the lives are part of the
+/// state and a game over comes later; with the lives tuned back to 3 and 6
+/// all of them came out as before.
 const DIGESTS: [u64; 11] = [
-    0xb991_54b3_924c_2357,
-    0x312a_661b_f58c_c781,
-    0x3be2_a05f_0e16_f2c7,
-    0x8cc2_91a4_f9d3_b843,
-    0x2ce3_43cb_11b6_af1f,
-    0x536f_c166_c95e_e780,
-    0xb162_b4df_340a_0f69,
-    0x26e5_f2ed_7097_9e7e,
-    0x616b_46b5_3e68_2684,
-    0xff51_56e1_beab_011a,
-    0x9f7a_f8ba_ec95_41fd,
+    0x6250_2913_3bbf_7bbf,
+    0x18be_5421_411f_0c7d,
+    0x6d12_cc18_3acc_71ab,
+    0xef91_74de_7f24_86eb,
+    0x3c47_c3ca_ba48_7aff,
+    0xf799_8940_d9c5_f524,
+    0xfa95_a2f5_c9f7_87bd,
+    0xe420_264a_8eba_4a32,
+    0xe27f_7a39_2a72_b518,
+    0xc2eb_56e4_bdd6_271a,
+    0xb006_a5e2_34d0_f6dd,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
@@ -1947,11 +1951,11 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
 /// before. Before that they were recorded when boards moved to a random
 /// stream of their own.
 const BLIND_DIGESTS: [u64; 5] = [
-    0x46f2_50cd_292f_790e,
-    0xea56_5ce5_0b42_0a17,
-    0xfba1_6d13_afaf_f193,
-    0x5543_2469_d67b_981c,
-    0x0fb2_161c_6bcf_acce,
+    0xb99f_bb1f_7415_a8e2,
+    0xa7d7_ecdf_671e_3c91,
+    0x9c6e_ddcd_d0a2_fb8b,
+    0xb40a_45e8_4a17_441c,
+    0x1ea1_783b_4927_2002,
 ];
 
 /// The Snarks, the Nommer, the score and the phases are untouched by a
