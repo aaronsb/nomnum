@@ -101,6 +101,7 @@ fn deal_one(rule: &Rule, level: u32, n: usize, tuning: &Tuning, rng: &mut StdRng
     let mut dealer = Dealer::new(rule, level, tuning, rng);
     let wanted = correct_count(n, tuning, rng);
     let count = right_cells(&mut dealer, n, wanted, tuning);
+    dealer.plan(count);
     shuffled_flags(n, count, rng)
         .into_iter()
         .map(|correct| Slot::new(rule, dealer.cell(correct, rng)))
@@ -131,6 +132,7 @@ fn deal_badges(
             let mut dealer = Dealer::new(rule, level, tuning, rng);
             let wanted = share_of(cells, share, tuning);
             let count = right_cells(&mut dealer, cells, wanted, tuning);
+            dealer.plan(count);
             (dealer, shuffled_flags(cells, count, rng).into_iter())
         })
         .collect();

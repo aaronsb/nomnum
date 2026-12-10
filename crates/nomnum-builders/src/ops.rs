@@ -350,6 +350,18 @@ pub(crate) fn build<R: Rng + ?Sized>(
     })
 }
 
+/// Every right answer for `t` that `b` can write, of any form.
+pub(crate) fn right_candidates(b: Builder, t: i64, ctx: &Ctx) -> Vec<Expr> {
+    if op_of(b) != Some(ctx.op) {
+        return Vec::new();
+    }
+    forms(b)
+        .iter()
+        .flat_map(|form| candidates(b, form, t, ctx))
+        .filter(|e| right(e, ctx.op, t))
+        .collect()
+}
+
 /// Whether `b` has a right answer for `t`.
 pub(crate) fn reaches(b: Builder, t: i64, ctx: &Ctx) -> bool {
     op_of(b) == Some(ctx.op)
@@ -371,24 +383,28 @@ pub(crate) fn variety(t: i64, ctx: &Ctx) -> Option<usize> {
         .iter()
         .filter_map(|(name, w)| Some((Builder::from_name(name)?, *w)))
         .collect();
-    let one_step = || builders.iter().filter(|(b, _)| !two_step(*b));
-    let top = one_step().map(|(_, w)| *w).max().unwrap_or(0);
-    if !one_step()
+    // The one-step builders decide; a stage with none (which
+    // `Tuning::validate` refuses) falls back to all of them.
+    let mut core: Vec<(Builder, u32)> = builders
+        .iter()
+        .copied()
+        .filter(|(b, _)| !two_step(*b))
+        .collect();
+    if core.is_empty() {
+        core = builders.clone();
+    }
+    let top = core.iter().map(|(_, w)| *w).max().unwrap_or(0);
+    if !core
+        .iter()
         .filter(|(_, w)| *w == top)
         .all(|(b, _)| reaches(*b, t, ctx))
     {
         return None;
     }
-    let mut labels = HashSet::new();
-    for (b, _) in &builders {
-        for form in forms(*b) {
-            for e in candidates(*b, form, t, ctx) {
-                if right(&e, ctx.op, t) {
-                    labels.insert(e);
-                }
-            }
-        }
-    }
+    let labels: HashSet<Expr> = builders
+        .iter()
+        .flat_map(|(b, _)| right_candidates(*b, t, ctx))
+        .collect();
     Some(labels.len())
 }
 
@@ -398,9 +414,11 @@ pub(crate) fn variety(t: i64, ctx: &Ctx) -> Option<usize> {
 /// redrawn up to eight times for one that the stage's heaviest one-step
 /// builders all reach, and the first with at least `operations.variety`
 /// different right answers among the stage's builders stands. Failing
-/// that, the first reached with at least two stands. With the two-step
-/// cells nearly every Multiplication and Division target has five, so
-/// the first draw stands: `2×2` has `(2×3)−2`, `(3×3)−5` and more
+/// that, the first reached with at least two stands, except for
+/// Multiplication and Division, which draw on until one has `variety`
+/// (a board of fewer would repeat a label: 50 on the first stage has
+/// four). With the two-step cells nearly every Multiplication and
+/// Division target has five, so the first draw stands: `2×2` has `(2×3)−2`, `(3×3)−5` and more
 /// besides. Taking the first that suffices, not the
 /// best, keeps the draw close to its weights: the most varied target is a
 /// highly composite one, and always taking it would pile every
@@ -422,16 +440,19 @@ pub fn operation_target<R: Rng + ?Sized>(op: Op, level: u32, tuning: &Tuning, rn
         }
     };
     let want = (tuning.operations.variety as usize).max(2);
-    // The first draw with at least two right answers, in case none has
-    // `want`.
+    // A × or ÷ board needs `want` different right answers (the dealer
+    // shows that many), so those draw on until one has them; the others
+    // fall back after eight to the first draw with at least two.
+    let strict = matches!(op, Op::Mul | Op::Div);
+    let tries = if strict { 10_000 } else { 8 };
     let mut enough: Option<i64> = None;
     let mut t = draw(rng);
-    for _ in 0..8 {
+    for _ in 0..tries {
         if let Some(n) = variety(t, &ctx) {
             if n >= want {
                 return t;
             }
-            if n >= 2 && enough.is_none() {
+            if n >= 2 && enough.is_none() && !strict {
                 enough = Some(t);
             }
         }

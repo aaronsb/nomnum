@@ -1603,6 +1603,22 @@ mod tests {
             "unknown builder \"add_facts\"",
         );
         fails(|t| t.recipes.division[1].from_level = 1, "rising levels");
+        fails(
+            |t| {
+                t.recipes.multiplication[0]
+                    .builders
+                    .retain(|k, _| k == "times_adjust")
+            },
+            "recipes.multiplication from level 1: needs a builder besides the times-then-adjust one",
+        );
+        fails(
+            |t| {
+                t.recipes.division[2]
+                    .builders
+                    .retain(|k, _| k == "divide_adjust")
+            },
+            "recipes.division from level 5: needs a builder besides the times-then-adjust one",
+        );
         fails(|t| t.operations.near_miss = 0, "operations.near_miss");
         fails(
             |t| {

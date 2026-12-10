@@ -132,9 +132,10 @@ fn the_bot_clears_walled_levels() {
 /// human and narrows the gap between dodging and not. The bound once
 /// read half, which these ten games met exactly (12 catches to 24) by the
 /// luck of their boards; over 30 and 60 such games the careful bot was
-/// caught 49 to 74 and 93 to 144 times, about two-thirds as often, and
-/// the × and ÷ boards' two-step cells moved two of the ten games to 13
-/// to 23.
+/// caught 49 to 74 and 93 to 144 times, about two-thirds as often (0.65
+/// to 0.69 over 60 games), and the × and ÷ boards' two-step cells moved
+/// one of the ten games, game 7 (Multiplication), from 1 to 4 caught to
+/// 2 to 3, so the ten read 13 to 23.
 #[test]
 fn the_bot_avoids_snarks_most_of_the_time() {
     let careful = Demo::default();

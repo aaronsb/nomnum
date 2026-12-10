@@ -468,6 +468,18 @@ fn sample_boards() {
         1,
         &mut StdRng::seed_from_u64(10),
     );
+    println!("MULTIPLY TO MAKE 25 on level 1, whose one plain fact is 5×5");
+    show(
+        Rules::One(Rule::Using(Op::Mul, 25)),
+        1,
+        &mut StdRng::seed_from_u64(25),
+    );
+    println!("MULTIPLY TO MAKE 6 on level 1, with few right answers to pick from");
+    show(
+        Rules::One(Rule::Using(Op::Mul, 6)),
+        1,
+        &mut StdRng::seed_from_u64(6),
+    );
     println!("Equals (* marks a right answer)");
     for (i, level) in [1, 2, 3, 4, 5, 6, 7, 8, 10, 12].into_iter().enumerate() {
         print(Mode::Equals, level, 100 + i as u64);

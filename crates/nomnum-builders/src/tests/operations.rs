@@ -17,6 +17,7 @@ fn board(op: Op, level: u32, seed: u64) -> (i64, Vec<(Expr, bool)>) {
     let t = operation_target(op, level, &T, &mut r);
     let rule = Rule::Using(op, t);
     let mut dealer = Dealer::new(&rule, level, &T, &mut r);
+    dealer.plan(12);
     let cells = (0..30)
         .map(|i| {
             let correct = i % 5 < 2;
@@ -385,11 +386,64 @@ fn right_labels(cells: &[(Expr, bool)]) -> usize {
         .len()
 }
 
+/// The labels of the right cells of a 30-cell board for `t`, `right` of
+/// them right and spread through it, dealt as the game does.
+fn right_cells_for(op: Op, level: u32, t: i64, right: usize, seed: u64) -> Vec<String> {
+    let mut r = rng(seed);
+    let rule = Rule::Using(op, t);
+    let mut dealer = Dealer::new(&rule, level, &T, &mut r);
+    dealer.plan(right);
+    let mut labels = Vec::new();
+    for i in 0..30 {
+        let correct = (i * right) / 30 != ((i + 1) * right) / 30;
+        let v = dealer.cell(correct, &mut r);
+        if correct {
+            labels.push(v.label());
+        }
+    }
+    assert_eq!(labels.len(), right);
+    labels
+}
+
+/// How often the most repeated label shows, and how many labels differ.
+fn spread(labels: &[String]) -> (usize, usize) {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for l in labels {
+        *counts.entry(l).or_insert(0) += 1;
+    }
+    (counts.values().copied().max().unwrap_or(0), counts.len())
+}
+
+/// Every target a × or ÷ mode could draw at `level` that has five
+/// different right answers or more, the ones a board can be dealt for.
+fn drawn_targets(op: Op, level: u32) -> Vec<i64> {
+    let ctx = ops::Ctx::new(op, level, &T);
+    let stage = ctx.stage.unwrap();
+    let mut out: Vec<i64> = if op == Op::Mul {
+        stage
+            .tables
+            .iter()
+            .filter(|(_, w)| *w > 0)
+            .flat_map(|(n, _)| (2..=i64::from(stage.times_max)).map(move |m| i64::from(*n) * m))
+            .collect()
+    } else {
+        let a = stage.answers.unwrap();
+        (i64::from(a.min)..=i64::from(a.max)).collect()
+    };
+    out.sort();
+    out.dedup();
+    out.retain(|t| ops::variety(*t, &ctx).is_some_and(|n| n >= 5));
+    out
+}
+
 /// Every board shows at least five different right answers at every
 /// level, not one sum or one fact over and over: the target is drawn for
 /// variety. A × board for 10 once showed only `2×5` and `5×2`; the
 /// two-step cells (`(2×3)+4`, `(3×3)+1`) give every × and ÷ target five
-/// or more, the small ones of the first stage too.
+/// or more, the small ones of the first stage too. The targets once
+/// short (6 at levels 1 to 3 and 99 at levels 3 and 4, where a build
+/// picked "plus" or "minus" and then one candidate) are dealt on their
+/// own, over many seeds, and so is every target a level draws.
 #[test]
 fn boards_show_different_right_answers() {
     for op in OPS {
@@ -401,6 +455,79 @@ fn boards_show_different_right_answers() {
                 let n = right_labels(&cells);
                 assert!(ways >= 5, "{op:?} level {level}, {t}: {ways} ways");
                 assert!(n >= 5, "{op:?} level {level}, {t}: only {n}");
+            }
+        }
+    }
+    for (op, t) in [(Op::Mul, 6), (Op::Mul, 99), (Op::Div, 6)] {
+        for level in 1..=4 {
+            if !drawn_targets(op, level).contains(&t) {
+                continue;
+            }
+            for seed in 0..1500 {
+                for right in [7, 12] {
+                    let (_, n) = spread(&right_cells_for(op, level, t, right, seed));
+                    assert!(n >= 5, "{op:?} level {level}, {t}, seed {seed}: only {n}");
+                }
+            }
+        }
+    }
+    for op in [Op::Mul, Op::Div] {
+        for level in [1, 2, 3, 4, 5, 8, 12, 20] {
+            for t in drawn_targets(op, level) {
+                for seed in 0..40 {
+                    for right in [7, 12] {
+                        let (_, n) = spread(&right_cells_for(op, level, t, right, seed));
+                        assert!(n >= 5, "{op:?} level {level}, {t}, seed {seed}: only {n}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A target is never one with fewer than five different right answers,
+/// however the redraw falls (50 and the 6 to 10 times 10 on
+/// Multiplication's first stage have at most four, and 60 only two).
+#[test]
+fn drawn_targets_have_five_right_answers() {
+    for op in [Op::Mul, Op::Div] {
+        for level in 1..=20 {
+            let ctx = ops::Ctx::new(op, level, &T);
+            for seed in 0..500 {
+                let t = operation_target(op, level, &T, &mut rng(seed));
+                let ways = ops::variety(t, &ctx).unwrap_or(0);
+                assert!(
+                    ways >= 5,
+                    "{op:?} level {level}, seed {seed}: {t} has {ways}"
+                );
+            }
+        }
+    }
+}
+
+/// No label shows more than `ceil(right cells ÷ 5)` times on a board: the
+/// 25 board at level 1, which has `5×5` for its one plain fact, shows it
+/// at most twice of 7 right cells, three times of 12, whatever the seed.
+#[test]
+fn one_right_label_repeats_at_most_the_cap() {
+    for seed in 0..3000 {
+        for right in [7, 12] {
+            let labels = right_cells_for(Op::Mul, 1, 25, right, seed);
+            let cap = right.div_ceil(5);
+            let fives = labels.iter().filter(|l| *l == "5×5").count();
+            assert!(fives <= cap, "seed {seed}: {fives} of 5×5: {labels:?}");
+            let (most, _) = spread(&labels);
+            assert!(most <= cap, "seed {seed}: {most} of a label: {labels:?}");
+        }
+    }
+    for op in [Op::Mul, Op::Div] {
+        for level in [1, 3, 5, 8] {
+            for t in drawn_targets(op, level) {
+                for seed in 0..20 {
+                    let labels = right_cells_for(op, level, t, 7, seed);
+                    let (most, _) = spread(&labels);
+                    assert!(most <= 2, "{op:?} {level} {t} seed {seed}: {labels:?}");
+                }
             }
         }
     }
@@ -770,4 +897,30 @@ fn rule_titles_and_explanations() {
     let a = ask(&Rule::Using(Op::Add, 12), 1, 1);
     assert_eq!(Builder::TimesTable.correct(&a, &mut rng(1)), None);
     assert_eq!(Builder::SubFacts.distractor(&a, &mut rng(1)), None);
+}
+
+/// The worst case over many seeds: `cargo test stress_right_labels --
+/// --ignored --nocapture` prints, for each level, the fewest different
+/// right labels and the most repeats of one label seen on a board.
+#[test]
+#[ignore]
+fn stress_right_labels() {
+    for op in [Op::Mul, Op::Div] {
+        for level in 1..=20 {
+            let (mut fewest, mut most) = (usize::MAX, 0);
+            for seed in 0..2000 {
+                for right in [7, 12] {
+                    let mut r = rng(seed);
+                    let t = operation_target(op, level, &T, &mut r);
+                    let labels = right_cells_for(op, level, t, right, seed);
+                    let (m, n) = spread(&labels);
+                    fewest = fewest.min(n);
+                    most = most.max(m);
+                    assert!(n >= 5, "{op:?} {level} {t} seed {seed}: {labels:?}");
+                    assert!(m <= right.div_ceil(5), "{op:?} {level} {t} seed {seed}");
+                }
+            }
+            println!("{op:?} level {level}: fewest labels {fewest}, most repeats {most}");
+        }
+    }
 }

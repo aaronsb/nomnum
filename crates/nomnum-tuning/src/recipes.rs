@@ -454,8 +454,8 @@ fn table_stages() -> [Stage; 4] {
 /// Multiplication: table facts as the tables grow, then a two-digit
 /// number times a one-digit one. The Equals times fact, which runs to
 /// ×12, joins with the ×11 and ×12 tables. Times-then-adjust
-/// (`(2×3)+4`) grows from a fifth of the weight on level 1 to a quarter
-/// on level 3 and a third or more from level 5.
+/// (`(2×3)+4`) weighs a fifth of the stage on level 1, a quarter on
+/// level 3, 0.29 on level 5 and 0.30 on level 8.
 fn multiplication() -> Vec<Stage> {
     let [a, b, c, d] = table_stages();
     vec![
@@ -476,7 +476,8 @@ fn multiplication() -> Vec<Stage> {
 
 /// Division: the inverse facts, growing as Multiplication's tables do,
 /// then a two-digit answer. Divide-then-adjust (`(30÷5)−2`) grows as
-/// times-then-adjust does: a fifth, a quarter, then a third.
+/// times-then-adjust does: a fifth on level 1, a quarter on level 3, a
+/// third on level 5 and a quarter (0.25) on level 8.
 fn division() -> Vec<Stage> {
     let [a, b, c, d] = table_stages();
     vec![
@@ -610,6 +611,12 @@ fn operation_problems(mode: &str, s: &Stage, bad: &mut Vec<String>) {
     if mode == "multiplication" || mode == "division" {
         if s.tables.iter().all(|(_, w)| *w == 0) {
             bad.push(format!("{at}: every table weighs 0"));
+        }
+        // The target is drawn for what the one-step builders reach.
+        if !s.builders.is_empty() && s.builders.keys().all(|n| n.ends_with("_adjust")) {
+            bad.push(format!(
+                "{at}: needs a builder besides the times-then-adjust one"
+            ));
         }
         if s.tables.iter().any(|(n, _)| !(2..=MAX_TABLE).contains(n)) {
             bad.push(format!("{at}: tables must run from 2 to {MAX_TABLE}"));
