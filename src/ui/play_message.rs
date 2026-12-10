@@ -98,6 +98,32 @@ mod tests {
         assert_eq!(t.lines().nth(22).unwrap().trim(), "", "{t}");
     }
 
+    /// Under a box the reason is hidden, and in play and under a pause it
+    /// shows.
+    #[test]
+    fn the_reason_hides_under_a_box() {
+        let i = PlayInfo {
+            explainer: why(&["24 = 3×8, a multiple of 3"], 6.0),
+            ..info()
+        };
+        let row = |o: &Overlay| {
+            let t = frame(80, 24, &i, o, None);
+            t.lines().nth(22).unwrap().trim().to_string()
+        };
+        let said = "✓ 24 = 3×8, a multiple of 3";
+        assert_eq!(row(&Overlay::None), said);
+        assert_eq!(row(&Overlay::Paused), said);
+        for o in [
+            Overlay::Explaining("Oops".into()),
+            Overlay::LevelIntro,
+            Overlay::LevelClear,
+            Overlay::Intermission,
+            Overlay::GameOver { name: None },
+        ] {
+            assert_eq!(row(&o), "", "{o:?}");
+        }
+    }
+
     /// The ✓ is green and the reason in the text colour, dimmed in its
     /// last second.
     #[test]

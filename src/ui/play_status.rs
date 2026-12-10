@@ -19,8 +19,10 @@ struct StatusFit {
 
 /// The status line's steps, roomiest first. The mode's name gives way
 /// first, since the rule line under it names the rule, then the sound
-/// note; then the parts close up, and last the hearts. Level, score, the
-/// marks bonus, the cells left and the hearts always stay.
+/// note; then the hearts pack side by side with the parts a 2-space gap
+/// apart, and last, as the fallback, the parts close up to a 1-space
+/// gap. Level, score, the marks bonus, the cells left and the hearts
+/// always stay.
 const STATUS_FITS: [StatusFit; 5] = [
     StatusFit {
         mode: true,

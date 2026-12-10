@@ -265,7 +265,18 @@ pub fn render_parts(
         .map(|r| Rect::new(area.x, r.y, area.width, r.height));
     shadow::cast_shadow_except(buf, rects.board, &text_rows);
     board.render(rects.board, buf);
-    message::render_message(rects.message, buf, info, notice, st);
+    // The reason holds while playing or paused, and hides under any box.
+    let hidden;
+    let message_info = if matches!(overlay, Overlay::None | Overlay::Paused) {
+        info
+    } else {
+        hidden = PlayInfo {
+            explainer: None,
+            ..info.clone()
+        };
+        &hidden
+    };
+    message::render_message(rects.message, buf, message_info, notice, st);
     let hints = footer(info, overlay, st);
     // The hints are wider than the board, so they use the full width.
     let hints_area = Rect {
