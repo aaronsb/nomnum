@@ -669,6 +669,10 @@ impl Game {
             (Action::TogglePause, Phase::Paused) => self.phase = Phase::Playing,
             (Action::Continue, Phase::LevelIntro) => self.phase = Phase::Playing,
             (Action::ToggleMark, Phase::Playing) => self.toggle_mark(),
+            // A box ignores the keypress that opened it: the Space that ate
+            // (or its key repeat) must not dismiss it.
+            (Action::Continue, Phase::Explaining(_))
+                if self.phase_secs < self.cfg.tuning.timings.box_guard_secs => {}
             (Action::Continue, Phase::Explaining(_)) => {
                 if self.lives == 0 {
                     self.phase = Phase::GameOver;
@@ -730,7 +734,9 @@ impl Game {
                 }
             }
             Phase::BonusDash => self.tick_dash(dt),
-            Phase::Paused | Phase::Explaining(_) | Phase::GameOver => {}
+            // An explanation box's clock only times its input guard.
+            Phase::Explaining(_) => self.phase_secs += dt,
+            Phase::Paused | Phase::GameOver => {}
         }
     }
 
@@ -860,6 +866,13 @@ impl Game {
     /// The cell the Nommer is on (or moving into).
     fn nommer_pos(&self) -> Pos {
         self.nommer.to
+    }
+
+    /// Brings up an explanation box and starts its input guard
+    /// (`timings.box_guard_secs`) afresh.
+    pub(super) fn open_box(&mut self, text: String) {
+        self.phase = Phase::Explaining(text);
+        self.phase_secs = 0.0;
     }
 
     /// Adds `dt` to the phase clock; true once it reaches `limit`.
@@ -1027,7 +1040,7 @@ impl Game {
             }
             self.lives = self.lives.saturating_sub(1);
             self.events.push(GameEvent::WrongEat);
-            self.phase = Phase::Explaining(text);
+            self.open_box(text);
         }
     }
 
@@ -1074,7 +1087,7 @@ impl Game {
         self.snarks.clear();
         self.warnings.clear();
         self.spawn_secs = rules::jittered_gap(&self.cfg.tuning, self.level, &mut self.rng);
-        self.phase = Phase::Explaining(if shielded {
+        self.open_box(if shielded {
             rules::shielded_text(kind)
         } else {
             rules::caught_text(kind, badge)

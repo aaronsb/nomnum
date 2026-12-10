@@ -120,7 +120,7 @@ fn clearing_a_level_keeps_the_operation() {
             if g.level() == 2 {
                 break;
             }
-            g.handle(Action::Continue);
+            g.carry_on();
             g.tick(FRAME);
         }
         assert_eq!(g.level(), 2, "{mode:?}");

@@ -90,7 +90,7 @@ fn playing_without_gates(mode: Mode, level: u32, seed: u64) -> Game {
         tuning: no_gates(),
         ..cfg(mode, level, seed)
     });
-    g.handle(Action::Continue);
+    g.carry_on();
     g.spawn_secs = 1e9;
     g.take_events();
     g
@@ -102,7 +102,7 @@ fn playing_on(difficulty: Challenge, mode: Mode, level: u32, seed: u64) -> Game 
         difficulty,
         ..cfg(mode, level, seed)
     });
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing);
     g.spawn_secs = 1e9;
     g.take_events();
@@ -420,7 +420,7 @@ fn multiples_boards_show_different_multiples() {
 fn same_seed_same_game() {
     let play = |seed| {
         let mut g = Game::new(cfg(Mode::Mixed, 4, seed));
-        g.handle(Action::Continue);
+        g.carry_on();
         let mut trace = Vec::new();
         for i in 0..1200 {
             if i % 20 == 0 {
@@ -430,7 +430,7 @@ fn same_seed_same_game() {
             }
             g.tick(FRAME);
             if g.phase() != &Phase::Playing {
-                g.handle(Action::Continue);
+                g.carry_on();
             }
             trace.push(format!("{:?}{:?}", g.snarks(), g.warnings()));
         }
@@ -577,10 +577,10 @@ fn explanations_are_short() {
 // ---- nommer, eating, scoring ----
 
 #[test]
-fn starts_in_level_intro_with_three_lives() {
+fn starts_in_level_intro_with_five_lives() {
     let mut g = Game::new(cfg(Mode::Multiples, 1, 1));
     assert_eq!(g.phase(), &Phase::LevelIntro);
-    assert_eq!((g.lives(), g.score(), g.level()), (3, 0, 1));
+    assert_eq!((g.lives(), g.score(), g.level()), (5, 0, 1));
     assert_eq!(g.nommer(), still(Pos { x: 3, y: 2 }));
     run(&mut g, 2.6);
     assert_eq!(g.phase(), &Phase::Playing);
@@ -641,7 +641,7 @@ fn wrong_eat_explains_and_costs_a_life() {
         .unwrap();
     put_nommer(&mut g, p);
     g.handle(Action::Eat);
-    assert_eq!(g.lives(), 2);
+    assert_eq!(g.lives(), 4);
     assert_eq!(g.take_events(), [GameEvent::WrongEat]);
     let Phase::Explaining(text) = g.phase().clone() else {
         panic!()
@@ -649,8 +649,99 @@ fn wrong_eat_explains_and_costs_a_life() {
     assert_eq!(text, Rule::Primes.explain(&s.value));
     assert_eq!(g.cell(p), Some(&s.cell), "the wrong value stays");
     assert_eq!(s.cell.badge, None, "one rule, no badges");
+    g.carry_on();
+    assert_eq!(g.phase(), &Phase::Playing);
+}
+
+/// A box ignores the keypress that opened it: a Continue (the Space that
+/// ate, or its key repeat) the instant a box is up changes nothing, and
+/// one after `timings.box_guard_secs` of frames dismisses it.
+fn assert_box_guarded(g: &mut Game) {
+    let guard = T.timings.box_guard_secs;
+    assert!(guard > 0.0, "the guard is on");
+    assert!(matches!(g.phase(), Phase::Explaining(_)), "{:?}", g.phase());
+    let up = g.phase().clone();
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &up, "the same frame");
+    run(g, guard * 0.5);
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &up, "inside the guard");
+    run(g, guard * 0.5 + 2.0 / 60.0);
+    g.handle(Action::Continue);
+    assert!(
+        !matches!(g.phase(), Phase::Explaining(_)),
+        "after the guard"
+    );
+}
+
+#[test]
+fn a_catch_ignores_continue_until_the_box_guard_is_over() {
+    let mut g = playing(Mode::Multiples, 1, 15);
+    put_nommer(&mut g, Pos { x: 2, y: 0 });
+    let mut rng = StdRng::seed_from_u64(0);
+    g.snarks.push(Snark::enter(
+        SnarkKind::Drifter,
+        Pos { x: 0, y: 0 },
+        Dir::Left,
+        0.5,
+        &T,
+        &mut rng,
+    ));
+    run(&mut g, 1.05);
+    assert!(g.take_events().contains(&GameEvent::Caught));
+    assert_box_guarded(&mut g);
+    assert_eq!(g.phase(), &Phase::Playing);
+}
+
+#[test]
+fn a_shielded_catch_ignores_continue_until_the_box_guard_is_over() {
+    let mut g = playing(Mode::Multiples, 1, 15);
+    g.effects.shield = true;
+    g.caught(SnarkKind::Stalker, None);
+    assert_eq!(g.take_events(), [GameEvent::Shielded]);
+    assert_box_guarded(&mut g);
+    assert_eq!(g.phase(), &Phase::Playing);
+}
+
+#[test]
+fn a_wrong_eat_ignores_continue_until_the_box_guard_is_over() {
+    let mut g = playing(Mode::Primes, 1, 5);
+    let (p, _) = cells(&g)
+        .into_iter()
+        .find(|(_, s)| !s.cell.correct)
+        .unwrap();
+    put_nommer(&mut g, p);
+    g.handle(Action::Eat);
+    assert_eq!(g.take_events(), [GameEvent::WrongEat]);
+    assert_box_guarded(&mut g);
+    assert_eq!(g.phase(), &Phase::Playing);
+}
+
+/// The guard starts afresh with each box: a second box, opened long after
+/// the first, is guarded again.
+#[test]
+fn each_box_starts_its_own_guard() {
+    let mut g = playing(Mode::Multiples, 1, 15);
+    g.caught(SnarkKind::Stalker, None);
+    run(&mut g, 2.0);
     g.handle(Action::Continue);
     assert_eq!(g.phase(), &Phase::Playing);
+    g.caught(SnarkKind::Stalker, None);
+    assert_box_guarded(&mut g);
+}
+
+/// The last life's box guards too, so the key that ate cannot fly past it
+/// into the game over.
+#[test]
+fn the_last_lifes_box_is_guarded_before_the_game_over() {
+    let mut g = playing(Mode::Multiples, 1, 15);
+    g.lives = 1;
+    g.caught(SnarkKind::Stalker, None);
+    g.handle(Action::Continue);
+    assert!(matches!(g.phase(), Phase::Explaining(_)));
+    run(&mut g, T.timings.box_guard_secs + 0.05);
+    g.handle(Action::Continue);
+    assert_eq!(g.phase(), &Phase::GameOver);
 }
 
 #[test]
@@ -665,26 +756,26 @@ fn game_over_after_the_last_life() {
     g.handle(Action::Eat);
     assert!(matches!(g.phase(), Phase::Explaining(_)));
     g.take_events();
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::GameOver);
     assert_eq!(g.take_events(), [GameEvent::GameOver]);
-    g.handle(Action::Continue);
+    g.carry_on();
     run(&mut g, 1.0);
     assert_eq!(g.phase(), &Phase::GameOver);
 }
 
 #[test]
-fn extra_life_every_thousand_points_up_to_six() {
+fn extra_life_every_thousand_points_up_to_eight() {
     let mut g = playing(Mode::Primes, 1, 7);
     g.add_score(999);
-    assert_eq!(g.lives(), 3);
+    assert_eq!(g.lives(), 5);
     g.add_score(1);
-    assert_eq!(g.lives(), 4);
+    assert_eq!(g.lives(), 6);
     assert_eq!(g.take_events(), [GameEvent::ExtraLife]);
     g.add_score(3000);
-    assert_eq!(g.lives(), 6);
+    assert_eq!(g.lives(), 8);
     g.add_score(5000);
-    assert_eq!(g.lives(), 6);
+    assert_eq!(g.lives(), 8);
     assert_eq!(g.next_life_at, 10_000);
 }
 
@@ -724,13 +815,13 @@ fn intermission_after_every_third_level() {
 
     // Continue skips it, and levels 4 and 5 go straight on.
     for level in 4..=6 {
-        g.handle(Action::Continue);
+        g.carry_on();
         g.spawn_secs = 1e9;
         eat_all_correct(&mut g);
         run(&mut g, 1.6);
         if level == 6 {
             assert_eq!(g.phase(), &Phase::Intermission);
-            g.handle(Action::Continue);
+            g.carry_on();
         }
         assert_eq!(g.phase(), &Phase::LevelIntro);
         assert_eq!(g.level(), level + 1);
@@ -894,7 +985,7 @@ fn snark_stepping_onto_the_nommer_costs_a_life() {
         remaining: 9.0,
     });
     run(&mut g, 1.05);
-    assert_eq!(g.lives(), 2);
+    assert_eq!(g.lives(), 4);
     assert!(g.take_events().contains(&GameEvent::Caught));
     assert!(g.snarks().is_empty() && g.warnings().is_empty());
     assert!(g.spawn_secs < 10.0, "spawn timer restarted");
@@ -902,7 +993,7 @@ fn snark_stepping_onto_the_nommer_costs_a_life() {
         panic!()
     };
     assert!(text.contains("Drifter"));
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing);
 }
 
@@ -920,7 +1011,7 @@ fn walking_into_a_snark_costs_a_life() {
         &mut rng,
     ));
     g.handle(Action::Move(Dir::Right));
-    assert_eq!(g.lives(), 2);
+    assert_eq!(g.lives(), 4);
     assert_eq!(g.take_events(), [GameEvent::Moved, GameEvent::Caught]);
     assert!(g.snarks().is_empty());
 }
@@ -939,7 +1030,7 @@ fn stalker_closes_in() {
         &mut rng,
     ));
     run(&mut g, 20.0);
-    assert_eq!(g.lives(), 2, "a Stalker left alone catches a still Nommer");
+    assert_eq!(g.lives(), 4, "a Stalker left alone catches a still Nommer");
 }
 
 #[test]
@@ -958,7 +1049,7 @@ fn hopper_and_scrambler_eventually_leave() {
             &mut rng,
         ));
         run(&mut g, 15.0);
-        assert!(g.snarks().is_empty() || g.lives() < 3, "{kind:?}");
+        assert!(g.snarks().is_empty() || g.lives() < 5, "{kind:?}");
     }
 }
 
@@ -1043,7 +1134,7 @@ fn scrambling_away_the_last_correct_cell_clears_the_level() {
 #[test]
 fn spawning_happens_in_play() {
     let mut g = Game::new(cfg(Mode::Multiples, 6, 22));
-    g.handle(Action::Continue);
+    g.carry_on();
     let mut warned = false;
     for _ in 0..(60 * 30) {
         g.tick(FRAME);
@@ -1051,7 +1142,7 @@ fn spawning_happens_in_play() {
             warned = true;
         }
         if g.phase() != &Phase::Playing {
-            g.handle(Action::Continue);
+            g.carry_on();
         }
     }
     assert!(warned);
@@ -1270,7 +1361,7 @@ fn x_toggles_a_guess_mark() {
     g.handle(Action::ToggleMark);
     assert_eq!(g.mark(here), None);
     assert_eq!(g.take_events(), [GameEvent::Unmarked]);
-    assert_eq!((g.lives(), g.score()), (3, 0), "marking is free");
+    assert_eq!((g.lives(), g.score()), (5, 0), "marking is free");
 }
 
 #[test]
@@ -1284,7 +1375,7 @@ fn a_marked_cell_cannot_be_eaten() {
         g.handle(Action::Eat);
         assert!(g.take_events().is_empty(), "correct={correct}");
         assert_eq!(g.phase(), &Phase::Playing);
-        assert_eq!((g.lives(), g.score(), g.remaining()), (3, 0, left));
+        assert_eq!((g.lives(), g.score(), g.remaining()), (5, 0, left));
         assert_eq!(g.cell(cell).cloned(), cell_before);
         assert!(!g.nommer_chomping());
         assert_eq!(g.mark(cell), Some(Mark::Guess));
@@ -1370,7 +1461,7 @@ fn a_wrong_eat_proves_the_mark_through_level_five() {
     g.handle(Action::Eat);
     assert_eq!(g.take_events(), [GameEvent::WrongEat]);
     assert_eq!(g.mark(here), None, "not while the box is up");
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.mark(here), Some(Mark::Proven));
 
     // Locked: X does nothing, and it can't be eaten.
@@ -1378,7 +1469,7 @@ fn a_wrong_eat_proves_the_mark_through_level_five() {
     assert_eq!(g.mark(here), Some(Mark::Proven));
     g.handle(Action::Eat);
     assert!(g.take_events().is_empty());
-    assert_eq!((g.phase(), g.lives()), (&Phase::Playing, 2));
+    assert_eq!((g.phase(), g.lives()), (&Phase::Playing, 4));
 }
 
 #[test]
@@ -1386,7 +1477,7 @@ fn no_proven_mark_after_level_five() {
     let here = Pos { x: 2, y: 2 };
     let mut g = mark_game(6);
     g.handle(Action::Eat);
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing);
     assert_eq!(g.mark(here), None);
     // The player's own cross still works.
@@ -1411,7 +1502,7 @@ fn a_caught_nommer_proves_nothing() {
         &mut StdRng::seed_from_u64(0),
     ));
     g.handle(Action::Move(Dir::Right));
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.mark(here), None);
     assert_eq!(g.mark(Pos { x: 3, y: 2 }), None);
 }
@@ -1547,7 +1638,7 @@ fn a_wrong_eat_leaves_no_ghost() {
     g.board.set(here, Slot::new(&Rule::Primes, Value::Num(4)));
     g.handle(Action::Eat);
     assert_eq!(g.take_events(), [GameEvent::WrongEat]);
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.ghost(here), None);
     assert!(g.cell(here).is_some());
 }
@@ -1562,7 +1653,7 @@ fn a_ghost_cannot_be_eaten_and_is_not_remaining() {
     let score = g.score();
     g.handle(Action::Eat);
     assert!(g.take_events().is_empty());
-    assert_eq!((g.score(), g.remaining(), g.lives()), (score, 1, 3));
+    assert_eq!((g.score(), g.remaining(), g.lives()), (score, 1, 5));
     assert_eq!(g.ghost(here), Some("7"));
     // Nor can it be crossed out.
     g.handle(Action::ToggleMark);
@@ -1590,8 +1681,8 @@ fn clearing_the_level_clears_the_ghosts() {
     for p in grid_cells(&g) {
         assert_eq!(g.ghost(p), None, "{p:?}");
     }
-    g.handle(Action::Continue);
-    g.handle(Action::Continue);
+    g.carry_on();
+    g.carry_on();
     for p in grid_cells(&g) {
         assert_eq!(g.ghost(p), None, "{p:?}");
     }
@@ -1713,7 +1804,7 @@ fn scripted_frame(g: &mut Game, i: usize, pace: usize, script: Script) {
         return;
     }
     if !matches!(g.phase(), Phase::Playing | Phase::Paused | Phase::BonusDash) {
-        g.handle(Action::Continue);
+        g.carry_on();
     }
 }
 
@@ -1836,19 +1927,26 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 12] = [
 /// all six came out as before, so the walls alone moved them. Before that
 /// they were recorded when the problem builders took over board
 /// generation.
+/// When the lives went to five at the start and eight at most, all eleven moved
+/// and every board-blind digest with them, since the lives are part of the
+/// state and a game over comes later; with the lives tuned back to 3 and 6
+/// all of them came out as before.
+/// When an explanation box began to ignore Continue for its first
+/// `timings.box_guard_secs`, every digest held: the scripted players wait
+/// out the guard, in which nothing but the box's clock runs.
 const DIGESTS: [u64; 12] = [
-    0xb991_54b3_924c_2357,
-    0x312a_661b_f58c_c781,
-    0x3be2_a05f_0e16_f2c7,
-    0x8cc2_91a4_f9d3_b843,
-    0x2ce3_43cb_11b6_af1f,
-    0x536f_c166_c95e_e780,
-    0xb162_b4df_340a_0f69,
-    0x26e5_f2ed_7097_9e7e,
-    0x616b_46b5_3e68_2684,
-    0xff51_56e1_beab_011a,
-    0x9f7a_f8ba_ec95_41fd,
-    0x185e_47ed_cecb_053f,
+    0x6250_2913_3bbf_7bbf,
+    0x18be_5421_411f_0c7d,
+    0x6d12_cc18_3acc_71ab,
+    0xef91_74de_7f24_86eb,
+    0x3c47_c3ca_ba48_7aff,
+    0xf799_8940_d9c5_f524,
+    0xfa95_a2f5_c9f7_87bd,
+    0xe420_264a_8eba_4a32,
+    0xe27f_7a39_2a72_b518,
+    0xc2eb_56e4_bdd6_271a,
+    0xb006_a5e2_34d0_f6dd,
+    0x46c2_092f_cf26_6d8b,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {
@@ -1902,7 +2000,7 @@ fn blind_digest(g: &mut Game, ticks: usize, pace: usize) -> u64 {
         }
         g.tick(FRAME);
         if !matches!(g.phase(), Phase::Playing | Phase::Paused) {
-            g.handle(Action::Continue);
+            g.carry_on();
         }
         let events = g.take_events();
         let line = format!(
@@ -1956,11 +2054,11 @@ const BLIND_GAMES: [(Mode, u32, u64); 5] = [
 /// before. Before that they were recorded when boards moved to a random
 /// stream of their own.
 const BLIND_DIGESTS: [u64; 5] = [
-    0x46f2_50cd_292f_790e,
-    0xea56_5ce5_0b42_0a17,
-    0xfba1_6d13_afaf_f193,
-    0x5543_2469_d67b_981c,
-    0x0fb2_161c_6bcf_acce,
+    0xb99f_bb1f_7415_a8e2,
+    0xa7d7_ecdf_671e_3c91,
+    0x9c6e_ddcd_d0a2_fb8b,
+    0xb40a_45e8_4a17_441c,
+    0x1ea1_783b_4927_2002,
 ];
 
 /// The Snarks, the Nommer, the score and the phases are untouched by a

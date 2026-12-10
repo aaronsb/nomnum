@@ -265,7 +265,7 @@ fn the_reviver_keeps_flying_through_a_catch() {
     assert!(matches!(g.phase(), Phase::Explaining(_)));
     assert!(g.snarks().is_empty());
     assert!(g.reviver().is_some(), "still there after the catch");
-    g.handle(Action::Continue);
+    g.carry_on();
     run(&mut g, 0.2);
     let after = g.reviver().expect("still flying");
     assert_ne!(after, before, "and it has moved");

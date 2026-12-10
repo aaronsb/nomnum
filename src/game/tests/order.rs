@@ -115,7 +115,7 @@ fn an_order_board_clears_into_the_next() {
         if g.level() == 2 {
             break;
         }
-        g.handle(Action::Continue);
+        g.carry_on();
         g.tick(FRAME);
     }
     assert_eq!(g.level(), 2);

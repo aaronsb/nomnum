@@ -138,7 +138,7 @@ fn crouched_jumper(g: &mut Game) {
 }
 
 fn caught(g: &Game) -> bool {
-    g.lives() == 2 && matches!(g.phase(), Phase::Explaining(_)) && g.snarks().is_empty()
+    g.lives() == 4 && matches!(g.phase(), Phase::Explaining(_)) && g.snarks().is_empty()
 }
 
 /// A leap that lands on the Nommer is a catch.
@@ -166,7 +166,7 @@ fn a_leap_over_the_nommer_catches_it() {
     put_nommer(&mut g, at(2, 3));
     crouched_jumper(&mut g);
     run(&mut g, 0.55);
-    assert_eq!(g.lives(), 3);
+    assert_eq!(g.lives(), 5);
     assert_eq!(g.snarks()[0].motion.to, at(3, 2));
 }
 
@@ -179,7 +179,7 @@ fn a_nommer_stepping_into_a_leap_is_caught_in_either_order() {
     put_nommer(&mut g, at(2, 1));
     crouched_jumper(&mut g);
     g.handle(Action::Move(Dir::Down));
-    assert_eq!(g.lives(), 3, "the Snark is only crouching");
+    assert_eq!(g.lives(), 5, "the Snark is only crouching");
     run(&mut g, 0.55);
     assert!(caught(&g), "the leap passed over the Nommer");
 
@@ -188,7 +188,7 @@ fn a_nommer_stepping_into_a_leap_is_caught_in_either_order() {
     put_nommer(&mut g, at(2, 1));
     crouched_jumper(&mut g);
     run(&mut g, 0.55);
-    assert_eq!(g.lives(), 3);
+    assert_eq!(g.lives(), 5);
     assert_eq!(g.snarks()[0].motion.to, at(3, 2));
     g.handle(Action::Move(Dir::Down));
     assert!(caught(&g), "the Nommer walked into the leap");
@@ -202,7 +202,7 @@ fn a_crouching_scrambler_leaves_its_own_cell_be() {
         tuning: KEEN.clone(),
         ..cfg(Mode::Primes, 4, 19)
     });
-    g.handle(Action::Continue);
+    g.carry_on();
     g.spawn_secs = 1e9;
     put_nommer(&mut g, at(5, 4));
     g.board
@@ -286,7 +286,7 @@ fn every_leap_is_telegraphed_and_lands_well() {
             tuning: tuning.clone(),
             ..cfg(Mode::Multiples, 9, seed)
         });
-        g.handle(Action::Continue);
+        g.carry_on();
         g.spawn_secs = 1e9;
         put_nommer(&mut g, at(9, 9));
         for (i, kind) in SnarkKind::ALL.into_iter().enumerate() {
@@ -581,7 +581,7 @@ fn snarks_enter_with_their_levels_extras() {
                 g.tick(FRAME);
                 extras += g.snarks().iter().filter(|s| !s.extras.is_empty()).count();
                 if g.phase() != &Phase::Playing {
-                    g.handle(Action::Continue);
+                    g.carry_on();
                 }
             }
         }

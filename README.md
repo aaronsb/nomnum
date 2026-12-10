@@ -18,16 +18,21 @@ Every level brings something new: twisting maze walls, gates that open only when
 
 ## Install on Arch
 
-The AUR carries `nomnum`, built from the latest release. The release tag is signed, and makepkg checks the signature before it builds. The AUR repository carries a copy of the signing key in `keys/pgp/`, so import it once from the clone:
+The AUR carries `nomnum`, built from the latest release. Install it with an AUR helper such as yay or paru:
+
+```
+yay -S nomnum
+```
+
+Or build it by hand:
 
 ```
 git clone https://aur.archlinux.org/nomnum.git
 cd nomnum
-gpg --import keys/pgp/*.asc
 makepkg -si
 ```
 
-The key's fingerprint is `33F9B54FD2A4B6A4110749B3BA464FC9847A832A`, and this repository has the same file in `keys/pgp/`. The `PKGBUILD` in this repository is the one the AUR carries. An AUR helper such as paru or yay builds it too once the key is imported.
+The package builds from the release's source archive, pinned by its SHA-256 checksum. The `PKGBUILD` in this repository is the one the AUR carries. Release tags are also signed with the key in `keys/pgp/` (fingerprint `33F9B54FD2A4B6A4110749B3BA464FC9847A832A`), for anyone who wants to check a tag with `git tag -v`.
 
 ## Run it locally
 

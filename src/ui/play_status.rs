@@ -218,17 +218,18 @@ pub(super) mod tests {
     }
 
     /// The fullest line there is (a two-digit level, a six-digit score,
-    /// the bonus with misses, two digits left, six hearts, the longest
+    /// the bonus with misses, two digits left, the most hearts the game holds (`lives.max`), the longest
     /// mode and sound note) shows level, score, bonus, cells left and
     /// every heart whole at 80×24 and at bordered sizes, and the mode and
     /// the note either whole or not at all.
     #[test]
     fn the_fullest_status_line_fits() {
+        let hearts = u32::from(nomnum_tuning::Tuning::default().lives.max);
         let fullest = PlayInfo {
             mode: Mode::Multiplication,
             level: 12,
             score: 123_456,
-            lives: 6,
+            lives: hearts as _,
             remaining: 30,
             sound_note: Some("music and effects off"),
             marks: MarkBonus {
@@ -250,7 +251,7 @@ pub(super) mod tests {
             ] {
                 assert!(row.contains(part), "{w}×{h} {part:?}: {row}");
             }
-            assert_eq!(row.matches('♥').count(), 6, "{w}×{h}: {row}");
+            assert_eq!(row.matches('♥').count(), hearts as usize, "{w}×{h}: {row}");
             assert!(row.trim_end().ends_with('♥'), "{w}×{h}: {row}");
             for whole in ["Multiplication", "music and effects off"] {
                 let start = &whole[..6];
@@ -266,6 +267,10 @@ pub(super) mod tests {
             row.contains("Level 12 Score 123456 ×1.8 (12 ✗, 3 misses) 30 left "),
             "{row}"
         );
-        assert!(row.trim_end().ends_with(" ♥♥♥♥♥♥"), "{row}");
+        assert!(
+            row.trim_end()
+                .ends_with(&format!(" {}", "♥".repeat(hearts as usize))),
+            "{row}"
+        );
     }
 }

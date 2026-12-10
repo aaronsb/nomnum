@@ -17,7 +17,7 @@ fn quiet_game(seed: u64, tuning: Tuning) -> Game {
         tuning,
         ..cfg(Mode::Multiples, 1, seed)
     });
-    g.handle(Action::Continue);
+    g.carry_on();
     g.spawn_secs = 1e9;
     put_nommer(&mut g, at(5, 4));
     g.take_events();
