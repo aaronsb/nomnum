@@ -15,10 +15,10 @@
           Multiplication   Multiply to make the target, some then + or −
           Division         Divide to make the target, some then + or −
 
+          Order of operations
+          Order            Brackets first, then × and ÷, then + and −
+
                            EQUALS 12: 7+5, 3×4, 36÷3
-
-
-
 
 
                       ↑↓ choose  ·  Enter play  ·  Esc back

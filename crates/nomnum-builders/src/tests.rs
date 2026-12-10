@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 
 use nomnum_tuning::{
     ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS,
-    MULTIPLICATION_BUILDERS, PRIMES_BUILDERS, Recipes, SUBTRACTION_BUILDERS, Tuning,
+    MULTIPLICATION_BUILDERS, ORDER_BUILDERS, PRIMES_BUILDERS, Recipes, SUBTRACTION_BUILDERS,
+    Tuning,
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -15,6 +16,9 @@ use crate::*;
 
 /// The operation modes: one operation a board, near misses, growth.
 mod operations;
+
+/// Order of operations: precedence, misreadings, the Oops steps.
+mod order;
 
 static T: LazyLock<Tuning> = LazyLock::new(Tuning::default);
 
@@ -404,9 +408,18 @@ fn recipe_names_are_the_builders() {
         .chain(&SUBTRACTION_BUILDERS)
         .chain(&MULTIPLICATION_BUILDERS)
         .chain(&DIVISION_BUILDERS)
+        .chain(&ORDER_BUILDERS)
         .copied()
         .collect();
     assert_eq!(all, listed);
+    assert_eq!(
+        names(|n| ORDER_BUILDERS.contains(&n)),
+        Builder::ALL
+            .iter()
+            .filter(|b| b.is_order())
+            .map(|b| b.name())
+            .collect()
+    );
     assert_eq!(
         names(|n| EQUALS_BUILDERS.contains(&n)),
         Builder::ALL
@@ -438,7 +451,12 @@ fn recipe_names_are_the_builders() {
 /// Every builder appears in its mode's recipe at some level.
 #[test]
 fn every_builder_is_reachable_at_some_level() {
-    let recipes = T.recipes.modes().into_iter().chain(T.recipes.operations());
+    let recipes = T
+        .recipes
+        .modes()
+        .into_iter()
+        .chain(T.recipes.operations())
+        .chain([T.recipes.order()]);
     let recipes: Vec<_> = recipes.collect();
     for b in Builder::ALL {
         let found = recipes.iter().any(|(_, stages, _)| {
@@ -753,6 +771,7 @@ fn right_answers_fit_the_message_line() {
         nomnum_tuning::RuleKind::Subtraction,
         nomnum_tuning::RuleKind::Multiplication,
         nomnum_tuning::RuleKind::Division,
+        nomnum_tuning::RuleKind::Order,
     ];
     let mut widest = (0, String::new());
     for level in 1..=20 {
@@ -768,6 +787,7 @@ fn right_answers_fit_the_message_line() {
                     nomnum_tuning::RuleKind::Equals => {
                         Rule::Equals(equals_target(level, &T, &mut r))
                     }
+                    nomnum_tuning::RuleKind::Order => Rule::Order(order_target(level, &T, &mut r)),
                     other => {
                         let op = kind_op(other).unwrap();
                         Rule::Using(op, operation_target(op, level, &T, &mut r))

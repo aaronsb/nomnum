@@ -21,10 +21,13 @@ pub enum RuleKind {
     Subtraction,
     Multiplication,
     Division,
+    /// Order of operations: a target, and cells that mix operations,
+    /// some with brackets, worth it only when worked in order.
+    Order,
 }
 
 impl RuleKind {
-    pub const ALL: [RuleKind; 8] = [
+    pub const ALL: [RuleKind; 9] = [
         RuleKind::Multiples,
         RuleKind::Factors,
         RuleKind::Primes,
@@ -33,10 +36,11 @@ impl RuleKind {
         RuleKind::Subtraction,
         RuleKind::Multiplication,
         RuleKind::Division,
+        RuleKind::Order,
     ];
 
-    /// The kinds a Mixed board may deal. The operation modes stay out of
-    /// Mixed: an `=t` badge already asks for any operation.
+    /// The kinds a Mixed board may deal. The operation modes and Order
+    /// stay out of Mixed: an `=t` badge already asks for any operation.
     pub const MIXED: [RuleKind; 4] = [
         RuleKind::Multiples,
         RuleKind::Factors,
@@ -168,7 +172,8 @@ impl Tuning {
                 | RuleKind::Addition
                 | RuleKind::Subtraction
                 | RuleKind::Multiplication
-                | RuleKind::Division => true,
+                | RuleKind::Division
+                | RuleKind::Order => true,
             };
             if !ok {
                 bad.push(format!(

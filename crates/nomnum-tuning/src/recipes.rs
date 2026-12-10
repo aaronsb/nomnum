@@ -52,6 +52,9 @@ pub const DIVISION_BUILDERS: [&str; 4] = [
     "divide_adjust",
 ];
 
+/// Builder names an Order recipe may use.
+pub const ORDER_BUILDERS: [&str; 3] = ["times_first", "brackets_first", "three_steps"];
+
 /// Largest table in Multiplication and Division, and the most a table is
 /// multiplied by: the twelve times table.
 pub const MAX_TABLE: u32 = 12;
@@ -85,6 +88,13 @@ pub struct Recipes {
     pub subtraction: Vec<Stage>,
     pub multiplication: Vec<Stage>,
     pub division: Vec<Stage>,
+    /// Order of operations: a target, and cells that mix operations,
+    /// with brackets or without, whose value depends on the order they
+    /// are worked in. A stage draws its target from `answers`, keeps
+    /// every × and ÷ to a fact up to `times_max` and every number to its
+    /// largest target; its `tier` says which signs it mixes (1: + and ×,
+    /// 2 on: − and ÷ too).
+    pub order: Vec<Stage>,
 }
 
 /// A recipe from one level on.
@@ -104,9 +114,9 @@ pub struct Stage {
     pub targets: Vec<(u32, u32)>,
     /// Weight of a rule number not listed in `targets`.
     pub other_targets: u32,
-    /// Addition, Subtraction and Division: the range a board's target is
-    /// drawn from (the sum, the difference, the quotient). Unused
-    /// elsewhere: a Multiplication target is a table times 2 to
+    /// Addition, Subtraction, Division and Order: the range a board's
+    /// target is drawn from (the sum, the difference, the quotient, the
+    /// value). Unused elsewhere: a Multiplication target is a table times 2 to
     /// `times_max`.
     pub answers: Option<Span<u32>>,
     /// Multiplication and Division: the times tables in play, as (table,
@@ -115,8 +125,10 @@ pub struct Stage {
     /// fact multiplies by one of them, or divides by one. Unused
     /// elsewhere.
     pub tables: Vec<(u32, u32)>,
-    /// Multiplication and Division: the most a table is multiplied by,
-    /// and so the largest quotient of a table fact.
+    /// Multiplication, Division and Order: the most a table is
+    /// multiplied by, and so the largest quotient of a table fact. In
+    /// Order both numbers of every × (and the divisor and answer of every
+    /// ÷) are from 2 to it.
     pub times_max: u32,
     /// Multiplication and Division: the most a times-then-adjust cell
     /// (`times_adjust`, `divide_adjust`: `(2×3)+4`, `(30÷5)−2`) adds to
@@ -324,6 +336,7 @@ impl Default for Recipes {
             subtraction: subtraction(),
             multiplication: multiplication(),
             division: division(),
+            order: order(),
         }
     }
 }
@@ -507,6 +520,31 @@ fn division() -> Vec<Stage> {
     ]
 }
 
+/// Order of operations: + and × first, two signs a cell, with
+/// brackets or without (`2+3×4`, `(2+3)×4`); then − and ÷ join
+/// (`20−12÷4`, `(9−3)×2`); then three signs a cell (`2+3×4−5`,
+/// `(2+3)×4−1`). The targets and the tables grow as they go.
+fn order() -> Vec<Stage> {
+    let at = |from_level, tier, builders: &[(&str, u32)], (lo, hi), times_max| Stage {
+        times_max,
+        ..Stage::new(from_level, tier, builders).with_answers(lo, hi)
+    };
+    let two = [("times_first", 3), ("brackets_first", 2)];
+    let both = [("times_first", 3), ("brackets_first", 3)];
+    let three = [
+        ("times_first", 2),
+        ("brackets_first", 2),
+        ("three_steps", 4),
+    ];
+    vec![
+        at(1, 1, &two, (10, 24), 6),
+        at(3, 1, &two, (12, 40), 10),
+        at(5, 2, &both, (12, 40), 10),
+        at(8, 2, &both, (15, 60), 12),
+        at(11, 3, &three, (15, 60), 12),
+    ]
+}
+
 impl Recipes {
     /// The stage of `stages` in force at `level`: the last that has
     /// started. `None` only for an empty list.
@@ -543,10 +581,20 @@ impl Recipes {
         ]
     }
 
+    /// Order's stages with the builder names it may use, for checks.
+    pub fn order(&self) -> (&'static str, &[Stage], &'static [&'static str]) {
+        ("order", &self.order, &ORDER_BUILDERS)
+    }
+
     /// Every reason the recipes can't be played; empty if none.
     pub(crate) fn problems(&self) -> Vec<String> {
         let mut bad = Vec::new();
-        for (mode, stages, known) in self.modes().into_iter().chain(self.operations()) {
+        let all = self
+            .modes()
+            .into_iter()
+            .chain(self.operations())
+            .chain([self.order()]);
+        for (mode, stages, known) in all {
             if stages.is_empty() {
                 bad.push(format!("recipes.{mode} is empty"));
                 continue;
@@ -588,7 +636,42 @@ impl Recipes {
                 operation_problems(mode, s, &mut bad);
             }
         }
+        for s in &self.order {
+            order_problems(s, &mut bad);
+        }
         bad
+    }
+}
+
+/// Smallest target an Order stage may ask for: the smallest a cell of
+/// two signs, + and ×, makes. 6 is `2+2×2`, its only one at tier 1 (the
+/// smallest bracketed product is `(2+2)×2` = 8), and below 6 there is
+/// none, so a stage whose targets start low leans on the target draw to
+/// pass over those with too few cells.
+pub const ORDER_MIN_ANSWER: u32 = 6;
+
+/// What an Order stage needs to draw a target and its cells: answers
+/// from [`ORDER_MIN_ANSWER`] up, low to high, a `times_max` from 2 to
+/// [`MAX_TABLE`], a tier from 1 to 3, and a builder of two signs besides
+/// the three-sign one (`three_steps` alone would leave the first stages'
+/// lesson out).
+fn order_problems(s: &Stage, bad: &mut Vec<String>) {
+    let at = format!("recipes.order from level {}", s.from_level);
+    match s.answers {
+        None => bad.push(format!("{at}: needs answers")),
+        Some(a) if a.min < ORDER_MIN_ANSWER || a.min > a.max => bad.push(format!(
+            "{at}: answers must run from {ORDER_MIN_ANSWER} up, low to high"
+        )),
+        Some(_) => {}
+    }
+    if !(2..=MAX_TABLE).contains(&s.times_max) {
+        bad.push(format!("{at}: times_max must be from 2 to {MAX_TABLE}"));
+    }
+    if s.tier > 3 {
+        bad.push(format!("{at}: tier must be from 1 to 3"));
+    }
+    if !s.builders.is_empty() && s.builders.keys().all(|n| n == "three_steps") {
+        bad.push(format!("{at}: needs a builder besides three_steps"));
     }
 }
 

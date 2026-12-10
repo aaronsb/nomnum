@@ -601,6 +601,7 @@ pub(super) mod tests {
             (Mode::Subtraction, "TAKE AWAY TO MAKE"),
             (Mode::Multiplication, "MULTIPLY TO MAKE"),
             (Mode::Division, "DIVIDE TO MAKE"),
+            (Mode::Order, "MAKE"),
         ] {
             let mut game = Game::new(GameConfig {
                 mode,

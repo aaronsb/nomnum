@@ -14,8 +14,9 @@
 //!
 //! Equals cells are [`Expr`] trees, and so are the cells of the
 //! operation modes (Addition, Subtraction, Multiplication, Division),
-//! each with one operation only. Multiples, Factors and Primes cells stay
-//! bare numbers, since an expression would give the answer away.
+//! each with one operation only, and of Order, which mixes them so the
+//! order they are worked in matters. Multiples, Factors and Primes cells
+//! stay bare numbers, since an expression would give the answer away.
 
 mod dealer;
 mod equals;
@@ -23,6 +24,7 @@ mod expr;
 mod gate;
 mod numbers;
 mod ops;
+mod order;
 #[cfg(test)]
 mod tests;
 
@@ -34,6 +36,7 @@ pub use equals::equals_target;
 pub use expr::{Expr, MAX_LABEL, Op};
 pub use gate::{GateProblem, LADDER_STEPS, gate_problem};
 pub use ops::{kind_op, operation_target};
+pub use order::order_target;
 
 /// The PRIMES badge as text: P, as the board draws it in pixels.
 pub const PRIME_BADGE: char = 'P';
@@ -48,6 +51,9 @@ pub enum Rule {
     /// An operation mode: expressions worth the target that use the one
     /// operation, `7+5` for ADD TO MAKE 12.
     Using(Op, i64),
+    /// Order of operations: expressions worth the target worked in order,
+    /// `2+3×4` and `(5+2)×2` for MAKE 14.
+    Order(i64),
 }
 
 impl Rule {
@@ -60,18 +66,20 @@ impl Rule {
             Rule::Primes => "PRIMES".to_string(),
             Rule::Equals(t) => format!("EQUALS {t}"),
             Rule::Using(op, t) => format!("{} TO MAKE {t}", op_verb(*op)),
+            Rule::Order(t) => format!("MAKE {t}"),
         }
     }
 
     /// The rule's badge, as text: "×7", "÷36", "=12", and "P" for
     /// PRIMES, whose badge on a board is a P drawn in pixels; an
-    /// operation mode's is its sign and target, "+12" or "−7".
+    /// operation mode's is its sign and target, "+12" or "−7", and
+    /// Order's, which asks for any sign, "=14" as in Equals.
     pub fn badge(&self) -> String {
         match self {
             Rule::MultiplesOf(n) => format!("×{n}"),
             Rule::FactorsOf(t) => format!("÷{t}"),
             Rule::Primes => PRIME_BADGE.to_string(),
-            Rule::Equals(t) => format!("={t}"),
+            Rule::Equals(t) | Rule::Order(t) => format!("={t}"),
             Rule::Using(op, t) => format!("{}{t}", op.symbol()),
         }
     }
@@ -84,22 +92,28 @@ impl Rule {
             Rule::Primes => RuleKind::Primes,
             Rule::Equals(_) => RuleKind::Equals,
             Rule::Using(op, _) => ops::op_kind(*op),
+            Rule::Order(_) => RuleKind::Order,
         }
     }
 
-    /// Whether `v` fits the rule. An operation mode's cell fits by its
-    /// value, as an Equals cell does; its builders use its operation.
+    /// Whether `v` fits the rule. An operation mode's or Order's cell
+    /// fits by its value, as an Equals cell does; the builders give it
+    /// its shape.
     pub fn fits(&self, v: &Value) -> bool {
         match (self, v) {
             (Rule::MultiplesOf(n), Value::Num(x)) => *x > 0 && x % n == 0,
             (Rule::FactorsOf(t), Value::Num(x)) => *x > 0 && t % x == 0,
             (Rule::Primes, Value::Num(x)) => is_prime(*x),
-            (Rule::Equals(t) | Rule::Using(_, t), Value::Expr(e)) => e.eval() == Some(*t),
+            (Rule::Equals(t) | Rule::Using(_, t) | Rule::Order(t), Value::Expr(e)) => {
+                e.eval() == Some(*t)
+            }
             _ => false,
         }
     }
 
-    /// Why `v` does not fit the rule, in a sentence or two.
+    /// Why `v` does not fit the rule, in a sentence or two. Order walks
+    /// the order the cell is worked in: "Multiply first: 3×4 = 12, then
+    /// 2+12 = 14, not 20."
     pub fn explain(&self, v: &Value) -> String {
         match (self, v) {
             (Rule::MultiplesOf(n), Value::Num(x)) => {
@@ -133,6 +147,9 @@ impl Rule {
             {
                 equals::explain(*t, e)
             }
+            (Rule::Order(t), Value::Expr(e)) if e.eval().is_some_and(|r| r != *t) => {
+                order::explain(*t, e)
+            }
             _ => format!(
                 "{} does not fit {}.",
                 v.label(),
@@ -162,7 +179,9 @@ impl Rule {
                 let prime = format!("{x} is prime");
                 vec![format!("{prime}: only 1 and {x} divide it"), prime]
             }
-            (Rule::Equals(_) | Rule::Using(..), Value::Expr(e)) if self.fits(v) => {
+            (Rule::Equals(_) | Rule::Using(..) | Rule::Order(_), Value::Expr(e))
+                if self.fits(v) =>
+            {
                 equals::why_right(e)
             }
             _ => Vec::new(),
@@ -178,6 +197,7 @@ impl Rule {
             Rule::Primes => &r.primes,
             Rule::Equals(_) => &r.equals,
             Rule::Using(op, _) => ops::stages(*op, tuning),
+            Rule::Order(_) => &r.order,
         }
     }
 
@@ -286,10 +306,16 @@ pub enum Builder {
     /// Division: a table fact turned round, then a little added or taken
     /// away, `(30÷5)+4`, `(12÷3)−2`.
     DivideAdjust,
+    /// Order: two signs, × or ÷ after + or −, no brackets, `2+3×4`.
+    TimesFirst,
+    /// Order: two signs and brackets that change the value, `(2+3)×4`.
+    BracketsFirst,
+    /// Order: three signs, with brackets or without, `2+3×4−5`.
+    ThreeSteps,
 }
 
 impl Builder {
-    pub const ALL: [Builder; 32] = [
+    pub const ALL: [Builder; 35] = [
         Builder::MakeTen,
         Builder::NearDoubles,
         Builder::SubtractTo,
@@ -322,6 +348,9 @@ impl Builder {
         Builder::DivideBig,
         Builder::TimesAdjust,
         Builder::DivideAdjust,
+        Builder::TimesFirst,
+        Builder::BracketsFirst,
+        Builder::ThreeSteps,
     ];
 
     /// The name recipes use.
@@ -359,6 +388,9 @@ impl Builder {
             Builder::DivideBig => "divide_big",
             Builder::TimesAdjust => "times_adjust",
             Builder::DivideAdjust => "divide_adjust",
+            Builder::TimesFirst => "times_first",
+            Builder::BracketsFirst => "brackets_first",
+            Builder::ThreeSteps => "three_steps",
         }
     }
 
@@ -378,6 +410,16 @@ impl Builder {
         ops::op_of(self)
     }
 
+    /// Whether it makes Order cells, which mix operations.
+    pub fn is_order(self) -> bool {
+        order::serves(self)
+    }
+
+    /// Whether it makes expressions of some mode, not bare numbers.
+    fn makes_expressions(self) -> bool {
+        self.is_equals() || self.op().is_some() || self.is_order()
+    }
+
     /// A right answer for the rule, or `None` if this builder can't reach
     /// the target (or doesn't serve the rule's mode).
     pub fn correct<R: Rng + ?Sized>(self, ask: &Ask, rng: &mut R) -> Option<Value> {
@@ -390,7 +432,11 @@ impl Builder {
                 let ctx = ops::Ctx::new(op, ask.level, ask.tuning);
                 Value::Expr(ops::build(self, t, &ctx, rng)?.0)
             }
-            _ if self.is_equals() || self.op().is_some() => return None,
+            Rule::Order(t) => {
+                let ctx = order::Ctx::new(ask.level, ask.tuning);
+                Value::Expr(order::build(self, t, &ctx, rng)?)
+            }
+            _ if self.makes_expressions() => return None,
             _ => Value::Num(numbers::right(ask, rng)?),
         };
         Some(v).filter(|v| ask.rule.fits(v))
@@ -408,7 +454,11 @@ impl Builder {
                 let ctx = ops::Ctx::new(op, ask.level, ask.tuning);
                 Value::Expr(ops::distractor(self, t, &ctx, rng)?)
             }
-            _ if self.is_equals() || self.op().is_some() => return None,
+            Rule::Order(t) => {
+                let ctx = order::Ctx::new(ask.level, ask.tuning);
+                Value::Expr(order::distractor(self, t, &ctx, rng)?)
+            }
+            _ if self.makes_expressions() => return None,
             _ => Value::Num(numbers::wrong(self, ask, rng)?),
         };
         Some(v).filter(|v| !ask.rule.fits(v) && v.label().chars().count() <= MAX_LABEL)

@@ -39,6 +39,7 @@ fn name(rule: &Rule, form: Form) -> Option<String> {
         (Form::Short, Rule::Primes) => Some("PRIMES".into()),
         (Form::Short, Rule::Equals(_)) => Some("EQUALS".into()),
         (Form::Short, Rule::Using(op, _)) => Some(op_verb(*op).into()),
+        (Form::Short, Rule::Order(_)) => Some("MAKE".into()),
     }
 }
 
@@ -208,6 +209,14 @@ mod tests {
         }
         // On a narrow line the name goes before the number.
         assert_eq!(text(&[Rule::Using(Op::Sub, 85)], 13), "−85 TAKE AWAY");
+    }
+
+    /// Order's rule line asks for the target after an `=` badge, as
+    /// Equals does: MAKE t, or on a narrow line MAKE alone.
+    #[test]
+    fn the_order_rule_reads_make() {
+        assert_eq!(text(&[Rule::Order(14)], 60), "=14 MAKE 14");
+        assert_eq!(text(&[Rule::Order(60)], 8), "=60 MAKE");
     }
 
     #[test]

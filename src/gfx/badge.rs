@@ -26,14 +26,15 @@ pub const COL: u16 = 8;
 pub const SIGN_ROW: u16 = 1;
 pub const NUMBER_ROW: u16 = 2;
 
-/// A badge's colour: one per kind of rule. The operation modes, which ask
-/// for expressions worth a target as Equals does, share its pink.
+/// A badge's colour: one per kind of rule. The operation modes and
+/// Order, which ask for expressions worth a target as Equals does, share
+/// its pink.
 pub fn color(rule: &Rule) -> u8 {
     match rule {
         Rule::MultiplesOf(_) => idx::YELLOW,
         Rule::FactorsOf(_) => idx::AQUA,
         Rule::Primes => idx::ORANGE,
-        Rule::Equals(_) | Rule::Using(..) => idx::PINK,
+        Rule::Equals(_) | Rule::Using(..) | Rule::Order(_) => idx::PINK,
     }
 }
 
@@ -44,7 +45,7 @@ pub fn text_cells(rule: &Rule) -> Vec<(u16, u16, char)> {
     let (sign, number) = match rule {
         Rule::MultiplesOf(n) => ('×', n.to_string()),
         Rule::FactorsOf(t) => ('÷', t.to_string()),
-        Rule::Equals(t) => ('=', t.to_string()),
+        Rule::Equals(t) | Rule::Order(t) => ('=', t.to_string()),
         Rule::Using(op, t) => (op.symbol(), t.to_string()),
         Rule::Primes => return Vec::new(),
     };

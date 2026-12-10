@@ -53,6 +53,7 @@ fn mixed_badges_keep_to_two_digits() {
                     Rule::Equals(t) => t as u32,
                     Rule::Primes => continue,
                     Rule::Using(..) => panic!("an operation rule in Mixed: {rule:?}"),
+                    Rule::Order(_) => panic!("an Order rule in Mixed: {rule:?}"),
                 };
                 assert!(n <= T.mixed.badge_max, "{rule:?} at level {level}");
             }

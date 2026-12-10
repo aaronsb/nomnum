@@ -24,7 +24,7 @@ pub(crate) fn answers(ask: &Ask) -> Vec<u32> {
         Rule::Primes => (2..=ask.tuning.primes_max(ask.level))
             .filter(|n| is_prime(*n))
             .collect(),
-        Rule::Equals(_) | Rule::Using(..) => Vec::new(),
+        Rule::Equals(_) | Rule::Using(..) | Rule::Order(_) => Vec::new(),
     }
 }
 
@@ -121,6 +121,6 @@ fn misses(b: Builder, ask: &Ask) -> Vec<u32> {
                 _ => Vec::new(),
             }
         }
-        (Rule::Equals(_) | Rule::Using(..), _) => Vec::new(),
+        (Rule::Equals(_) | Rule::Using(..) | Rule::Order(_), _) => Vec::new(),
     }
 }

@@ -40,6 +40,9 @@ mod footsteps;
 /// The operation modes: one operation a board, explanations, levels.
 mod operations;
 
+/// Order of operations: mixed signs, the order walked, levels.
+mod order;
+
 /// The marks bonus: crosses on wrong numbers raise a multiplier.
 mod mark_bonus;
 
@@ -1735,7 +1738,7 @@ fn reviver_part(g: &Game) -> String {
 
 /// The seeded games the digest plays: mode, start level, seed, frames
 /// per move, the scripted player and the difficulty.
-const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 10] = [
+const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 11] = [
     (Mode::Mixed, 3, 2024, 12, Script::Seek, Challenge::Normal),
     (Mode::Equals, 4, 99, 12, Script::Seek, Challenge::Normal),
     (Mode::Multiples, 1, 7, 12, Script::Seek, Challenge::Normal),
@@ -1753,9 +1756,16 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 10] = [
     ),
     (Mode::Multiples, 4, 2, 12, Script::Gates, Challenge::Normal),
     (Mode::Addition, 3, 41, 12, Script::Seek, Challenge::Normal),
+    (Mode::Order, 3, 17, 12, Script::Seek, Challenge::Normal),
 ];
 
-/// Digests of [`DIGEST_GAMES`], 3600 frames each. The tenth, an Addition
+/// Digests of [`DIGEST_GAMES`], 3600 frames each. The eleventh, an Order
+/// game from level 3, was added with Order; the other ten kept their
+/// digests, and so did every board-blind one, since Order leaves the
+/// other modes' rules, boards and random streams as they were.
+/// When an Order board stopped showing one wrong label more than twice,
+/// all eleven held: no wrong label of the Order game's boards came up a
+/// third time. The tenth, an Addition
 /// game from level 3, was added with the operation modes; the other nine
 /// kept their digests, since the operation modes leave the other modes'
 /// rules, boards and random streams as they were. The tenth was recorded
@@ -1816,7 +1826,7 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 10] = [
 /// all six came out as before, so the walls alone moved them. Before that
 /// they were recorded when the problem builders took over board
 /// generation.
-const DIGESTS: [u64; 10] = [
+const DIGESTS: [u64; 11] = [
     0xe738_4683_d0fb_c532,
     0x6d7d_7ec0_5dfe_7603,
     0x3be2_a05f_0e16_f2c7,
@@ -1827,6 +1837,7 @@ const DIGESTS: [u64; 10] = [
     0x26e5_f2ed_7097_9e7e,
     0x616b_46b5_3e68_2684,
     0xff51_56e1_beab_011a,
+    0x9f7a_f8ba_ec95_41fd,
 ];
 
 fn digests(hints: bool) -> Vec<u64> {

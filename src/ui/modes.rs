@@ -1,6 +1,6 @@
-//! Mode select: each mode with a one-line description, in two groups,
-//! the rule modes and the operation modes, and an example of the chosen
-//! one's rule under them.
+//! Mode select: each mode with a one-line description, in three groups,
+//! the rule modes, the operation modes and Order, and an example of the
+//! chosen one's rule under them.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -21,6 +21,7 @@ pub fn description(mode: Mode) -> &'static str {
         Mode::Subtraction => "Only −: take away to make the target",
         Mode::Multiplication => "Multiply to make the target, some then + or −",
         Mode::Division => "Divide to make the target, some then + or −",
+        Mode::Order => "Brackets first, then × and ÷, then + and −",
     }
 }
 
@@ -36,13 +37,16 @@ pub fn example(mode: Mode) -> &'static str {
         Mode::Subtraction => "TAKE AWAY TO MAKE 7: 15−8, 12−5, 10−3",
         Mode::Multiplication => "MULTIPLY TO MAKE 24: 3×8, 4×6, (5×5)−1",
         Mode::Division => "DIVIDE TO MAKE 6: 30÷5, 42÷7, (8÷2)+2",
+        Mode::Order => "MAKE 14: 2+3×4, (5+2)×2, 2×(4+3)",
     }
 }
 
-/// The heading over each group of modes.
-fn heading(operation: bool) -> &'static str {
-    if operation {
+/// The heading over the group of modes `mode` is in.
+fn heading(mode: Mode) -> &'static str {
+    if mode.is_operation() {
         "One operation"
+    } else if mode == Mode::Order {
+        "Order of operations"
     } else {
         "Number rules"
     }
@@ -81,15 +85,15 @@ pub fn render(area: Rect, buf: &mut Buffer, view: &ModesView, st: &UiStyle) {
     let mut lines = Vec::new();
     let mut group = None;
     for (i, mode) in Mode::ALL.into_iter().enumerate() {
-        if group != Some(mode.is_operation()) {
+        if group != Some(heading(mode)) {
             if group.is_some() {
                 lines.push(Line::raw(""));
             }
-            group = Some(mode.is_operation());
+            group = Some(heading(mode));
             // In line with the names, past the marker.
             lines.push(Line::from(vec![
                 Span::raw("   "),
-                Span::styled(heading(mode.is_operation()), st.accent),
+                Span::styled(heading(mode), st.accent),
             ]));
         }
         let (marker, name_style) = if i == view.selected {
@@ -151,9 +155,9 @@ mod tests {
         assert_snapshot("modes", &text);
     }
 
-    /// The nine modes fit an 80×24 screen in two groups, with the chosen
-    /// mode's example under them and the key hints on the last row; each
-    /// choice shows its own example and no other.
+    /// The ten modes fit an 80×24 screen in three groups, with the
+    /// chosen mode's example under them and the key hints on the last
+    /// row; each choice shows its own example and no other.
     #[test]
     fn every_choice_fits_and_shows_its_example() {
         use unicode_width::UnicodeWidthStr;
@@ -175,7 +179,9 @@ mod tests {
             assert!(at("Number rules") < at("Multiples"), "{text}");
             assert!(at("Mixed") < at("One operation"), "{text}");
             assert!(at("One operation") < at("Addition"), "{text}");
-            assert!(at("Division") < at(example(mode)), "{text}");
+            assert!(at("Division") < at("Order of operations"), "{text}");
+            assert!(at("Order of operations") < at("Order  "), "{text}");
+            assert!(at("Brackets first") < at(example(mode)), "{text}");
         }
     }
 
