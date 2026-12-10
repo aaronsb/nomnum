@@ -63,28 +63,90 @@ pub(crate) fn rules_after(
     rng: &mut StdRng,
 ) -> Rules {
     let mut next = rules_for_level(mode, level, tuning, rng);
+    let taken = prev.list();
     match (&mut next, mode.kind()) {
         (Rules::Badges(rules), None) => {
             let kinds = tuning.mixed_kinds(level.max(1));
             for (rule, &kind) in rules.iter_mut().zip(kinds) {
-                for _ in 0..8 {
-                    if *rule == Rule::Primes || !prev.list().contains(rule) {
-                        break;
-                    }
-                    *rule = rule_up_to(kind, level, tuning.mixed.badge_max, tuning, rng);
-                }
+                let max = tuning.mixed.badge_max;
+                *rule = avoid_repeat(
+                    *rule,
+                    taken,
+                    |r| r == Rule::Primes,
+                    |rng| rule_up_to(kind, level, max, tuning, rng),
+                    |rng| fresh_rule(kind, level, max, taken, tuning, rng),
+                    rng,
+                );
             }
         }
-        _ => {
-            for _ in 0..4 {
-                if next != *prev {
-                    break;
-                }
-                next = rules_for_level(mode, level, tuning, rng);
-            }
+        (Rules::One(rule), Some(kind)) => {
+            *rule = avoid_repeat(
+                *rule,
+                taken,
+                |_| false,
+                |rng| rule_for_level(kind, level, tuning, rng),
+                |rng| fresh_rule(kind, level, u32::MAX, taken, tuning, rng),
+                rng,
+            );
         }
+        _ => {}
     }
     next
+}
+
+/// `rule`, redrawn up to four times while `taken` holds it (`exempt` rules
+/// stay as they are), and when every redraw repeats, a rule from `fresh`,
+/// if the kind has one: a last resort, so a repeat does not depend on the
+/// luck of the redraws.
+fn avoid_repeat(
+    rule: Rule,
+    taken: &[Rule],
+    exempt: impl Fn(Rule) -> bool,
+    mut redraw: impl FnMut(&mut StdRng) -> Rule,
+    fresh: impl FnOnce(&mut StdRng) -> Option<Rule>,
+    rng: &mut StdRng,
+) -> Rule {
+    let mut rule = rule;
+    for _ in 0..4 {
+        if exempt(rule) || !taken.contains(&rule) {
+            return rule;
+        }
+        rule = redraw(rng);
+    }
+    if exempt(rule) || !taken.contains(&rule) {
+        return rule;
+    }
+    fresh(rng).unwrap_or(rule)
+}
+
+/// A rule of `kind` for `level` drawn from the kind's own list with the
+/// numbers of `avoid` taken out: MULTIPLES OF n and FACTORS OF t only,
+/// and `None` for them too when no other number is left.
+fn fresh_rule(
+    kind: RuleKind,
+    level: u32,
+    max: u32,
+    avoid: &[Rule],
+    tuning: &Tuning,
+    rng: &mut StdRng,
+) -> Option<Rule> {
+    let level = level.max(1);
+    let (all, make) = match kind {
+        RuleKind::Multiples => (
+            tuning.multiples_tables(level),
+            Rule::MultiplesOf as fn(u32) -> Rule,
+        ),
+        RuleKind::Factors => (
+            tuning.factors_targets(level),
+            Rule::FactorsOf as fn(u32) -> Rule,
+        ),
+        _ => return None,
+    };
+    let fresh: Vec<(u32, u32)> = all
+        .into_iter()
+        .filter(|&(n, _)| n <= max && !avoid.contains(&make(n)))
+        .collect();
+    pick_weighted(&fresh, rng).map(make)
 }
 
 /// A rule of `kind` for `level` (1-based). The table in MULTIPLES OF n
@@ -196,4 +258,56 @@ pub(crate) fn shielded_text(kind: SnarkKind) -> String {
 /// A spawn gap for `level`, with the tuning's jitter.
 pub(crate) fn jittered_gap<R: Rng>(tuning: &Tuning, level: u32, rng: &mut R) -> f32 {
     tuning.spawn_gap(level) * rng.random_range(tuning.spawn_jitter_range())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+
+    /// When every redraw lands on the number just played, the fallback
+    /// still gives another: a repeat does not wait on the redraws' luck.
+    #[test]
+    fn a_repeat_that_survives_every_redraw_takes_the_fallback() {
+        let t = Tuning::default();
+        let mut rng = StdRng::seed_from_u64(1);
+        let taken = [Rule::MultiplesOf(6)];
+        let mut redraws = 0;
+        let got = avoid_repeat(
+            Rule::MultiplesOf(6),
+            &taken,
+            |_| false,
+            |_| {
+                redraws += 1;
+                Rule::MultiplesOf(6)
+            },
+            |r| fresh_rule(RuleKind::Multiples, 14, u32::MAX, &taken, &t, r),
+            &mut rng,
+        );
+        assert_eq!(redraws, 4);
+        assert_ne!(got, Rule::MultiplesOf(6));
+        assert!(matches!(got, Rule::MultiplesOf(_)));
+    }
+
+    /// The fallback never hands back a number taken, nor one past `max`,
+    /// for Multiples and Factors alike; other kinds have none.
+    #[test]
+    fn fresh_rule_leaves_out_the_numbers_taken() {
+        let t = Tuning::default();
+        for seed in 0..200 {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let taken = [Rule::MultiplesOf(6)];
+            let m = fresh_rule(RuleKind::Multiples, 14, 9, &taken, &t, &mut rng);
+            assert!(
+                matches!(m, Some(Rule::MultiplesOf(n)) if n != 6 && n <= 9),
+                "{m:?}"
+            );
+            let aim = t.factors_targets(14)[0].0;
+            let taken = [Rule::FactorsOf(aim)];
+            let f = fresh_rule(RuleKind::Factors, 14, u32::MAX, &taken, &t, &mut rng);
+            assert!(matches!(f, Some(Rule::FactorsOf(n)) if n != aim), "{f:?}");
+        }
+        let mut rng = StdRng::seed_from_u64(0);
+        assert_eq!(fresh_rule(RuleKind::Equals, 14, 9, &[], &t, &mut rng), None);
+    }
 }
