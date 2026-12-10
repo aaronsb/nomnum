@@ -1,7 +1,7 @@
 
                                    High scores
 
-                 Multiples   Factors   Primes   Equals   Mixed
+             Multiples   Tables   Factors   Primes   Equals   Mixed
            Addition   Subtraction   Multiplication   Division   Order
 
                Name             Score  Level  Difficulty  Date

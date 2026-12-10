@@ -3,18 +3,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nomnum_tuning::Tuning;
+use nomnum_tuning::{MAX_TABLE, Tuning};
 use rand::seq::IndexedRandom;
 use rand::{Rng, RngExt};
 
 use crate::expr::{Expr, Op};
-use crate::{Ask, Builder, Rule, Value, numbers, ops, order, weighted_order};
+use crate::{Ask, Builder, Rule, Value, numbers, ops, order, tables, weighted_order};
 
 /// Tries for a label not already on the board before one repeats.
 const FRESH_TRIES: usize = 8;
 
-/// The most times one wrong label shows on an Order board, while the
-/// builders have another under it.
+/// The most times one wrong label shows on an Order or Tables board,
+/// while the builders have another under it.
 const WRONG_CAP: usize = 2;
 
 /// Deals the cells of one board for a rule and level. Each cell asks a
@@ -40,7 +40,10 @@ const WRONG_CAP: usize = 2;
 /// on one shown that often, the dealer looks through every wrong cell
 /// the recipe's builders make for one shown less, the least shown if
 /// none is under the cap, so a small target whose slips are few still
-/// fills its board.
+/// fills its board. A Tables board caps its wrong labels the same way:
+/// the 1 times table has twelve wrong numbers (13 to 24) for some
+/// eighteen wrong cells, and its near misses are 13 and 14 alone, so
+/// without the cap they would fill the board.
 pub struct Dealer<'a> {
     ask: Ask<'a>,
     builders: Vec<(Builder, u32)>,
@@ -243,25 +246,32 @@ impl<'a> Dealer<'a> {
         self.wrong_counts.get(label).copied().unwrap_or(0)
     }
 
-    /// A wrong cell for an Order board shown fewer than [`WRONG_CAP`]
-    /// times, not yet shown if there is one, from any of the recipe's
-    /// builders in weighted order and their slips in weighted order;
-    /// failing that, the least shown. `None` on any other board, or if
-    /// the builders have no wrong cell at all.
+    /// A wrong cell for an Order or Tables board shown fewer than
+    /// [`WRONG_CAP`] times, not yet shown if there is one, from any of
+    /// the recipe's builders in weighted order (an Order builder's slips
+    /// in weighted order too); failing that, the least shown. `None` on
+    /// any other board, or if the builders have no wrong cell at all.
     fn another_wrong<R: Rng + ?Sized>(&self, rng: &mut R) -> Option<Value> {
-        let Rule::Order(t) = *self.ask.rule else {
-            return None;
+        let lists: Vec<Vec<Value>> = match *self.ask.rule {
+            Rule::Order(t) => {
+                let ctx = order::Ctx::new(self.ask.level, self.ask.tuning);
+                weighted_order(&self.builders, rng)
+                    .into_iter()
+                    .flat_map(|b| order::wrong_candidates(b, t, &ctx, rng))
+                    .map(|list| list.into_iter().map(Value::Expr).collect())
+                    .collect()
+            }
+            Rule::Table(n) => weighted_order(&self.builders, rng)
+                .into_iter()
+                .map(|b| tables::misses(b, n).into_iter().map(Value::Num).collect())
+                .collect(),
+            _ => return None,
         };
-        let ctx = order::Ctx::new(self.ask.level, self.ask.tuning);
-        let lists: Vec<Vec<Expr>> = weighted_order(&self.builders, rng)
-            .into_iter()
-            .flat_map(|b| order::wrong_candidates(b, t, &ctx, rng))
-            .collect();
-        let shown = |e: &Expr| self.wrong_count(&e.label());
+        let shown = |v: &Value| self.wrong_count(&v.label());
         let pick = |under: usize, rng: &mut R| {
             lists.iter().find_map(|list| {
-                let fit: Vec<&Expr> = list.iter().filter(|e| shown(e) < under).collect();
-                fit.choose(rng).map(|e| Value::Expr((*e).clone()))
+                let fit: Vec<&Value> = list.iter().filter(|v| shown(v) < under).collect();
+                fit.choose(rng).map(|v| (*v).clone())
             })
         };
         let least = lists.iter().flatten().map(shown).min()?;
@@ -289,8 +299,8 @@ impl<'a> Dealer<'a> {
             if correct && self.used.contains(&v.label()) && !self.may_repeat(&v) {
                 v = self.another_right(rng).unwrap_or(v);
             }
-            let order = matches!(self.ask.rule, Rule::Order(_));
-            if !correct && order && self.wrong_count(&v.label()) >= WRONG_CAP {
+            let capped = matches!(self.ask.rule, Rule::Order(_) | Rule::Table(_));
+            if !correct && capped && self.wrong_count(&v.label()) >= WRONG_CAP {
                 v = self.another_wrong(rng).unwrap_or(v);
             }
             v
@@ -327,6 +337,8 @@ impl<'a> Dealer<'a> {
             (Rule::FactorsOf(t), false) => Value::Num(t + 1),
             (Rule::Primes, true) => Value::Num(2),
             (Rule::Primes, false) => Value::Num(1),
+            (Rule::Table(n), true) => Value::Num(n),
+            (Rule::Table(n), false) => Value::Num(n * (MAX_TABLE + 1)),
             (Rule::Using(op, t), _) => Value::Expr(ops::fallback(op, t, correct)),
             (Rule::Order(t), _) => Value::Expr(order::fallback(t, correct)),
         }

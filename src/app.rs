@@ -211,10 +211,12 @@ enum Screen {
     Title {
         sel: usize,
     },
+    /// `sel` is the chosen mode's place in [`Mode::MENU`].
     Modes {
         sel: usize,
     },
     Play(Box<Play>),
+    /// `mode` is the shown table's place in [`Mode::MENU`].
     HighScores {
         mode: usize,
         highlight: Option<usize>,
@@ -722,20 +724,20 @@ impl App {
                 _ => Screen::Title { sel },
             },
             Screen::Modes { sel } => {
-                let n = Mode::ALL.len();
+                let n = Mode::MENU.len();
                 match keys::menu_key(&key) {
                     Some(MenuKey::Up) => Screen::Modes {
                         sel: (sel + n - 1) % n,
                     },
                     Some(MenuKey::Down) => Screen::Modes { sel: (sel + 1) % n },
-                    Some(MenuKey::Select) => self.new_game(Mode::ALL[sel]),
+                    Some(MenuKey::Select) => self.new_game(Mode::MENU[sel]),
                     Some(MenuKey::Back) => Screen::Title { sel: 0 },
                     _ => Screen::Modes { sel },
                 }
             }
             Screen::Play(play) => self.play_key(play, key),
             Screen::HighScores { mode, highlight } => {
-                let n = Mode::ALL.len();
+                let n = Mode::MENU.len();
                 match keys::menu_key(&key) {
                     Some(MenuKey::Left | MenuKey::Up) => Screen::HighScores {
                         mode: (mode + n - 1) % n,
@@ -798,7 +800,7 @@ impl App {
     }
 
     fn play_key(&mut self, mut play: Box<Play>, key: KeyEvent) -> Screen {
-        let mode_index = Mode::ALL
+        let mode_index = Mode::MENU
             .iter()
             .position(|m| *m == play.game.mode())
             .unwrap_or(0);
@@ -984,7 +986,7 @@ impl App {
                 Some((0..MENU.len()).map(|sel| Screen::Title { sel }).collect())
             }
             Screen::Modes { .. } => Some(
-                (0..Mode::ALL.len())
+                (0..Mode::MENU.len())
                     .map(|sel| Screen::Modes { sel })
                     .collect(),
             ),
@@ -1056,7 +1058,7 @@ impl App {
                 render_play(area, buf, &play.game, &ctx);
             }
             Screen::HighScores { mode, highlight } => {
-                let mode = Mode::ALL[*mode];
+                let mode = Mode::MENU[*mode];
                 scores::render(area, buf, mode, self.scores.top(mode), *highlight, st);
             }
             Screen::HowTo => howto::render(area, buf, st),

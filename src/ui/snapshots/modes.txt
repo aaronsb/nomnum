@@ -4,6 +4,7 @@
 
           Number rules
           Multiples        Eat the numbers in the times table
+          Tables           Learn one times table a level, from 1 to 12
           Factors          Eat the numbers that divide the target exactly
           Primes           Eat the numbers with exactly two factors
        ▶  Equals           Find the sums that make the target
@@ -19,6 +20,5 @@
           Order            Brackets first, then × and ÷, then + and −
 
                            EQUALS 12: 7+5, 3×4, 36÷3
-
 
                       ↑↓ choose  ·  Enter play  ·  Esc back

@@ -25,7 +25,7 @@ pub struct Demo {
     pub game_over_secs: f32,
     /// The levels demo games start at, in turn. The modes go round in
     /// their own order beside them, so with a list whose length shares no
-    /// factor with the ten modes every pairing comes up.
+    /// factor with the eleven modes every pairing comes up.
     pub levels: Vec<u32>,
     /// Seconds between the bot's steps, drawn afresh after each.
     pub step_secs: Span<f32>,
@@ -180,7 +180,7 @@ mod tests {
             }
             a
         };
-        // A mode for each kind of rule, and Mixed: ten.
+        // A mode for each kind of rule, and Mixed: eleven.
         let modes = crate::RuleKind::ALL.len() + 1;
         assert_eq!(gcd(d.levels.len(), modes), 1);
     }

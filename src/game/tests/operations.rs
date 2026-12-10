@@ -13,7 +13,7 @@ const OPERATIONS: [(Mode, char); 4] = [
 ];
 
 /// The modes list the four operation modes after the five rule modes,
-/// then Order, and Mixed deals none of their rules.
+/// then Order and Tables, and Mixed deals none of their rules.
 #[test]
 fn the_operation_modes_follow_the_rule_modes() {
     let ops: Vec<Mode> = Mode::ALL.into_iter().filter(|m| m.is_operation()).collect();
@@ -27,7 +27,7 @@ fn the_operation_modes_follow_the_rule_modes() {
         ]
     );
     assert_eq!(&Mode::ALL[5..9], ops.as_slice());
-    assert_eq!(&Mode::ALL[9..], [Mode::Order]);
+    assert_eq!(&Mode::ALL[9..], [Mode::Order, Mode::Tables]);
     for level in 1..=20 {
         let mut rng = StdRng::seed_from_u64(u64::from(level));
         let rules = rules_for_level(Mode::Mixed, level, &T, &mut rng);
@@ -35,7 +35,7 @@ fn the_operation_modes_follow_the_rule_modes() {
             rules
                 .list()
                 .iter()
-                .all(|r| !matches!(r, Rule::Using(..) | Rule::Order(_))),
+                .all(|r| !matches!(r, Rule::Using(..) | Rule::Order(_) | Rule::Table(_))),
             "{rules:?}"
         );
     }

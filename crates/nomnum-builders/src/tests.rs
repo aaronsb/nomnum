@@ -4,9 +4,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use nomnum_tuning::{
-    ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MULTIPLES_BUILDERS,
-    MULTIPLICATION_BUILDERS, ORDER_BUILDERS, PRIMES_BUILDERS, Recipes, SUBTRACTION_BUILDERS,
-    Tuning,
+    ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MAX_TABLE,
+    MULTIPLES_BUILDERS, MULTIPLICATION_BUILDERS, ORDER_BUILDERS, PRIMES_BUILDERS, Recipes,
+    SUBTRACTION_BUILDERS, TABLES_BUILDERS, Tuning,
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -19,6 +19,9 @@ mod operations;
 
 /// Order of operations: precedence, misreadings, the Oops steps.
 mod order;
+
+/// Tables: the products of one table, its near misses, the Oops texts.
+mod tables;
 
 static T: LazyLock<Tuning> = LazyLock::new(Tuning::default);
 
@@ -415,9 +418,18 @@ fn recipe_names_are_the_builders() {
         .chain(&MULTIPLICATION_BUILDERS)
         .chain(&DIVISION_BUILDERS)
         .chain(&ORDER_BUILDERS)
+        .chain(&TABLES_BUILDERS)
         .copied()
         .collect();
     assert_eq!(all, listed);
+    assert_eq!(
+        names(|n| TABLES_BUILDERS.contains(&n)),
+        Builder::ALL
+            .iter()
+            .filter(|b| b.is_table())
+            .map(|b| b.name())
+            .collect()
+    );
     assert_eq!(
         names(|n| ORDER_BUILDERS.contains(&n)),
         Builder::ALL
@@ -462,7 +474,7 @@ fn every_builder_is_reachable_at_some_level() {
         .modes()
         .into_iter()
         .chain(T.recipes.operations())
-        .chain([T.recipes.order()]);
+        .chain([T.recipes.order(), T.recipes.tables()]);
     let recipes: Vec<_> = recipes.collect();
     for b in Builder::ALL {
         let found = recipes.iter().any(|(_, stages, _)| {
@@ -778,6 +790,7 @@ fn right_answers_fit_the_message_line() {
         nomnum_tuning::RuleKind::Multiplication,
         nomnum_tuning::RuleKind::Division,
         nomnum_tuning::RuleKind::Order,
+        nomnum_tuning::RuleKind::Tables,
     ];
     let mut widest = (0, String::new());
     for level in 1..=20 {
@@ -794,6 +807,7 @@ fn right_answers_fit_the_message_line() {
                         Rule::Equals(equals_target(level, &T, &mut r))
                     }
                     nomnum_tuning::RuleKind::Order => Rule::Order(order_target(level, &T, &mut r)),
+                    nomnum_tuning::RuleKind::Tables => Rule::Table(MAX_TABLE),
                     other => {
                         let op = kind_op(other).unwrap();
                         Rule::Using(op, operation_target(op, level, &T, &mut r))

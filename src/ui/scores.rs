@@ -25,10 +25,11 @@ pub fn render(
         buf,
         vec![Line::styled("High scores", st.title)],
     );
-    // A row of tabs for the rule modes and one for the operation modes
-    // and Order, since all ten side by side pass 80 columns.
+    // A row of tabs for the rule modes and Tables, and one for the
+    // operation modes and Order, since all eleven side by side pass 80
+    // columns; in menu order, which ←→ steps through.
     for (dy, sums) in [(3, false), (4, true)] {
-        let tabs: Vec<Span> = Mode::ALL
+        let tabs: Vec<Span> = Mode::MENU
             .into_iter()
             .filter(|m| (m.is_operation() || *m == Mode::Order) == sums)
             .flat_map(|m| {

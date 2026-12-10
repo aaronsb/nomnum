@@ -62,13 +62,37 @@ pub enum Mode {
     /// Order of operations: a target, and cells that mix operations,
     /// `2+3×4` and `(5+2)×2` for MAKE 14.
     Order,
+    /// Tables: one times table a level, 1 to 12 in order, then a review
+    /// of them all; its products n×1 to n×12 among their near misses.
+    Tables,
 }
 
 impl Mode {
-    /// Every mode, in menu order: the rule modes and Mixed, then the
-    /// operation modes, then Order.
-    pub const ALL: [Mode; 10] = [
+    /// Every mode, in the order each was added: the rule modes and
+    /// Mixed, the operation modes, Order, then Tables. A mode's place
+    /// here is its turn in the attract cycle and `--autoplay`, so a new
+    /// mode goes at the end; the menus list them in [`Mode::MENU`]
+    /// order.
+    pub const ALL: [Mode; 11] = [
         Mode::Multiples,
+        Mode::Factors,
+        Mode::Primes,
+        Mode::Equals,
+        Mode::Mixed,
+        Mode::Addition,
+        Mode::Subtraction,
+        Mode::Multiplication,
+        Mode::Division,
+        Mode::Order,
+        Mode::Tables,
+    ];
+
+    /// Every mode, in the order the mode screen and the high-score tabs
+    /// list them: the rule modes with Tables beside Multiples, then the
+    /// operation modes, then Order.
+    pub const MENU: [Mode; 11] = [
+        Mode::Multiples,
+        Mode::Tables,
         Mode::Factors,
         Mode::Primes,
         Mode::Equals,
@@ -93,6 +117,7 @@ impl Mode {
             Mode::Multiplication => "Multiplication",
             Mode::Division => "Division",
             Mode::Order => "Order",
+            Mode::Tables => "Tables",
         }
     }
 
@@ -110,6 +135,7 @@ impl Mode {
             Mode::Multiplication => Some(RuleKind::Multiplication),
             Mode::Division => Some(RuleKind::Division),
             Mode::Order => Some(RuleKind::Order),
+            Mode::Tables => Some(RuleKind::Tables),
         }
     }
 

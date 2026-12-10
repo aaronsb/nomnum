@@ -120,8 +120,9 @@ fn avoid_repeat(
 }
 
 /// A rule of `kind` for `level` drawn from the kind's own list with the
-/// numbers of `avoid` taken out: MULTIPLES OF n and FACTORS OF t only,
-/// and `None` for them too when no other number is left.
+/// numbers of `avoid` taken out: MULTIPLES OF n, FACTORS OF t and THE n
+/// TIMES TABLE only, and `None` for them too when no other number is
+/// left (as for a Tables level in order, which has one table).
 fn fresh_rule(
     kind: RuleKind,
     level: u32,
@@ -140,6 +141,7 @@ fn fresh_rule(
             tuning.factors_targets(level),
             Rule::FactorsOf as fn(u32) -> Rule,
         ),
+        RuleKind::Tables => (tuning.tables_choices(level), Rule::Table as fn(u32) -> Rule),
         _ => return None,
     };
     let fresh: Vec<(u32, u32)> = all
@@ -151,7 +153,8 @@ fn fresh_rule(
 
 /// A rule of `kind` for `level` (1-based). The table in MULTIPLES OF n
 /// and the target in FACTORS OF t are drawn by the level's recipe weights;
-/// an Equals target is one the recipe's builders can reach.
+/// an Equals target is one the recipe's builders can reach. THE n TIMES
+/// TABLE goes up one table a level, then draws one for review by weight.
 pub(crate) fn rule_for_level(
     kind: RuleKind,
     level: u32,
@@ -186,6 +189,9 @@ fn rule_up_to(kind: RuleKind, level: u32, max: u32, tuning: &Tuning, rng: &mut S
         RuleKind::Multiplication => operation(Op::Mul, level, tuning, rng),
         RuleKind::Division => operation(Op::Div, level, tuning, rng),
         RuleKind::Order => Rule::Order(order_target(level, tuning, rng)),
+        RuleKind::Tables => Rule::Table(
+            pick_weighted(&up_to(tuning.tables_choices(level)), rng).unwrap_or(tuning.tables.last),
+        ),
     }
 }
 
