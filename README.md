@@ -8,6 +8,8 @@ The GIF is nomnum playing itself with `--autoplay`, recorded by `tools/record_gi
 
 Quick mental math, but it's an arcade game! Hunt down every multiple of 7, every factor of 36, every prime, or every sum that makes 24, while the Snarks close in. Watch out for the tricky ones: 27 looks a lot like a multiple of 7, and 19+5 almost makes 25. Eat a wrong one and the game stops to show you why, so every slip teaches you something; eat a right one and the line under the board says why it was right.
 
+To learn the times tables by heart, pick Tables. Level 1 is the 1 times table, level 2 the 2 times table, and so on up to the 12 times table at level 12; after that each level picks a table to review, the hard ones (7, 8, 9, 12) most often. You eat the table's numbers, 6×1 up to 6×12 for the 6 times table, and dodge the near misses: 43 is one off 42, 56 belongs to the 7 times table, and 78 is 6×13, one past the end. Eat a right one and the line under the board tells you the fact, `✓ 42 = 6×7`; eat a wrong one and the box tells you where it comes from: "56 is 7×8, not in the 6 times table."
+
 To practise one operation at a time, pick Addition, Subtraction, Multiplication or Division: every number on the board is a sum (or a take-away, a times fact, a share), and you eat the ones that make the target. They start with small facts and the 2, 3, 4, 5 and 10 times tables, and work up to two-digit numbers and the 12 times table. In Multiplication and Division some numbers take a second step: `(2×3)+4` and `(3×4)−2` both make 10, so work out the brackets first, then add or take away. More of them turn up as the levels rise.
 
 To practise the order of operations, pick Order. Every number on the board mixes two or three signs, and you eat the ones that make the target when you work them in the right order: brackets first, then × and ÷, then + and −. On a board for 14, `2+3×4` is right (3×4 first, then add 2) and `(5+2)×2` is right too, but `(2+3)×4` is a trap: it only makes 14 if you skip the brackets. It starts with + and ×, brings in − and ÷ at level 5, and three signs at level 11. Eat a wrong one and the box walks you through the order: "Multiply first: 3×4 = 12, then 2+12 = 14, not 20."
@@ -66,7 +68,7 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 
 | Flag | Effect |
 |---|---|
-| `--mode <mode>` | Skip the menu and start this mode: `multiples`, `factors`, `primes`, `equals`, `mixed`, `addition`, `subtraction`, `multiplication`, `division` or `order` |
+| `--mode <mode>` | Skip the menu and start this mode: `multiples`, `factors`, `primes`, `equals`, `mixed`, `addition`, `subtraction`, `multiplication`, `division`, `order` or `tables` |
 | `--level <n>` | Start at level n |
 | `--seed <n>` | The same boards every time |
 | `--mute` | No sound at all |
