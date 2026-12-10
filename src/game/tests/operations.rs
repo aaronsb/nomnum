@@ -39,9 +39,10 @@ fn the_operation_modes_follow_the_rule_modes() {
 
 /// Over levels 1 to 20 each operation mode deals one rule of its
 /// operation, with no badges, and boards whose every cell shows that
-/// operation's sign and no other: right cells worth the target, wrong
-/// ones a third of it to about twice it, enough right cells, and every
-/// label within a cell.
+/// operation's sign and no other, but for a × or ÷ two-step cell, its
+/// fact in brackets and then one + or − (`(2×3)+4`): right cells worth
+/// the target, wrong ones a third of it to about twice it, enough right
+/// cells, and every label within a cell.
 #[test]
 fn operation_boards_keep_to_their_operation() {
     for (mode, sign) in OPERATIONS {
@@ -59,7 +60,9 @@ fn operation_boards_keep_to_their_operation() {
                 for (_, s) in board.slots() {
                     let label = &s.cell.label;
                     let signs: Vec<char> = label.chars().filter(|c| !c.is_ascii_digit()).collect();
-                    assert_eq!(signs, [sign], "{mode:?} L{level}: {label}");
+                    let two_step = matches!(sign, '×' | '÷')
+                        && (signs == ['(', sign, ')', '+'] || signs == ['(', sign, ')', '−']);
+                    assert!(signs == [sign] || two_step, "{mode:?} L{level}: {label}");
                     assert!(label.chars().count() <= 9, "{label}");
                     assert_eq!(s.cell.badge, None);
                     let Value::Expr(e) = &s.value else { panic!() };
