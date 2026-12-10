@@ -13,7 +13,7 @@ use crate::game::{Challenge, Mode};
 
 pub fn description(mode: Mode) -> &'static str {
     match mode {
-        Mode::Multiples => "Eat the numbers in the times table",
+        Mode::Multiples => "Eat every multiple of the number, past ×12 too",
         Mode::Tables => "Learn one times table a level, from 1 to 12",
         Mode::Factors => "Eat the numbers that divide the target exactly",
         Mode::Primes => "Eat the numbers with exactly two factors",
@@ -184,7 +184,6 @@ mod tests {
             assert!(at("Number rules") < at("Multiples"), "{text}");
             assert_eq!(at("Multiples") + 1, at("Tables  "), "{text}");
             assert!(at("Tables  ") < at("Mixed"), "{text}");
-
             assert!(at("Mixed") < at("One operation"), "{text}");
             assert!(at("One operation") < at("Addition"), "{text}");
             assert!(at("Division") < at("Order of operations"), "{text}");

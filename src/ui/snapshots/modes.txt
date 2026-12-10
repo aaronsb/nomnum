@@ -3,7 +3,7 @@
                                Difficulty: Normal
 
           Number rules
-          Multiples        Eat the numbers in the times table
+          Multiples        Eat every multiple of the number, past ×12 too
           Tables           Learn one times table a level, from 1 to 12
           Factors          Eat the numbers that divide the target exactly
           Primes           Eat the numbers with exactly two factors
