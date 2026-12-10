@@ -312,7 +312,13 @@ fn each_slip_makes_its_kind_of_wrong_answer() {
                 match slip {
                     Slip::Carry => {
                         assert!(equals::carries(&e), "{e}");
-                        assert_eq!((v - t).abs(), 10, "{e} for {t}");
+                        // Only one way is a slip: a sum dropped a carry (a
+                        // ten over), a difference made no borrow (a ten under).
+                        let Expr::Bin(op, _, _) = &e else {
+                            panic!("{e}")
+                        };
+                        let ten = if *op == Op::Add { 10 } else { -10 };
+                        assert_eq!(v - t, ten, "{e} for {t}");
                     }
                     Slip::DoubleHalf => {
                         let (Expr::Half(a) | Expr::Square(a)) = &e else {
@@ -334,7 +340,7 @@ fn each_slip_makes_its_kind_of_wrong_answer() {
     ];
     assert_eq!(seen, HashSet::from(all));
 
-    // 4+6 for 24 is a swap of 4×6; 19+5 is a carry slip for 34.
+    // 4+6 for 24 is a swap of 4×6; 39+5 (44) is a carry slip for 34.
     let mut swaps = HashSet::new();
     let mut carries = HashSet::new();
     for seed in 0..600 {
@@ -350,7 +356,7 @@ fn each_slip_makes_its_kind_of_wrong_answer() {
         }
     }
     assert!(swaps.contains("4+6"), "{swaps:?}");
-    assert!(carries.contains("19+5"), "{carries:?}");
+    assert!(carries.contains("39+5"), "{carries:?}");
 }
 
 #[test]

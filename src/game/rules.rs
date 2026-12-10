@@ -67,7 +67,7 @@ pub(crate) fn rules_after(
         (Rules::Badges(rules), None) => {
             let kinds = tuning.mixed_kinds(level.max(1));
             for (rule, &kind) in rules.iter_mut().zip(kinds) {
-                for _ in 0..4 {
+                for _ in 0..8 {
                     if *rule == Rule::Primes || !prev.list().contains(rule) {
                         break;
                     }
