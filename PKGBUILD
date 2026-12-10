@@ -15,7 +15,7 @@ makedepends=('cargo')
 # also signed (keys/pgp/ holds the key), but the key is on no keyserver,
 # so verifying it would stop yay on every machine that lacks the key.
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/aaronsb/${pkgname}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('dcff2c92721aaac7ca76a64c650bd517478a99d4a8871e0352af527880a93101')
+sha256sums=('7bd1961fe6da4d44406a6cb3c005300c7c3166a708edeb969cb6b3ec0d88f762')
 # Rust's own build settings are tuned in Cargo.toml; makepkg's LTO flags
 # would only fight them.
 options=('!lto' '!debug')
