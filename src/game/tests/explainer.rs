@@ -241,3 +241,31 @@ fn every_explanation_fits_the_message_line() {
     // Long ones turn up, so the bound is tested near its edge.
     assert!(widest.0 >= 40, "{widest:?}");
 }
+
+/// Eating a wrong two-step cell opens the Oops box with its steps shown.
+#[test]
+fn a_wrong_two_step_eat_shows_its_steps() {
+    let mut seen = 0;
+    for seed in 0..20 {
+        let mut g = playing_without_gates(Mode::Multiplication, 5, seed);
+        let (_, wrong) = right_and_wrong(&g);
+        for p in wrong {
+            let Some(Value::Expr(e)) = g.board.get(p).map(|s| s.value.clone()) else {
+                continue;
+            };
+            let labels: Vec<String> = e.steps().iter().map(Expr::label).collect();
+            if labels.len() < 3 {
+                continue;
+            }
+            eat(&mut g, p);
+            let Phase::Explaining(text) = g.phase().clone() else {
+                panic!("no box for {}", e.label())
+            };
+            assert!(text.starts_with(&labels.join(" = ")), "{text}");
+            assert!(text.ends_with('.'), "{text}");
+            seen += 1;
+            break;
+        }
+    }
+    assert!(seen >= 5, "{seen}");
+}
