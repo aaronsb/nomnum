@@ -1,7 +1,7 @@
 # Maintainer: Aaron Bockelie <aaronsb@gmail.com>
 pkgname=nomnum
-pkgver=0.5.0
-pkgrel=2
+pkgver=0.6.0
+pkgrel=1
 pkgdesc="A math arcade game for the terminal: eat the numbers that fit the rule, dodge the Snarks"
 arch=('x86_64' 'aarch64')
 url="https://github.com/aaronsb/${pkgname}"
