@@ -470,6 +470,98 @@ fn boards_show_five_different_right_cells() {
     }
 }
 
+/// Every different wrong label the stage's builders make for `t`.
+fn wrong_pool(ctx: &order::Ctx, t: i64) -> HashSet<String> {
+    let stage = ctx.stage.unwrap();
+    Builder::ALL
+        .into_iter()
+        .filter(|b| stage.builders.contains_key(b.name()))
+        .flat_map(|b| order::wrong_candidates(b, t, ctx, &mut rng(0)))
+        .flatten()
+        .map(|e| e.label())
+        .collect()
+}
+
+/// No wrong label shows more than twice on an Order board, over levels 1
+/// to 20 and many seeds, with 7, 12 or 18 right cells of 30, whenever the
+/// builders make enough different wrong cells; where they make too few,
+/// the repeats spread as evenly as they go. Every board fills, every
+/// wrong cell missing the target. MAKE 10 on level 1, the smallest
+/// target, is dealt on its own over more seeds.
+#[test]
+fn wrong_labels_repeat_at_most_twice() {
+    let check = |level: u32, t: i64, seed: u64, right: usize, pool: usize| {
+        let cells = deal_for(level, t, seed, right);
+        assert_eq!(cells.len(), 30);
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for (e, _) in cells.iter().filter(|(_, c)| !c) {
+            assert_ne!(e.eval(), Some(t), "{e}");
+            *counts.entry(e.label()).or_insert(0) += 1;
+        }
+        let wrong = 30 - right;
+        let most = counts.values().copied().max().unwrap_or(0);
+        let cap = if pool * 2 >= wrong {
+            2
+        } else {
+            wrong.div_ceil(pool)
+        };
+        assert!(
+            most <= cap,
+            "level {level}, {t}, seed {seed}, {right} right, {pool} wrong labels: {counts:?}"
+        );
+    };
+    for level in 1..=20 {
+        for seed in 0..20 {
+            let t = order_target(level, &T, &mut rng(seed * 7919 + u64::from(level)));
+            let pool = wrong_pool(&order::Ctx::new(level, &T), t).len();
+            for right in [7, 12, 18] {
+                check(level, t, seed, right, pool);
+            }
+        }
+    }
+    let pool = wrong_pool(&order::Ctx::new(1, &T), 10).len();
+    assert!(pool * 2 >= 23, "MAKE 10 has {pool} wrong labels");
+    for seed in 0..150 {
+        for right in [7, 12, 18] {
+            check(1, 10, seed, right, pool);
+        }
+    }
+}
+
+/// A board whose builders make only a few wrong cells still fills, its
+/// wrong labels shown as evenly as they go: with every × held to 2, MAKE
+/// 6 on level 1 has four wrong labels for 23 wrong cells, so six each at
+/// most.
+#[test]
+fn few_wrong_labels_still_fill_the_board() {
+    let mut tuning = Tuning::default();
+    tuning.recipes.order[0].times_max = 2;
+    let ctx = order::Ctx::new(1, &tuning);
+    let pool = wrong_pool(&ctx, 6);
+    assert!((2..12).contains(&pool.len()), "{pool:?}");
+    let rule = Rule::Order(6);
+    for seed in 0..40 {
+        let mut r = rng(seed);
+        let mut dealer = Dealer::new(&rule, 1, &tuning, &mut r);
+        dealer.plan(7);
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for i in 0..30 {
+            let correct = i % 4 == 0 && i < 28;
+            let v = dealer.cell(correct, &mut r);
+            assert_eq!(rule.fits(&v), correct, "{v:?}");
+            if !correct {
+                assert!(pool.contains(&v.label()), "{v:?}");
+                *counts.entry(v.label()).or_insert(0) += 1;
+            }
+        }
+        let most = counts.values().copied().max().unwrap();
+        assert!(
+            most <= 23usize.div_ceil(pool.len()),
+            "seed {seed}: {counts:?}"
+        );
+    }
+}
+
 /// A target is never one with fewer than five right cells, nor one a
 /// builder of the stage has none for: a prime has no bracketed product,
 /// so the first stages never ask for 13.

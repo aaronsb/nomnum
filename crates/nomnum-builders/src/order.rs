@@ -399,6 +399,36 @@ pub(crate) fn distractor<R: Rng + ?Sized>(
     distractor_with_slip(b, t, ctx, rng).map(|(e, _)| e)
 }
 
+/// Every wrong cell `b` makes for `t`, a list for each of the tuning's
+/// slips in weighted order, as [`distractor_with_slip`] tries them.
+pub(crate) fn wrong_candidates<R: Rng + ?Sized>(
+    b: Builder,
+    t: i64,
+    ctx: &Ctx,
+    rng: &mut R,
+) -> Vec<Vec<Expr>> {
+    if !serves(b) {
+        return Vec::new();
+    }
+    let o = &ctx.tuning.order;
+    let weights = [
+        (Slip::LeftToRight, o.left_to_right),
+        (Slip::NoBrackets, o.no_brackets),
+        (Slip::NearMiss, o.near_miss),
+    ];
+    let forms = forms(b, ctx);
+    weighted_order(&weights, rng)
+        .into_iter()
+        .filter(|slip| weights.iter().any(|(w, n)| w == slip && *n > 0))
+        .map(|slip| {
+            forms
+                .iter()
+                .flat_map(|f| slipped(slip, f, t).into_iter().map(|n| f.expr(&n)))
+                .collect()
+        })
+        .collect()
+}
+
 /// Every wrong cell of form `f` for `t` by `slip`, as its numbers.
 fn slipped(slip: Slip, f: &Form, t: i64) -> Vec<Vec<i64>> {
     match slip {
