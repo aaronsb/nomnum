@@ -418,11 +418,18 @@ pub(crate) fn carries(e: &Expr) -> bool {
     }
 }
 
-/// Why `e` is not `t`: "(2+4)×4 = 24, not 20.", with a word on doubling
-/// where the slip was doubling.
+/// Why `e` is not `t`: "5+4 = 9, not 10.", with each step shown when
+/// there is more than one, "(2×4)+4 = 8+4 = 12, not 10.", and a word on
+/// doubling where the slip was doubling.
 pub(crate) fn explain(t: i64, e: &Expr) -> String {
     let v = e.eval().unwrap_or_default();
-    let mut text = format!("{} = {v}, not {t}.", e.label());
+    let steps: Vec<String> = e.steps().iter().map(Expr::label).collect();
+    let worked = if steps.is_empty() {
+        format!("{} = {v}", e.label())
+    } else {
+        steps.join(" = ")
+    };
+    let mut text = format!("{worked}, not {t}.");
     match e {
         Expr::Half(a) => {
             if let Expr::Num(x) = **a

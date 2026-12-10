@@ -357,7 +357,7 @@ fn equals_explanations_cover_every_form() {
     assert_eq!(say(12, Expr::pair(8, Add, 5)), "8+5 = 13, not 12.");
     assert_eq!(
         say(20, Expr::bin(Mul, Expr::pair(2, Add, 4), n(4))),
-        "(2+4)×4 = 24, not 20."
+        "(2+4)×4 = 6×4 = 24, not 20."
     );
     assert_eq!(say(25, Expr::half(n(48))), "½ of 48 = 24, not 25.");
     assert_eq!(
@@ -793,6 +793,66 @@ fn right_answers_fit_the_message_line() {
     }
     // The widest kinds turn up: a three-digit prime, a factor of 100.
     assert!(widest.0 >= 30, "{widest:?}");
+}
+
+/// A wrong eat's explanation shows each step of a two-operation cell,
+/// and each of those fits the Oops box's 52 columns of text on one line
+/// (a one-operation note on doubling may wrap, as it always did).
+#[test]
+fn wrong_answers_show_their_steps_and_fit_the_box() {
+    use Op::*;
+    let why = |t, e| Rule::Using(Mul, t).explain(&Value::Expr(e));
+    let e = Expr::bin(Add, Expr::group(Expr::pair(2, Mul, 4)), Expr::num(4));
+    assert_eq!(why(10, e), "(2×4)+4 = 8+4 = 12, not 10.");
+    let e = Expr::bin(Sub, Expr::group(Expr::pair(30, Div, 5)), Expr::num(2));
+    assert_eq!(
+        Rule::Using(Div, 7).explain(&Value::Expr(e)),
+        "(30÷5)−2 = 6−2 = 4, not 7."
+    );
+    // One operation keeps its one-line text.
+    assert_eq!(why(24, Expr::pair(4, Mul, 7)), "4×7 = 28, not 24.");
+
+    let kinds = [
+        nomnum_tuning::RuleKind::Equals,
+        nomnum_tuning::RuleKind::Addition,
+        nomnum_tuning::RuleKind::Subtraction,
+        nomnum_tuning::RuleKind::Multiplication,
+        nomnum_tuning::RuleKind::Division,
+    ];
+    let (mut steps, mut widest) = (0, 0);
+    for level in 1..=20 {
+        for seed in 0..12u64 {
+            for kind in kinds {
+                let mut r = rng(seed * 17 + u64::from(level));
+                let rule = match kind {
+                    nomnum_tuning::RuleKind::Equals => {
+                        Rule::Equals(equals_target(level, &T, &mut r))
+                    }
+                    other => {
+                        let op = kind_op(other).unwrap();
+                        Rule::Using(op, operation_target(op, level, &T, &mut r))
+                    }
+                };
+                let mut d = Dealer::new(&rule, level, &T, &mut r);
+                for _ in 0..12 {
+                    let v = d.cell(false, &mut r);
+                    let text = rule.explain(&v);
+                    let width = text.chars().count();
+                    if let Value::Expr(x) = &v
+                        && x.steps().len() > 2
+                    {
+                        steps += 1;
+                        assert!(width <= 52, "{width}: {text}");
+                        widest = widest.max(width);
+                        let worked = x.steps().iter().map(Expr::label).collect::<Vec<_>>();
+                        assert!(text.starts_with(&worked.join(" = ")), "{text}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(steps > 100, "two-operation wrong cells turn up: {steps}");
+    assert!(widest >= 25, "{widest}");
 }
 
 /// Deals `count` right answers for a board of `rule` at `level`.
