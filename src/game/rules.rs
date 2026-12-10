@@ -293,10 +293,26 @@ mod tests {
         assert_eq!(redraws, 4);
         assert_ne!(got, Rule::MultiplesOf(6));
         assert!(matches!(got, Rule::MultiplesOf(_)));
+
+        // A Tables review level does the same with its review tables.
+        let taken = [Rule::Table(7)];
+        let got = avoid_repeat(
+            Rule::Table(7),
+            &taken,
+            |_| false,
+            |_| Rule::Table(7),
+            |r| fresh_rule(RuleKind::Tables, 13, u32::MAX, &taken, &t, r),
+            &mut rng,
+        );
+        assert!(
+            matches!(got, Rule::Table(n) if n != 7 && (2..=12).contains(&n)),
+            "{got:?}"
+        );
     }
 
     /// The fallback never hands back a number taken, nor one past `max`,
-    /// for Multiples and Factors alike; other kinds have none.
+    /// for Multiples, Factors and a Tables review alike; a Tables level
+    /// in order has its one table and no other, and other kinds have none.
     #[test]
     fn fresh_rule_leaves_out_the_numbers_taken() {
         let t = Tuning::default();
@@ -312,7 +328,17 @@ mod tests {
             let taken = [Rule::FactorsOf(aim)];
             let f = fresh_rule(RuleKind::Factors, 14, u32::MAX, &taken, &t, &mut rng);
             assert!(matches!(f, Some(Rule::FactorsOf(n)) if n != aim), "{f:?}");
+            let taken = [Rule::Table(7)];
+            let r = fresh_rule(RuleKind::Tables, 13, u32::MAX, &taken, &t, &mut rng);
+            assert!(
+                matches!(r, Some(Rule::Table(n)) if n != 7 && (2..=12).contains(&n)),
+                "{r:?}"
+            );
+            let taken = [Rule::Table(6)];
+            let o = fresh_rule(RuleKind::Tables, 6, u32::MAX, &taken, &t, &mut rng);
+            assert_eq!(o, None, "level 6 has the 6 times table alone");
         }
+
         let mut rng = StdRng::seed_from_u64(0);
         assert_eq!(fresh_rule(RuleKind::Equals, 14, 9, &[], &t, &mut rng), None);
     }
