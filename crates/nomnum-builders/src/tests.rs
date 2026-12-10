@@ -796,8 +796,8 @@ fn right_answers_fit_the_message_line() {
 }
 
 /// A wrong eat's explanation shows each step of a two-operation cell,
-/// and each of those fits the Oops box's 52 columns of text on one line
-/// (a one-operation note on doubling may wrap, as it always did).
+/// and each of those fits the Oops box's 52 columns of text on one line, even badged as
+/// on a Mixed board (a one-operation note on doubling may wrap, as it always did).
 #[test]
 fn wrong_answers_show_their_steps_and_fit_the_box() {
     use Op::*;
@@ -837,12 +837,14 @@ fn wrong_answers_show_their_steps_and_fit_the_box() {
                 for _ in 0..12 {
                     let v = d.cell(false, &mut r);
                     let text = rule.explain(&v);
-                    let width = text.chars().count();
                     if let Value::Expr(x) = &v
                         && x.steps().len() > 2
                     {
                         steps += 1;
-                        assert!(width <= 52, "{width}: {text}");
+                        // On a Mixed board the text is badged: `=20 badge: `.
+                        let badged = format!("{} badge: {text}", rule.badge());
+                        let width = badged.chars().count();
+                        assert!(width <= 52, "{width}: {badged}");
                         widest = widest.max(width);
                         let worked = x.steps().iter().map(Expr::label).collect::<Vec<_>>();
                         assert!(text.starts_with(&worked.join(" = ")), "{text}");

@@ -115,6 +115,14 @@ mod tests {
         assert_eq!(row(&Overlay::Paused), said);
         for o in [
             Overlay::Explaining("Oops".into()),
+            Overlay::Gate(GateBoxView {
+                problem: "7×8".into(),
+                showing: 54,
+                index: 1,
+                count: 3,
+                progress: 0.25,
+                tries_left: 3,
+            }),
             Overlay::LevelIntro,
             Overlay::LevelClear,
             Overlay::Intermission,
