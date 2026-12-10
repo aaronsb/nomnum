@@ -10,6 +10,8 @@ Quick mental math, but it's an arcade game! Hunt down every multiple of 7, every
 
 To practise one operation at a time, pick Addition, Subtraction, Multiplication or Division: every number on the board is a sum (or a take-away, a times fact, a share), and you eat the ones that make the target. They start with small facts and the 2, 3, 4, 5 and 10 times tables, and work up to two-digit numbers and the 12 times table. In Multiplication and Division some numbers take a second step: `(2×3)+4` and `(3×4)−2` both make 10, so work out the brackets first, then add or take away. More of them turn up as the levels rise.
 
+To practise the order of operations, pick Order. Every number on the board mixes two or three signs, and you eat the ones that make the target when you work them in the right order: brackets first, then × and ÷, then + and −. On a board for 14, `2+3×4` is right (3×4 first, then add 2) and `(5+2)×2` is right too, but `(2+3)×4` is a trap: it only makes 14 if you skip the brackets. It starts with + and ×, brings in − and ÷ at level 5, and three signs at level 11. Eat a wrong one and the box walks you through the order: "Multiply first: 3×4 = 12, then 2+12 = 14, not 20."
+
 Every level brings something new: twisting maze walls, gates that open only when you solve their puzzle, power-ups hidden in secret pockets, and Snarks that learn to leap, chase and scramble the numbers. There's a ghostly Reviver that brings eaten numbers back, a bonus dash when you clear the board, and chiptune music that speeds up as the last answers run out. It's all drawn in chunky pixel art, right in your terminal.
 
 ## Install on Arch
@@ -64,7 +66,7 @@ On a PipeWire or PulseAudio desktop the sound works through their ALSA layer wit
 
 | Flag | Effect |
 |---|---|
-| `--mode <mode>` | Skip the menu and start this mode: `multiples`, `factors`, `primes`, `equals`, `mixed`, `addition`, `subtraction`, `multiplication` or `division` |
+| `--mode <mode>` | Skip the menu and start this mode: `multiples`, `factors`, `primes`, `equals`, `mixed`, `addition`, `subtraction`, `multiplication`, `division` or `order` |
 | `--level <n>` | Start at level n |
 | `--seed <n>` | The same boards every time |
 | `--mute` | No sound at all |
