@@ -166,7 +166,7 @@ fn a_cleared_table_leads_to_the_next() {
         if g.level() == 2 {
             break;
         }
-        g.handle(Action::Continue);
+        g.carry_on();
         g.tick(FRAME);
     }
     assert_eq!(g.level(), 2);
