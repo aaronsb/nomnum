@@ -262,7 +262,7 @@ pub(crate) enum Slip {
     OperandOff,
     /// Another operator: `4+6` for 24.
     SwapOp,
-    /// Right only with a carry or borrow slip: `19+5` for 34.
+    /// Right only with a carry or borrow slip, a ten out: `39+5` for 34.
     Carry,
     /// Doubling where the label halves or squares: `½ of 12` for 24.
     DoubleHalf,
@@ -375,14 +375,24 @@ fn slip_once<R: Rng + ?Sized>(
             })
         }
         Slip::Carry => {
-            let mut near = [t - 10, t + 10];
+            // Only one direction is a slip: a sum worth a ten over, whose
+            // carry was dropped (`37+5` is 42, read as 32), or a difference
+            // worth a ten under, whose borrow was not made (`30-19` is 11,
+            // read as 21). A sum a ten under is just a number ten away.
+            let mut near = [(t - 10, Op::Sub), (t + 10, Op::Add)];
             near.shuffle(rng);
-            near.into_iter().filter(|n| *n >= 1).find_map(|n| {
-                (0..4).find_map(|_| {
-                    let (e, _) = build(b, n, tier, tuning, rng)?;
-                    if carries(&e) { found(e) } else { None }
+            near.into_iter()
+                .filter(|(n, _)| *n >= 1)
+                .find_map(|(n, op)| {
+                    (0..4).find_map(|_| {
+                        let (e, _) = build(b, n, tier, tuning, rng)?;
+                        if matches!(&e, Expr::Bin(o, _, _) if *o == op) && carries(&e) {
+                            found(e)
+                        } else {
+                            None
+                        }
+                    })
                 })
-            })
         }
         Slip::DoubleHalf => {
             if b != Builder::SquaresHalves {

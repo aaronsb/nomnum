@@ -1765,7 +1765,9 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 11] = [
 /// other modes' rules, boards and random streams as they were.
 /// When an Order board stopped showing one wrong label more than twice,
 /// all eleven held: no wrong label of the Order game's boards came up a
-/// third time. The tenth, an Addition
+/// third time. When the Equals carry slip went one way only (a sum ten over, a
+/// difference ten under), the Mixed and Equals digests moved, since both deal
+/// Equals boards; the other nine and every board-blind digest held. The tenth, an Addition
 /// game from level 3, was added with the operation modes; the other nine
 /// kept their digests, since the operation modes leave the other modes'
 /// rules, boards and random streams as they were. The tenth was recorded
@@ -1827,8 +1829,8 @@ const DIGEST_GAMES: [(Mode, u32, u64, usize, Script, Challenge); 11] = [
 /// they were recorded when the problem builders took over board
 /// generation.
 const DIGESTS: [u64; 11] = [
-    0xe738_4683_d0fb_c532,
-    0x6d7d_7ec0_5dfe_7603,
+    0xb991_54b3_924c_2357,
+    0x312a_661b_f58c_c781,
     0x3be2_a05f_0e16_f2c7,
     0x8cc2_91a4_f9d3_b843,
     0x2ce3_43cb_11b6_af1f,
