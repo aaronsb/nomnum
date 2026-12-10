@@ -280,10 +280,16 @@ pub enum Builder {
     DivideTable,
     /// Division: a two-digit answer, `84÷4`.
     DivideBig,
+    /// Multiplication: a table fact, then a little added or taken away,
+    /// `(2×3)+4`, `(3×4)−2`.
+    TimesAdjust,
+    /// Division: a table fact turned round, then a little added or taken
+    /// away, `(30÷5)+4`, `(12÷3)−2`.
+    DivideAdjust,
 }
 
 impl Builder {
-    pub const ALL: [Builder; 30] = [
+    pub const ALL: [Builder; 32] = [
         Builder::MakeTen,
         Builder::NearDoubles,
         Builder::SubtractTo,
@@ -314,6 +320,8 @@ impl Builder {
         Builder::TimesBig,
         Builder::DivideTable,
         Builder::DivideBig,
+        Builder::TimesAdjust,
+        Builder::DivideAdjust,
     ];
 
     /// The name recipes use.
@@ -349,6 +357,8 @@ impl Builder {
             Builder::TimesBig => "times_big",
             Builder::DivideTable => "divide_table",
             Builder::DivideBig => "divide_big",
+            Builder::TimesAdjust => "times_adjust",
+            Builder::DivideAdjust => "divide_adjust",
         }
     }
 

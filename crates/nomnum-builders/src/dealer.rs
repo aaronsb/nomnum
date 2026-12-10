@@ -20,12 +20,26 @@ const FRESH_TRIES: usize = 8;
 /// Bare-number right answers come from a deck: every distinct one is
 /// dealt before any repeats, so a Factors board shows 2, 3, 4, 6, 8, 9,
 /// 12 and 18 for 36, not 2, 3, 2, 6, 3. Labels already on the board are
-/// avoided where there is a choice.
+/// avoided where there is a choice, except a plain × or ÷ fact once the
+/// board shows `operations.variety` different right answers (and then no
+/// label more than `ceil(right cells ÷ variety)` times): some level-1
+/// targets have a single plain fact (4, 9, 25 each) and none has more
+/// than three, so avoiding every repeat would fill the rest of the board
+/// with two-step cells (`(2×3)+4`), which are meant to be the lighter
+/// part of it. Until the board shows that many, a repeat is the last
+/// resort: the dealer looks through every right answer the recipe's
+/// builders can write for a label not yet shown.
 pub struct Dealer<'a> {
     ask: Ask<'a>,
     builders: Vec<(Builder, u32)>,
     deck: Option<Deck>,
     used: HashSet<String>,
+    /// The different right answers on the board.
+    right: HashSet<String>,
+    /// How often each right label is on the board.
+    right_counts: HashMap<String, usize>,
+    /// How many right cells the board has, once known (`plan`).
+    right_cells: Option<usize>,
 }
 
 /// Bare-number right answers and how often each has been dealt.
@@ -105,7 +119,23 @@ impl<'a> Dealer<'a> {
             builders,
             deck,
             used: HashSet::new(),
+            right: HashSet::new(),
+            right_counts: HashMap::new(),
+            right_cells: None,
         }
+    }
+
+    /// Tells the dealer how many right cells the board will have, so it
+    /// can cap how often one label repeats.
+    pub fn plan(&mut self, right_cells: usize) {
+        self.right_cells = Some(right_cells);
+    }
+
+    /// The most times one right label may be on the board, if the board's
+    /// right cells are known: `ceil(right cells ÷ variety)`.
+    fn cap(&self) -> Option<usize> {
+        let variety = (self.ask.tuning.operations.variety as usize).max(1);
+        self.right_cells.map(|n| n.div_ceil(variety).max(1))
     }
 
     /// How many different right answers it can deal, for a bare-number
@@ -133,7 +163,57 @@ impl<'a> Dealer<'a> {
         if let (Some(deck), Value::Num(x)) = (self.deck.as_mut(), v) {
             *deck.dealt.entry(*x).or_insert(0) += 1;
         }
+        if self.ask.rule.fits(v) {
+            self.right.insert(v.label());
+            *self.right_counts.entry(v.label()).or_insert(0) += 1;
+        }
         self.used.insert(v.label());
+    }
+
+    /// Whether `v`, already on the board, may be dealt again: a plain
+    /// right × or ÷ fact (`2×5`, not `(2×3)+4`) once the board shows
+    /// `operations.variety` different right answers, and not yet as often
+    /// as the cap allows.
+    fn may_repeat(&self, v: &Value) -> bool {
+        let Rule::Using(op @ (Op::Mul | Op::Div), _) = *self.ask.rule else {
+            return false;
+        };
+        let Value::Expr(e) = v else {
+            return false;
+        };
+        let enough = self.right.len() >= self.ask.tuning.operations.variety as usize;
+        let room = self.cap().is_none_or(|cap| self.count(&v.label()) < cap);
+        enough && room && self.ask.rule.fits(v) && ops::adjusted(e, op).is_none()
+    }
+
+    fn count(&self, label: &str) -> usize {
+        self.right_counts.get(label).copied().unwrap_or(0)
+    }
+
+    /// A right answer for a × or ÷ board that is not on it yet,
+    /// from any of the recipe's builders tried in weighted order (every
+    /// answer a builder can write, so a target with few is not missed by
+    /// chance); failing that, one under the cap. `None` if there is none.
+    fn another_right<R: Rng + ?Sized>(&self, rng: &mut R) -> Option<Value> {
+        let Rule::Using(op @ (Op::Mul | Op::Div), t) = *self.ask.rule else {
+            return None;
+        };
+        let ctx = ops::Ctx::new(op, self.ask.level, self.ask.tuning);
+        let order = weighted_order(&self.builders, rng);
+        let all: Vec<Vec<Expr>> = order
+            .iter()
+            .map(|b| ops::right_candidates(*b, t, &ctx))
+            .collect();
+        let pick = |ok: &dyn Fn(&Expr) -> bool, rng: &mut R| {
+            all.iter().find_map(|list| {
+                let fit: Vec<&Expr> = list.iter().filter(|e| ok(e)).collect();
+                fit.choose(rng).map(|e| Value::Expr((*e).clone()))
+            })
+        };
+        pick(&|e| !self.used.contains(&e.label()), rng).or_else(|| {
+            let cap = self.cap()?;
+            pick(&|e| self.count(&e.label()) < cap, rng)
+        })
     }
 
     /// The next cell: a right answer if `correct`, else a tempting wrong
@@ -147,10 +227,13 @@ impl<'a> Dealer<'a> {
         let v = dealt.unwrap_or_else(|| {
             let mut v = self.build(correct, rng);
             for _ in 1..FRESH_TRIES {
-                if !self.used.contains(&v.label()) {
+                if !self.used.contains(&v.label()) || self.may_repeat(&v) {
                     break;
                 }
                 v = self.build(correct, rng);
+            }
+            if correct && self.used.contains(&v.label()) && !self.may_repeat(&v) {
+                v = self.another_right(rng).unwrap_or(v);
             }
             v
         });

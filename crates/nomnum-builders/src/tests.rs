@@ -62,6 +62,7 @@ fn steps(e: &Expr, out: &mut Vec<(i128, bool)>) -> i128 {
             out.push((a / 2, a % 2 == 0));
             a / 2
         }
+        Expr::Group(a) => steps(a, out),
     };
     out.push((v, true));
     v
@@ -106,6 +107,61 @@ fn labels_use_the_game_glyphs_and_minimal_brackets() {
         assert_eq!(e.label(), label);
         assert_eq!(e.eval(), Some(value), "{label}");
     }
+}
+
+/// Brackets a builder keeps (`Expr::group`) show even where precedence
+/// does not need them, and change nothing else: `(2×3)+4` is worth what
+/// `2×3+4` is, which Equals still writes without them.
+#[test]
+fn kept_brackets_always_show() {
+    use Op::*;
+    let n = Expr::num;
+    let cases = [
+        (
+            Expr::bin(Add, Expr::group(Expr::pair(2, Mul, 3)), n(4)),
+            "(2×3)+4",
+            10,
+        ),
+        (
+            Expr::bin(Sub, Expr::group(Expr::pair(3, Mul, 4)), n(2)),
+            "(3×4)−2",
+            10,
+        ),
+        (
+            Expr::bin(Add, Expr::group(Expr::pair(30, Div, 5)), n(4)),
+            "(30÷5)+4",
+            10,
+        ),
+        (
+            Expr::bin(Sub, Expr::group(Expr::pair(12, Div, 3)), n(2)),
+            "(12÷3)−2",
+            2,
+        ),
+        (
+            Expr::bin(Sub, n(9), Expr::group(Expr::pair(4, Add, 2))),
+            "9−(4+2)",
+            3,
+        ),
+        (Expr::group(Expr::pair(2, Mul, 3)), "(2×3)", 6),
+    ];
+    for (e, label, value) in cases {
+        assert_eq!(e.label(), label);
+        assert_eq!(e.width(), label.chars().count());
+        assert_eq!(e.eval(), Some(value), "{label}");
+        assert!(e.tidy(), "{label}");
+        check_label(&e);
+    }
+    let bare = Expr::bin(Add, Expr::pair(2, Mul, 3), n(4));
+    assert_eq!(bare.label(), "2×3+4");
+    // A negative or inexact step inside the brackets is still refused.
+    assert_eq!(
+        Expr::bin(Add, Expr::group(Expr::pair(2, Sub, 3)), n(4)).eval(),
+        None
+    );
+    assert_eq!(
+        Expr::bin(Add, Expr::group(Expr::pair(7, Div, 2)), n(4)).eval(),
+        None
+    );
 }
 
 #[test]

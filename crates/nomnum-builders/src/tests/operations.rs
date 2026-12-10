@@ -1,7 +1,8 @@
 //! The operation modes (Addition, Subtraction, Multiplication,
-//! Division): every cell uses its one operation, right cells are worth
-//! the target and wrong ones are not but land near it, labels fit, every
-//! step is whole, and the numbers grow with the level as the recipes say.
+//! Division): every cell uses its one operation (a two-step × or ÷ cell
+//! adds or takes away once after it), right cells are worth the target
+//! and wrong ones are not but land near it, labels fit, every step is
+//! whole, and the numbers grow with the level as the recipes say.
 
 use super::*;
 use crate::ops::{self, Slip};
@@ -16,6 +17,7 @@ fn board(op: Op, level: u32, seed: u64) -> (i64, Vec<(Expr, bool)>) {
     let t = operation_target(op, level, &T, &mut r);
     let rule = Rule::Using(op, t);
     let mut dealer = Dealer::new(&rule, level, &T, &mut r);
+    dealer.plan(12);
     let cells = (0..30)
         .map(|i| {
             let correct = i % 5 < 2;
@@ -28,7 +30,7 @@ fn board(op: Op, level: u32, seed: u64) -> (i64, Vec<(Expr, bool)>) {
     (t, cells)
 }
 
-/// The two numbers of a cell, `a ○ b`.
+/// The two numbers of a one-step cell, `a ○ b`.
 fn pair(e: &Expr) -> (i64, i64) {
     match e {
         Expr::Bin(_, a, b) => match (&**a, &**b) {
@@ -39,16 +41,37 @@ fn pair(e: &Expr) -> (i64, i64) {
     }
 }
 
+/// The two numbers of a cell's fact: `a ○ b`, or of a two-step cell
+/// `(a ○ b)±c` the two in brackets.
+fn fact(op: Op, e: &Expr) -> (i64, i64) {
+    match ops::adjusted(e, op) {
+        Some((a, b, _, _)) => (a, b),
+        None => pair(e),
+    }
+}
+
 /// The signs a label holds, read from its text alone.
 fn signs(label: &str) -> String {
     label.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
 
+/// Whether a label shows the mode's shape, read from its text alone: the
+/// one sign between two numbers (`4×6`), or a two-step cell, the fact in
+/// brackets and then one + or − (`(2×3)+4`, `(30÷5)−2`).
+fn shows_shape(label: &str, op: Op) -> bool {
+    let s = signs(label);
+    s == op.symbol().to_string()
+        || [format!("({})+", op.symbol()), format!("({})−", op.symbol())]
+            .iter()
+            .any(|two| s == *two && label.starts_with('('))
+}
+
 /// Every cell of every operation board, levels 1 to 20, uses its one
-/// operation once between two numbers; right cells are worth the target,
-/// wrong ones something else from a third of it to about twice it; and
-/// every label fits a cell and steps through whole numbers, never below
-/// zero.
+/// operation once between two numbers, or for × and ÷ a two-step cell,
+/// its fact in brackets with one + or − after; right cells are worth the
+/// target, wrong ones something else from a third of it to about twice
+/// it; and every label fits a cell and steps through whole numbers, never
+/// below zero.
 #[test]
 fn every_cell_uses_its_one_operation() {
     for op in OPS {
@@ -59,7 +82,10 @@ fn every_cell_uses_its_one_operation() {
                 let rule = Rule::Using(op, t);
                 for (e, correct) in cells {
                     let label = e.label();
-                    assert_eq!(signs(&label), op.symbol().to_string(), "{label}");
+                    assert!(shows_shape(&label, op), "{op:?}: {label}");
+                    if matches!(op, Op::Add | Op::Sub) {
+                        assert_eq!(signs(&label), op.symbol().to_string(), "{label}");
+                    }
                     check_label(&e);
                     let v = e.eval().unwrap();
                     assert_eq!(rule.fits(&Value::Expr(e.clone())), correct, "{label}");
@@ -167,9 +193,10 @@ fn subtraction_grows_by_level() {
 
 /// Whether one side of `a×b` is in `tables` and the other at most
 /// `most`, or the divisor of `a÷b` is in `tables` (a wrong division fact
-/// such as `50÷2` for 10 may answer past the tables).
+/// such as `50÷2` for 10 may answer past the tables); for a two-step
+/// cell, its fact in brackets.
 fn table_fact(op: Op, e: &Expr, tables: &[i64], most: i64) -> bool {
-    let (a, b) = pair(e);
+    let (a, b) = fact(op, e);
     match op {
         Op::Mul => (tables.contains(&a) && b <= most) || (tables.contains(&b) && a <= most),
         _ => tables.contains(&b),
@@ -180,7 +207,8 @@ fn table_fact(op: Op, e: &Expr, tables: &[i64], most: i64) -> bool {
 /// ×4 ×5 ×10 on levels 1 and 2, then ×6 ×9 and ×11 join, then every table
 /// to ×11, then ×12 and a two-digit number times, or answer over, a
 /// one-digit one. Every cell, right or wrong, keeps to the level's
-/// tables: a × times 10 at most, a ÷ by one of them.
+/// tables, a two-step cell's fact too: a × times 10 at most, a ÷ by one
+/// of them.
 #[test]
 fn times_and_division_grow_by_their_tables() {
     for (op, most) in [(Op::Mul, 10), (Op::Div, 10)] {
@@ -206,7 +234,7 @@ fn times_and_division_grow_by_their_tables() {
         let big = late
             .iter()
             .filter(|(_, e, c)| {
-                let (a, b) = pair(e);
+                let (a, b) = fact(op, e);
                 *c && match op {
                     Op::Mul => a.max(b) >= 13 && a.min(b) <= 9,
                     _ => a / b >= 13 && b <= 9,
@@ -249,7 +277,10 @@ fn small_table_product(t: i64) -> bool {
 /// composite numbers: asking for variety once piled 91% of the first
 /// stage onto 20, 30 and 40, and left the ×6 to ×9 tables 1% of the
 /// fifth stage (their weights ask for a quarter) and ×11 none of the
-/// eighth.
+/// eighth. With the two-step cells nearly every first draw has five
+/// right answers and stands; the first stage's 50 to 100 (×10 by 5 to
+/// 10, at most four right answers with 9 the most a two-step cell adds)
+/// are the ones it redraws.
 #[test]
 fn multiplication_targets_follow_the_tables() {
     let first = target_counts(Op::Mul, 1, 2000);
@@ -263,9 +294,8 @@ fn multiplication_targets_follow_the_tables() {
         assert!(new >= 0.1, "×6 to ×11 are {new:.2} of level {level}");
     }
     // Level 8 turns to the two-digit products, ×12 and ×11 among them,
-    // the odd multiples of 11 too (33, 55, 77, 99: few right answers
-    // each, so they come up only when a board's eight draws find no
-    // varied target).
+    // the odd multiples of 11 too (33, 55, 77, 99), which were rare when
+    // they had two to four right answers and now have two-step cells.
     let eighth = target_counts(Op::Mul, 8, 20_000);
     let odd_elevens: Vec<_> = eighth
         .keys()
@@ -285,7 +315,7 @@ fn division_uses_every_table_of_the_level() {
         let mut seen = Counts::new();
         for (_, e, correct) in cells_at(Op::Div, level) {
             if correct {
-                *seen.entry(pair(&e).1).or_default() += 1;
+                *seen.entry(fact(Op::Div, &e).1).or_default() += 1;
             }
         }
         seen
@@ -303,13 +333,13 @@ fn division_uses_every_table_of_the_level() {
     let late = cells_at(Op::Div, 8);
     for d in [11, 12] {
         assert!(
-            late.iter().any(|(_, e, c)| *c && pair(e).1 == d),
+            late.iter().any(|(_, e, c)| *c && fact(Op::Div, e).1 == d),
             "no right ÷{d} at level 8"
         );
     }
     assert!(
         late.iter().any(|(_, e, c)| {
-            let (a, d) = pair(e);
+            let (a, d) = fact(Op::Div, e);
             *c && d == 11 && (a / d) % 2 == 1
         }),
         "no right ÷11 over an odd answer at level 8"
@@ -356,45 +386,324 @@ fn right_labels(cells: &[(Expr, bool)]) -> usize {
         .len()
 }
 
-/// A + − or ÷ board shows at least five different right answers at every
-/// level, not one sum over and over: the target is drawn for variety. A ×
-/// board does too from level 8, but for the odd multiples of ×11 (33, 55,
-/// 77, 99, two to four right answers each and rare); before that a target
-/// has at most four (a table fact has two ways round, and no product has
-/// more than two factor pairs of a table and a number to 10), so the
-/// least a × board shows there is two, never the one label of `2×2` or
-/// `7×7`.
+/// The labels of the right cells of a 30-cell board for `t`, `right` of
+/// them right and spread through it, dealt as the game does.
+fn right_cells_for(op: Op, level: u32, t: i64, right: usize, seed: u64) -> Vec<String> {
+    let mut r = rng(seed);
+    let rule = Rule::Using(op, t);
+    let mut dealer = Dealer::new(&rule, level, &T, &mut r);
+    dealer.plan(right);
+    let mut labels = Vec::new();
+    for i in 0..30 {
+        let correct = (i * right) / 30 != ((i + 1) * right) / 30;
+        let v = dealer.cell(correct, &mut r);
+        if correct {
+            labels.push(v.label());
+        }
+    }
+    assert_eq!(labels.len(), right);
+    labels
+}
+
+/// How often the most repeated label shows, and how many labels differ.
+fn spread(labels: &[String]) -> (usize, usize) {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for l in labels {
+        *counts.entry(l).or_insert(0) += 1;
+    }
+    (counts.values().copied().max().unwrap_or(0), counts.len())
+}
+
+/// Every target a × or ÷ mode could draw at `level` that has five
+/// different right answers or more, the ones a board can be dealt for.
+fn drawn_targets(op: Op, level: u32) -> Vec<i64> {
+    let ctx = ops::Ctx::new(op, level, &T);
+    let stage = ctx.stage.unwrap();
+    let mut out: Vec<i64> = if op == Op::Mul {
+        stage
+            .tables
+            .iter()
+            .filter(|(_, w)| *w > 0)
+            .flat_map(|(n, _)| (2..=i64::from(stage.times_max)).map(move |m| i64::from(*n) * m))
+            .collect()
+    } else {
+        let a = stage.answers.unwrap();
+        (i64::from(a.min)..=i64::from(a.max)).collect()
+    };
+    out.sort();
+    out.dedup();
+    out.retain(|t| ops::variety(*t, &ctx).is_some_and(|n| n >= 5));
+    out
+}
+
+/// Every board shows at least five different right answers at every
+/// level, not one sum or one fact over and over: the target is drawn for
+/// variety. A × board for 10 once showed only `2×5` and `5×2`; the
+/// two-step cells (`(2×3)+4`, `(3×3)+1`) give every × and ÷ target five
+/// or more, the small ones of the first stage too. The targets once
+/// short (6 at levels 1 to 3 and 99 at levels 3 and 4, where a build
+/// picked "plus" or "minus" and then one candidate) are dealt on their
+/// own, over many seeds, and so is every target a level draws.
 #[test]
 fn boards_show_different_right_answers() {
-    let mut late = (0, 0);
     for op in OPS {
         for level in 1..=20 {
-            for seed in 0..20 {
+            for seed in 0..60 {
                 let (t, cells) = board(op, level, seed);
                 // The target's right answers, and what the board shows of them.
                 let ways = ops::variety(t, &ops::Ctx::new(op, level, &T)).unwrap_or(0);
                 let n = right_labels(&cells);
-                if op != Op::Mul {
-                    assert!(ways >= 5, "{op:?} level {level}, {t}: {ways} ways");
-                    assert!(n >= 5, "{op:?} level {level}, {t}: only {n}");
-                    continue;
-                }
-                assert!(ways >= 2 && n >= 2, "{op:?} level {level}, {t}: {n}");
-                if level < 8 {
-                    assert!(ways <= 4 && n <= 4, "{op:?} level {level}, {t}: {n}");
-                } else {
-                    late.0 += 1;
-                    late.1 += usize::from(n >= 5 && ways >= 5);
+                assert!(ways >= 5, "{op:?} level {level}, {t}: {ways} ways");
+                assert!(n >= 5, "{op:?} level {level}, {t}: only {n}");
+            }
+        }
+    }
+    for (op, t) in [(Op::Mul, 6), (Op::Mul, 99), (Op::Div, 6)] {
+        for level in 1..=4 {
+            if !drawn_targets(op, level).contains(&t) {
+                continue;
+            }
+            for seed in 0..1500 {
+                for right in [7, 12] {
+                    let (_, n) = spread(&right_cells_for(op, level, t, right, seed));
+                    assert!(n >= 5, "{op:?} level {level}, {t}, seed {seed}: only {n}");
                 }
             }
         }
     }
-    assert!(
-        late.1 * 100 >= late.0 * 95,
-        "{} of {} boards",
-        late.1,
-        late.0
-    );
+    for op in [Op::Mul, Op::Div] {
+        for level in [1, 2, 3, 4, 5, 8, 12, 20] {
+            for t in drawn_targets(op, level) {
+                for seed in 0..40 {
+                    for right in [7, 12] {
+                        let (_, n) = spread(&right_cells_for(op, level, t, right, seed));
+                        assert!(n >= 5, "{op:?} level {level}, {t}, seed {seed}: only {n}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A target is never one with fewer than five different right answers,
+/// however the redraw falls (50 and the 6 to 10 times 10 on
+/// Multiplication's first stage have at most four, and 60 only two).
+#[test]
+fn drawn_targets_have_five_right_answers() {
+    for op in [Op::Mul, Op::Div] {
+        for level in 1..=20 {
+            let ctx = ops::Ctx::new(op, level, &T);
+            for seed in 0..500 {
+                let t = operation_target(op, level, &T, &mut rng(seed));
+                let ways = ops::variety(t, &ctx).unwrap_or(0);
+                assert!(
+                    ways >= 5,
+                    "{op:?} level {level}, seed {seed}: {t} has {ways}"
+                );
+            }
+        }
+    }
+}
+
+/// No label shows more than `ceil(right cells ÷ 5)` times on a board: the
+/// 25 board at level 1, which has `5×5` for its one plain fact, shows it
+/// at most twice of 7 right cells, three times of 12, whatever the seed.
+#[test]
+fn one_right_label_repeats_at_most_the_cap() {
+    for seed in 0..3000 {
+        for right in [7, 12] {
+            let labels = right_cells_for(Op::Mul, 1, 25, right, seed);
+            let cap = right.div_ceil(5);
+            let fives = labels.iter().filter(|l| *l == "5×5").count();
+            assert!(fives <= cap, "seed {seed}: {fives} of 5×5: {labels:?}");
+            let (most, _) = spread(&labels);
+            assert!(most <= cap, "seed {seed}: {most} of a label: {labels:?}");
+        }
+    }
+    for op in [Op::Mul, Op::Div] {
+        for level in [1, 3, 5, 8] {
+            for t in drawn_targets(op, level) {
+                for seed in 0..20 {
+                    let labels = right_cells_for(op, level, t, 7, seed);
+                    let (most, _) = spread(&labels);
+                    assert!(most <= 2, "{op:?} {level} {t} seed {seed}: {labels:?}");
+                }
+            }
+        }
+    }
+}
+
+/// MULTIPLY TO MAKE 10 on level 1, the board that showed `2×5` and `5×2`
+/// over and over: now both facts and at least three two-step cells,
+/// such as `(2×3)+4`, `(3×3)+1` and `(4×3)−2`, on every board.
+#[test]
+fn make_ten_by_multiplying_is_varied() {
+    let rule = Rule::Using(Op::Mul, 10);
+    for seed in 0..200 {
+        let mut r = rng(seed);
+        let mut dealer = Dealer::new(&rule, 1, &T, &mut r);
+        let right: HashSet<String> = (0..12).map(|_| dealer.cell(true, &mut r).label()).collect();
+        assert!(right.len() >= 5, "seed {seed}: {right:?}");
+        let two_step = right.iter().filter(|l| l.starts_with('(')).count();
+        assert!(two_step >= 3, "seed {seed}: {right:?}");
+    }
+    // Every right answer level 1 can write for 10.
+    let ctx = ops::Ctx::new(Op::Mul, 1, &T);
+    let all: HashSet<String> = (0..400)
+        .filter_map(|seed| ops::build(Builder::TimesAdjust, 10, &ctx, &mut rng(seed)))
+        .map(|(e, _)| e.label())
+        .collect();
+    for label in ["(2×3)+4", "(3×3)+1", "(4×3)−2", "(2×4)+2", "(3×4)−2"] {
+        assert!(all.contains(label), "{label}: {all:?}");
+    }
+}
+
+/// Every two-step cell either builder writes, for every target its
+/// stages draw at levels 1 to 20, right or wrong: its label is the fact
+/// in brackets, then one + or −, then a number (`(2×3)+4`), with the
+/// game's glyphs; it is worth what the label says, step by step, never
+/// below zero; the fact is one of the level's table facts; it adds or
+/// takes away 1 to the stage's `adjust_max`; and it fits a cell.
+#[test]
+fn two_step_cells_evaluate_as_labelled() {
+    for (b, op) in [
+        (Builder::TimesAdjust, Op::Mul),
+        (Builder::DivideAdjust, Op::Div),
+    ] {
+        for level in 1..=20 {
+            let ctx = ops::Ctx::new(op, level, &T);
+            let stage = ctx.stage.unwrap();
+            let tables: Vec<i64> = stage.tables.iter().map(|(n, _)| i64::from(*n)).collect();
+            let most = i64::from(stage.times_max);
+            let mut made = 0;
+            for t in 2..=150 {
+                for seed in 0..6 {
+                    let mut r = rng(seed * 1000 + t as u64);
+                    let right = ops::build(b, t, &ctx, &mut r).map(|(e, _)| e);
+                    let wrong = ops::distractor(b, t, &ctx, &mut r);
+                    for (e, correct) in [(right, true), (wrong, false)] {
+                        let Some(e) = e else { continue };
+                        made += 1;
+                        let label = e.label();
+                        check_label(&e);
+                        let (x, y, sign, c) = ops::adjusted(&e, op).expect(&label);
+                        let want = format!("({x}{}{y}){}{c}", op.symbol(), sign.symbol());
+                        assert_eq!(label, want);
+                        assert!(
+                            label.chars().all(|ch| ch.is_ascii_digit()
+                                || "()+−".contains(ch)
+                                || ch == op.symbol()),
+                            "{label}"
+                        );
+                        let f = Expr::pair(x, op, y).eval().expect(&label);
+                        let v = if sign == Op::Add { f + c } else { f - c };
+                        assert_eq!(e.eval(), Some(v), "{label}");
+                        assert!(v >= 0, "{label}");
+                        assert!(table_fact(op, &e, &tables, most), "level {level}: {label}");
+                        if op == Op::Div {
+                            assert!((2..=most).contains(&f), "level {level}: {label}");
+                        }
+                        assert!(
+                            (1..=i64::from(stage.adjust_max)).contains(&c),
+                            "level {level}: {label}"
+                        );
+                        assert_eq!(v == t, correct, "{label} for {t}");
+                    }
+                }
+            }
+            assert!(made > 100, "{b:?} level {level}: {made}");
+        }
+    }
+}
+
+/// A two-step cell's wrong answers keep its shape with one slip, each
+/// the kind it says: what it adds or takes away off by one, the opposite
+/// sign, or the fact one step along a table (one factor one up or down,
+/// a dividend a divisor out). Each lands near the target and is never
+/// worth it; all three turn up for × and ÷.
+#[test]
+fn two_step_slips_are_the_stated_ones() {
+    let mut seen = HashSet::new();
+    for (b, op) in [
+        (Builder::TimesAdjust, Op::Mul),
+        (Builder::DivideAdjust, Op::Div),
+    ] {
+        for level in [1, 3, 5, 8, 12] {
+            let ctx = ops::Ctx::new(op, level, &T);
+            for seed in 0..300 {
+                let t = operation_target(op, level, &T, &mut rng(seed));
+                let Some((e, slip)) = ops::distractor_with_slip(b, t, &ctx, &mut rng(seed)) else {
+                    continue;
+                };
+                let label = e.label();
+                let (x, y, sign, c) = ops::adjusted(&e, op).expect(&label);
+                let v = e.eval().unwrap();
+                assert_ne!(v, t, "{label}");
+                assert!(
+                    ((t / 3).max(2)..=2 * t + 5).contains(&v),
+                    "{label} = {v} for {t}"
+                );
+                // The right cell it slipped from, worth `t`.
+                let is_right = |x: i64, y: i64, sign: Op, c: i64| {
+                    c >= 1 && ops::adjust(x, op, y, sign, c).eval() == Some(t)
+                };
+                let flip = if sign == Op::Add { Op::Sub } else { Op::Add };
+                let from = match slip {
+                    Slip::Adjust => is_right(x, y, sign, c - 1) || is_right(x, y, sign, c + 1),
+                    Slip::Sign => is_right(x, y, flip, c),
+                    Slip::Step if op == Op::Div => {
+                        is_right(x - y, y, sign, c) || is_right(x + y, y, sign, c)
+                    }
+                    Slip::Step => [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                        .into_iter()
+                        .any(|(x, y)| x >= 2 && y >= 2 && is_right(x, y, sign, c)),
+                    other => panic!("{label}: a one-step slip {other:?}"),
+                };
+                assert!(from, "{slip:?}: {label} for {t}");
+                seen.insert((op, slip));
+            }
+        }
+    }
+    for op in [Op::Mul, Op::Div] {
+        for slip in [Slip::Adjust, Slip::Sign, Slip::Step] {
+            assert!(seen.contains(&(op, slip)), "{op:?} {slip:?}: {seen:?}");
+        }
+    }
+}
+
+/// The share of a level's right cells that are two-step.
+fn two_step_share(op: Op, level: u32) -> f64 {
+    let cells = cells_at(op, level);
+    let right: Vec<_> = cells.iter().filter(|(_, _, c)| *c).collect();
+    let two = right
+        .iter()
+        .filter(|(_, e, _)| ops::adjusted(e, op).is_some())
+        .count();
+    two as f64 / right.len() as f64
+}
+
+/// The two-step cells grow with the level, as their recipe weights do:
+/// fewer on level 1, where the plain facts are the core, than on level
+/// 3, and fewer there than from level 5 on, where they are about a third
+/// of the right cells or more (a board's plain facts run out before its
+/// twelve right cells do, and the dealer looks for a label not yet on the
+/// board, so the share runs above the weight). They never take over: at
+/// every level most right cells are plain facts.
+#[test]
+fn two_step_cells_grow_by_level() {
+    for op in [Op::Mul, Op::Div] {
+        let shares: Vec<f64> = [1, 3, 5, 8, 12].map(|l| two_step_share(op, l)).to_vec();
+        println!("{op:?} two-step shares at 1, 3, 5, 8, 12: {shares:.2?}");
+        assert!(shares[0] < shares[2], "{op:?}: {shares:?}");
+        assert!(shares[1] < shares[2] + 0.05, "{op:?}: {shares:?}");
+        assert!(shares[0] > 0.0, "{op:?}: none on level 1");
+        for s in &shares[2..] {
+            assert!(*s >= 0.25, "{op:?}: {shares:?}");
+        }
+        for s in &shares {
+            assert!(*s < 0.6, "{op:?}: {shares:?}");
+        }
+    }
 }
 
 /// The average target over many draws at `level`.
@@ -502,7 +811,10 @@ fn each_slip_keeps_its_operation() {
             let ctx = ops::Ctx::new(op, level, &T);
             for seed in 0..60 {
                 let t = operation_target(op, level, &T, &mut rng(seed));
-                for b in Builder::ALL.into_iter().filter(|b| b.op() == Some(op)) {
+                let one_step = Builder::ALL
+                    .into_iter()
+                    .filter(|b| b.op() == Some(op) && !ops::two_step(*b));
+                for b in one_step {
                     let Some((e, slip)) = ops::distractor_with_slip(b, t, &ctx, &mut rng(seed))
                     else {
                         continue;
@@ -533,6 +845,7 @@ fn each_slip_keeps_its_operation() {
                             assert!((2..=12).contains(&(x / t)), "{e} for {t}");
                             assert_ne!(y, x / t, "{e} for {t}");
                         }
+                        other => panic!("{e}: a two-step slip {other:?}"),
                     }
                     seen.insert((op, slip));
                 }
@@ -584,4 +897,30 @@ fn rule_titles_and_explanations() {
     let a = ask(&Rule::Using(Op::Add, 12), 1, 1);
     assert_eq!(Builder::TimesTable.correct(&a, &mut rng(1)), None);
     assert_eq!(Builder::SubFacts.distractor(&a, &mut rng(1)), None);
+}
+
+/// The worst case over many seeds: `cargo test stress_right_labels --
+/// --ignored --nocapture` prints, for each level, the fewest different
+/// right labels and the most repeats of one label seen on a board.
+#[test]
+#[ignore]
+fn stress_right_labels() {
+    for op in [Op::Mul, Op::Div] {
+        for level in 1..=20 {
+            let (mut fewest, mut most) = (usize::MAX, 0);
+            for seed in 0..2000 {
+                for right in [7, 12] {
+                    let mut r = rng(seed);
+                    let t = operation_target(op, level, &T, &mut r);
+                    let labels = right_cells_for(op, level, t, right, seed);
+                    let (m, n) = spread(&labels);
+                    fewest = fewest.min(n);
+                    most = most.max(m);
+                    assert!(n >= 5, "{op:?} {level} {t} seed {seed}: {labels:?}");
+                    assert!(m <= right.div_ceil(5), "{op:?} {level} {t} seed {seed}");
+                }
+            }
+            println!("{op:?} level {level}: fewest labels {fewest}, most repeats {most}");
+        }
+    }
 }

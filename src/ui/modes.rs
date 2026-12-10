@@ -19,8 +19,8 @@ pub fn description(mode: Mode) -> &'static str {
         Mode::Mixed => "Every number wears its own rule as a badge",
         Mode::Addition => "Only +: add to make the target",
         Mode::Subtraction => "Only −: take away to make the target",
-        Mode::Multiplication => "Only ×: multiply to make the target",
-        Mode::Division => "Only ÷: divide to make the target",
+        Mode::Multiplication => "Multiply to make the target, some then + or −",
+        Mode::Division => "Divide to make the target, some then + or −",
     }
 }
 
@@ -34,8 +34,8 @@ pub fn example(mode: Mode) -> &'static str {
         Mode::Mixed => "×7 14 is right, ÷36 14 is wrong, P 13 is right",
         Mode::Addition => "ADD TO MAKE 12: 7+5, 9+3, 4+8",
         Mode::Subtraction => "TAKE AWAY TO MAKE 7: 15−8, 12−5, 10−3",
-        Mode::Multiplication => "MULTIPLY TO MAKE 24: 3×8, 4×6, 2×12",
-        Mode::Division => "DIVIDE TO MAKE 6: 30÷5, 42÷7, 12÷2",
+        Mode::Multiplication => "MULTIPLY TO MAKE 24: 3×8, 4×6, (5×5)−1",
+        Mode::Division => "DIVIDE TO MAKE 6: 30÷5, 42÷7, (8÷2)+2",
     }
 }
 
