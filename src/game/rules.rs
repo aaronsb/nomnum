@@ -1,6 +1,6 @@
-//! Rules: choosing a level's rules, and the texts for wrong eats and
-//! Snark catches. What fits a rule, why a value misses it and how cells
-//! are built live in the `nomnum-builders` crate.
+//! Rules: choosing a level's rules, and the texts for right and wrong
+//! eats and Snark catches. What fits a rule, why a value fits it or
+//! misses it and how cells are built live in the `nomnum-builders` crate.
 
 use nomnum_builders::{Op, Value, equals_target, operation_target, pick_weighted};
 use nomnum_tuning::{RuleKind, Tuning};
@@ -142,6 +142,21 @@ pub(crate) fn wrong_text(rule: &Rule, value: &Value, badged: bool) -> String {
     } else {
         why
     }
+}
+
+/// What the message line says after a right eat of `value`, which fits
+/// `rule`: [`Rule::why_right`]'s forms, longest first, for the line to
+/// pick the longest that fits. A badged cell names its badge first, as
+/// [`wrong_text`] does, and its last form, the shortest, goes without.
+pub(crate) fn right_text(rule: &Rule, value: &Value, badged: bool) -> Vec<String> {
+    let why = rule.why_right(value);
+    if !badged {
+        return why;
+    }
+    let badge = rule.badge();
+    let mut forms: Vec<String> = why.iter().map(|w| format!("{badge} badge: {w}")).collect();
+    forms.extend(why.last().cloned());
+    forms
 }
 
 /// What the box says after a Snark of `kind` catches the Nommer: its

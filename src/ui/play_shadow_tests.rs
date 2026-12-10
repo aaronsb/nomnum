@@ -19,6 +19,7 @@ fn info() -> PlayInfo {
         remaining: 6,
         sound_note: None,
         effects: Default::default(),
+        explainer: None,
         dash_left: None,
         marks: Default::default(),
     }

@@ -1,4 +1,4 @@
-          Level 3   Score 1250   Multiples                       ♥ ♥ ♥
+          Level 3   Score 1250   6 left   Multiples              ♥ ♥ ♥
                                 ×7 MULTIPLES OF 7
           ┌board─────────────────────────────────────────────────────┐
           │                                                          │
@@ -20,5 +20,5 @@
           │                                                          │
           │                                                          │
           └──────────────────────────────────────────────────────────┘
-                                  6 left to eat
+
                          Enter take it  ·  Esc back off

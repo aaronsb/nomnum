@@ -18,7 +18,7 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use super::bigtext::big_lines;
 use super::{UiStyle, centered, centered_lines, clear, hint_line, legend, popup, shadow};
-use crate::game::{Effects, Game, GateBoxView, MarkBonus, Mode, Phase, Rule};
+use crate::game::{Effects, Explainer, Game, GateBoxView, MarkBonus, Mode, Phase, Rule};
 use crate::gfx::border::{self, BorderWidget, RING_COLS, RING_ROWS};
 use crate::gfx::scheme;
 use crate::gfx::{BoardLayout, BoardWidget, Logo, Palette, ROWS_ABOVE, ROWS_BELOW};
@@ -34,6 +34,7 @@ pub struct PlayInfo {
     /// The rules on the board, which the rule line lists with their
     /// badges: one, or on a Mixed board each kind its cells wear.
     pub rules: Vec<Rule>,
+    /// The right answers still on the board, which the status line counts.
     pub remaining: usize,
     /// What the status line says about sound, e.g. "music off". `None`
     /// when everything is on.
@@ -41,6 +42,9 @@ pub struct PlayInfo {
     /// Freeze, Peek and Shield, which the message line shows while they
     /// last.
     pub effects: Effects,
+    /// Why the last right answer was right, which the message line says
+    /// while it lasts.
+    pub explainer: Option<Explainer>,
     /// Seconds left in the bonus dash, which the rule line counts down.
     pub dash_left: Option<f32>,
     /// The marks bonus: the status line shows the multiplier and the
@@ -60,6 +64,7 @@ impl PlayInfo {
             remaining: game.remaining(),
             sound_note,
             effects: game.effects(),
+            explainer: game.explainer().cloned(),
             dash_left: game.dash_left(),
             marks: game.mark_bonus(),
         }
@@ -238,7 +243,7 @@ pub fn render_parts(
     if let (Some(outer), Some(frame)) = (rects.frame, frame) {
         frame.render(outer, buf);
     }
-    render_status(rects.status, buf, info, st);
+    status::render_status(rects.status, buf, info, st);
     // In the bonus dash the board is cleared, so the rule line counts the
     // dash down instead.
     let rule_line = match info.dash_left {
@@ -260,7 +265,18 @@ pub fn render_parts(
         .map(|r| Rect::new(area.x, r.y, area.width, r.height));
     shadow::cast_shadow_except(buf, rects.board, &text_rows);
     board.render(rects.board, buf);
-    render_message(rects.message, buf, info, notice, st);
+    // The reason holds while playing or paused, and hides under any box.
+    let hidden;
+    let message_info = if matches!(overlay, Overlay::None | Overlay::Paused) {
+        info
+    } else {
+        hidden = PlayInfo {
+            explainer: None,
+            ..info.clone()
+        };
+        &hidden
+    };
+    message::render_message(rects.message, buf, message_info, notice, st);
     let hints = footer(info, overlay, st);
     // The hints are wider than the board, so they use the full width.
     let hints_area = Rect {
@@ -297,66 +313,6 @@ fn footer<'a>(info: &PlayInfo, overlay: &Overlay, st: &UiStyle) -> Line<'a> {
         ],
         st,
     )
-}
-
-fn render_status(area: Rect, buf: &mut Buffer, info: &PlayInfo, st: &UiStyle) {
-    let mut left = vec![
-        Span::styled("Level ", st.dim),
-        Span::styled(info.level.to_string(), st.title),
-        Span::styled("   Score ", st.dim),
-        Span::styled(info.score.to_string(), st.title),
-    ];
-    let bonus = marks::bonus_spans(&info.marks, st);
-    let mut mode = Some(Span::styled(format!("   {}", info.mode.name()), st.dim));
-    let mut note = info
-        .sound_note
-        .map(|note| Span::styled(format!("{note}   "), st.dim));
-    let hearts = Span::styled(
-        "♥ ".repeat(info.lives as usize).trim_end().to_string(),
-        st.heart,
-    );
-
-    // The line may not have room for all of it: the mode's name gives way
-    // first, since the rule line under it names the rule, and then the
-    // sound note. Level, score, the marks bonus and hearts always stay.
-    let spans = |opt: &Option<Span>| opt.as_ref().map_or(0, Span::width);
-    let fixed: usize =
-        left.iter().chain(&bonus).map(Span::width).sum::<usize>() + hearts.width() + 2;
-    let room = usize::from(area.width);
-    if fixed + spans(&mode) + spans(&note) > room {
-        mode = None;
-    }
-    if fixed + spans(&note) > room {
-        note = None;
-    }
-    left.extend(bonus);
-    left.extend(mode);
-    Paragraph::new(Line::from(left)).render(area, buf);
-    let right: Vec<Span> = note.into_iter().chain([hearts]).collect();
-    Paragraph::new(Line::from(right).right_aligned()).render(area, buf);
-}
-
-fn render_message(
-    area: Rect,
-    buf: &mut Buffer,
-    info: &PlayInfo,
-    notice: Option<&str>,
-    st: &UiStyle,
-) {
-    let line = match notice {
-        Some(text) => Line::styled(text.to_string(), st.accent),
-        None => {
-            let mut spans = vec![match (info.dash_left, info.remaining) {
-                (Some(_), _) => Span::styled("The walls are down!", st.good),
-                (None, 0) => Span::styled("All done!", st.good),
-                (None, 1) => Span::styled("1 more to eat!", st.good),
-                (None, n) => Span::styled(format!("{n} left to eat"), st.text),
-            }];
-            spans.extend(gate::effect_spans(&info.effects, st));
-            Line::from(spans)
-        }
-    };
-    centered_lines(area, buf, vec![line.centered()]);
 }
 
 /// Cheerful lines for the intermission, picked by level.
@@ -520,6 +476,7 @@ pub(super) mod tests {
             remaining: 6,
             sound_note: None,
             effects: Effects::default(),
+            explainer: None,
             dash_left: None,
             marks: MarkBonus::default(),
         }
@@ -725,7 +682,7 @@ pub(super) mod tests {
         assert!(text.contains("Score 1250"), "{text}");
         assert!(text.contains("♥ ♥ ♥"), "{text}");
         assert!(text.contains("MULTIPLES OF 7"), "{text}");
-        assert!(text.contains("6 left to eat"), "{text}");
+        assert!(text.contains("Score 1250   6 left   Multiples"), "{text}");
         assert!(!text.contains("sound off"));
         assert_snapshot("play", &text);
     }
@@ -739,7 +696,6 @@ pub(super) mod tests {
         let text = frame(80, 24, &i, &Overlay::None, Some("The window got bigger."));
         assert!(text.contains("sound off"), "{text}");
         assert!(text.contains("The window got bigger."), "{text}");
-        assert!(!text.contains("left to eat"));
     }
 
     #[test]
@@ -969,7 +925,7 @@ pub(super) mod tests {
             render_parts(area, buf, &parts, board, Some(frame), Block::new())
         });
         assert!(text.contains("Level 3"), "{text}");
-        assert!(text.contains("6 left to eat"), "{text}");
+        assert!(text.contains("Score 1250   6 left   Multiples"), "{text}");
         assert_snapshot("play_bordered", &text);
     }
 }
@@ -979,6 +935,12 @@ mod gate;
 
 #[path = "play_marks.rs"]
 mod marks;
+
+#[path = "play_message.rs"]
+mod message;
+
+#[path = "play_status.rs"]
+mod status;
 
 #[cfg(test)]
 #[path = "play_shadow_tests.rs"]

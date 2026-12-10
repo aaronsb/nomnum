@@ -112,6 +112,43 @@ impl Expr {
         }
     }
 
+    /// How a person works it out: the expression, then each line after
+    /// working every innermost part at once (a sign between two numbers,
+    /// a square or a half of a number), down to the number it is worth:
+    /// `3×(17−4)`, `3×13`, `39`. Empty if it has no value.
+    pub fn steps(&self) -> Vec<Expr> {
+        /// Works every part whose operands are all numbers; `None` if one
+        /// has no value.
+        fn work(e: &Expr) -> Option<Expr> {
+            let num = |e: &Expr| matches!(e, Expr::Num(_));
+            Some(match e {
+                Expr::Num(n) => Expr::Num(*n),
+                Expr::Bin(_, a, b) if num(a) && num(b) => Expr::Num(e.eval()?),
+                Expr::Square(a) | Expr::Half(a) if num(a) => Expr::Num(e.eval()?),
+                Expr::Bin(op, a, b) => Expr::bin(*op, work(a)?, work(b)?),
+                Expr::Square(a) => Expr::square(work(a)?),
+                Expr::Half(a) => Expr::half(work(a)?),
+                // Brackets drop once what they hold is a number; a group
+                // around a number never reduces, so it must not recurse.
+                Expr::Group(a) => match work(a)? {
+                    n @ Expr::Num(_) => n,
+                    inner => Expr::group(inner),
+                },
+            })
+        }
+        if self.eval().is_none() {
+            return Vec::new();
+        }
+        let mut out = vec![self.clone()];
+        while let Some(last) = out.last().filter(|e| !matches!(e, Expr::Num(_))) {
+            match work(last) {
+                Some(next) => out.push(next),
+                None => return Vec::new(),
+            }
+        }
+        out
+    }
+
     /// The text a cell shows, e.g. `(2+4)×4`, `5²−1` or `½ of 48`.
     pub fn label(&self) -> String {
         self.to_string()

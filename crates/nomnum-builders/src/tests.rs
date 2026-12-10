@@ -357,7 +357,7 @@ fn equals_explanations_cover_every_form() {
     assert_eq!(say(12, Expr::pair(8, Add, 5)), "8+5 = 13, not 12.");
     assert_eq!(
         say(20, Expr::bin(Mul, Expr::pair(2, Add, 4), n(4))),
-        "(2+4)×4 = 24, not 20."
+        "(2+4)×4 = 6×4 = 24, not 20."
     );
     assert_eq!(say(25, Expr::half(n(48))), "½ of 48 = 24, not 25.");
     assert_eq!(
@@ -641,6 +641,220 @@ fn bare_explanations_keep_their_style() {
         "8 is not a factor of 36: 36 ÷ 8 = 4 remainder 4."
     );
     assert_eq!(Rule::Primes.explain(&n(91)), "91 is not prime: 91 = 7×13.");
+}
+
+/// A right answer says why it is right, long form first, then a short
+/// one; a value that does not fit has nothing to say.
+#[test]
+fn right_answers_say_why() {
+    use Op::*;
+    let n = Value::Num;
+    let say = |rule: Rule, v: Value| rule.why_right(&v);
+    assert_eq!(
+        say(Rule::MultiplesOf(3), n(24)),
+        ["24 = 3×8, a multiple of 3", "24 = 3×8"]
+    );
+    assert_eq!(
+        say(Rule::FactorsOf(36), n(9)),
+        ["9 is a factor of 36: 36÷9 = 4", "36÷9 = 4"]
+    );
+    assert_eq!(
+        say(Rule::FactorsOf(36), n(1)),
+        ["1 is a factor of 36: 36÷1 = 36", "36÷1 = 36"]
+    );
+    assert_eq!(
+        say(Rule::Primes, n(13)),
+        ["13 is prime: only 1 and 13 divide it", "13 is prime"]
+    );
+    assert_eq!(
+        say(Rule::Primes, n(2)),
+        ["2 is prime: only 1 and 2 divide it", "2 is prime"]
+    );
+    let e = |x: Expr| Value::Expr(x);
+    // One operation is one step: a single form.
+    assert_eq!(
+        say(Rule::Using(Add, 12), e(Expr::pair(7, Add, 5))),
+        ["7+5 = 12"]
+    );
+    // Two operations show the step between.
+    let two = Expr::bin(Mul, Expr::num(3), Expr::pair(17, Sub, 4));
+    assert_eq!(
+        say(Rule::Equals(39), e(two.clone())),
+        ["3×(17−4) = 3×13 = 39", "3×(17−4) = 39"]
+    );
+    // The shape the operation modes' two-step cells take: Expr::group
+    // keeps the brackets round the fact.
+    let plus = Expr::bin(Add, Expr::group(Expr::pair(4, Mul, 5)), Expr::num(3));
+    assert_eq!(
+        say(Rule::Using(Mul, 23), e(plus)),
+        ["(4×5)+3 = 20+3 = 23", "(4×5)+3 = 23"]
+    );
+    let plus = Expr::bin(Add, Expr::group(Expr::pair(2, Mul, 3)), Expr::num(4));
+    assert_eq!(
+        say(Rule::Using(Mul, 10), e(plus)),
+        ["(2×3)+4 = 6+4 = 10", "(2×3)+4 = 10"]
+    );
+    // Parts side by side are worked together.
+    let both = Expr::bin(Mul, Expr::pair(2, Add, 4), Expr::pair(3, Add, 1));
+    assert_eq!(
+        say(Rule::Equals(24), e(both)),
+        ["(2+4)×(3+1) = 6×4 = 24", "(2+4)×(3+1) = 24"]
+    );
+    let sq = Expr::bin(Sub, Expr::square(Expr::num(5)), Expr::num(1));
+    assert_eq!(
+        say(Rule::Equals(24), e(sq)),
+        ["5²−1 = 25−1 = 24", "5²−1 = 24"]
+    );
+    assert_eq!(
+        say(Rule::Equals(24), e(Expr::half(Expr::num(48)))),
+        ["½ of 48 = 24"]
+    );
+    let half = Expr::half(Expr::pair(20, Add, 8));
+    assert_eq!(
+        say(Rule::Equals(14), e(half)),
+        ["½ of (20+8) = ½ of 28 = 14", "½ of (20+8) = 14"]
+    );
+    // Wrong answers get nothing.
+    assert!(say(Rule::MultiplesOf(3), n(25)).is_empty());
+    assert!(say(Rule::Primes, n(1)).is_empty());
+    assert!(say(Rule::Equals(40), e(two)).is_empty());
+}
+
+/// `steps` ends on a number for expressions with brackets kept round a
+/// part (a group round a number never reduces, so it must not loop).
+#[test]
+fn steps_end_with_groups() {
+    use Op::*;
+    let show = |e: &Expr| e.steps().iter().map(Expr::label).collect::<Vec<_>>();
+    let e = Expr::bin(Add, Expr::group(Expr::pair(2, Mul, 3)), Expr::num(4));
+    assert_eq!(show(&e), ["(2×3)+4", "6+4", "10"]);
+    let g = Expr::group(Expr::pair(2, Mul, 3));
+    assert_eq!(show(&g), ["(2×3)", "6"]);
+    let nested = Expr::bin(
+        Sub,
+        Expr::group(Expr::group(Expr::pair(2, Add, 3))),
+        Expr::num(1),
+    );
+    assert_eq!(show(&nested), ["((2+3))−1", "5−1", "4"]);
+}
+
+/// Every right answer the builders make, of every kind, at every level,
+/// explains itself in a line that fits the message line under a 6×5
+/// board (60 columns) after its ✓, long form and all; and every form
+/// after the first is shorter than the one before.
+#[test]
+fn right_answers_fit_the_message_line() {
+    let kinds = [
+        nomnum_tuning::RuleKind::Multiples,
+        nomnum_tuning::RuleKind::Factors,
+        nomnum_tuning::RuleKind::Primes,
+        nomnum_tuning::RuleKind::Equals,
+        nomnum_tuning::RuleKind::Addition,
+        nomnum_tuning::RuleKind::Subtraction,
+        nomnum_tuning::RuleKind::Multiplication,
+        nomnum_tuning::RuleKind::Division,
+    ];
+    let mut widest = (0, String::new());
+    for level in 1..=20 {
+        for seed in 0..12u64 {
+            for kind in kinds {
+                let mut r = rng(seed * 31 + u64::from(level));
+                let rule = match kind {
+                    nomnum_tuning::RuleKind::Multiples => {
+                        Rule::MultiplesOf(T.multiples_range(level).1)
+                    }
+                    nomnum_tuning::RuleKind::Factors => Rule::FactorsOf(T.factors.target_high_max),
+                    nomnum_tuning::RuleKind::Primes => Rule::Primes,
+                    nomnum_tuning::RuleKind::Equals => {
+                        Rule::Equals(equals_target(level, &T, &mut r))
+                    }
+                    other => {
+                        let op = kind_op(other).unwrap();
+                        Rule::Using(op, operation_target(op, level, &T, &mut r))
+                    }
+                };
+                let mut d = Dealer::new(&rule, level, &T, &mut r);
+                for _ in 0..12 {
+                    let v = d.cell(true, &mut r);
+                    let forms = rule.why_right(&v);
+                    assert!(!forms.is_empty(), "{rule:?} {v:?}");
+                    let w = |s: &String| s.chars().count();
+                    for pair in forms.windows(2) {
+                        assert!(w(&pair[1]) < w(&pair[0]), "{forms:?}");
+                    }
+                    let long = 2 + w(&forms[0]);
+                    assert!(long <= 60, "{long}: {forms:?}");
+                    if long > widest.0 {
+                        widest = (long, forms[0].clone());
+                    }
+                }
+            }
+        }
+    }
+    // The widest kinds turn up: a three-digit prime, a factor of 100.
+    assert!(widest.0 >= 30, "{widest:?}");
+}
+
+/// A wrong eat's explanation shows each step of a two-operation cell,
+/// and each of those fits the Oops box's 52 columns of text on one line, even badged as
+/// on a Mixed board (a one-operation note on doubling may wrap, as it always did).
+#[test]
+fn wrong_answers_show_their_steps_and_fit_the_box() {
+    use Op::*;
+    let why = |t, e| Rule::Using(Mul, t).explain(&Value::Expr(e));
+    let e = Expr::bin(Add, Expr::group(Expr::pair(2, Mul, 4)), Expr::num(4));
+    assert_eq!(why(10, e), "(2×4)+4 = 8+4 = 12, not 10.");
+    let e = Expr::bin(Sub, Expr::group(Expr::pair(30, Div, 5)), Expr::num(2));
+    assert_eq!(
+        Rule::Using(Div, 7).explain(&Value::Expr(e)),
+        "(30÷5)−2 = 6−2 = 4, not 7."
+    );
+    // One operation keeps its one-line text.
+    assert_eq!(why(24, Expr::pair(4, Mul, 7)), "4×7 = 28, not 24.");
+
+    let kinds = [
+        nomnum_tuning::RuleKind::Equals,
+        nomnum_tuning::RuleKind::Addition,
+        nomnum_tuning::RuleKind::Subtraction,
+        nomnum_tuning::RuleKind::Multiplication,
+        nomnum_tuning::RuleKind::Division,
+    ];
+    let (mut steps, mut widest) = (0, 0);
+    for level in 1..=20 {
+        for seed in 0..12u64 {
+            for kind in kinds {
+                let mut r = rng(seed * 17 + u64::from(level));
+                let rule = match kind {
+                    nomnum_tuning::RuleKind::Equals => {
+                        Rule::Equals(equals_target(level, &T, &mut r))
+                    }
+                    other => {
+                        let op = kind_op(other).unwrap();
+                        Rule::Using(op, operation_target(op, level, &T, &mut r))
+                    }
+                };
+                let mut d = Dealer::new(&rule, level, &T, &mut r);
+                for _ in 0..12 {
+                    let v = d.cell(false, &mut r);
+                    let text = rule.explain(&v);
+                    if let Value::Expr(x) = &v
+                        && x.steps().len() > 2
+                    {
+                        steps += 1;
+                        // On a Mixed board the text is badged: `=20 badge: `.
+                        let badged = format!("{} badge: {text}", rule.badge());
+                        let width = badged.chars().count();
+                        assert!(width <= 52, "{width}: {badged}");
+                        widest = widest.max(width);
+                        let worked = x.steps().iter().map(Expr::label).collect::<Vec<_>>();
+                        assert!(text.starts_with(&worked.join(" = ")), "{text}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(steps > 100, "two-operation wrong cells turn up: {steps}");
+    assert!(widest >= 25, "{widest}");
 }
 
 /// Deals `count` right answers for a board of `rule` at `level`.
