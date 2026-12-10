@@ -83,27 +83,28 @@ pub(crate) fn serves(b: Builder) -> bool {
     )
 }
 
-/// Why `x` is not in the `n` times table, in a sentence. A number past
-/// the table says where the table stops ("78 is 6×13, past the 6 times
-/// table's 6×12 = 72."); one from a table next door names it ("56 is
-/// 7×8, not in the 6 times table."); any other names the product it
-/// misses ("43 is not 6×anything: 6×7 = 42."), both when it sits half
-/// way.
+/// Why `x` is not in the `n` times table, in a sentence, the first that
+/// applies of: a multiple of n past ×12 says where the table stops ("78
+/// is 6×13, past the 6 times table's 6×12 = 72."); a product of another
+/// table names it ("56 is 7×8, not in the 6 times table.", and past the
+/// end "77 is 7×11"); any other number past the end says so ("73 is not
+/// in the 6 times table: 6×12 = 72 is the last."); and a number within
+/// the table's range names the product it misses ("43 is not 6×anything:
+/// 6×7 = 42."), both when it sits half way. The 1 times table, whose
+/// products are 1 to 12, says "is the last" for every number past 12.
 pub(crate) fn explain(n: u32, x: u32) -> String {
     let last = n * MAX_TABLE;
-    if x > last {
-        return if n > 1 && x.is_multiple_of(n) {
-            format!(
-                "{x} is {n}×{}, past the {n} times table's {n}×{MAX_TABLE} = {last}.",
-                x / n
-            )
-        } else {
-            format!("{x} is not in the {n} times table: {n}×{MAX_TABLE} = {last} is the last.")
-        };
+    if x > last && n > 1 && x.is_multiple_of(n) {
+        return format!(
+            "{x} is {n}×{}, past the {n} times table's {n}×{MAX_TABLE} = {last}.",
+            x / n
+        );
     }
-    let neighbour = neighbours(n).find(|&m| contains(m, x) && x / m >= 2);
-    if let Some(m) = neighbour {
-        return format!("{x} is {m}×{}, not in the {n} times table.", x / m);
+    if let Some((m, k)) = (n > 1).then(|| product(n, x)).flatten() {
+        return format!("{x} is {m}×{k}, not in the {n} times table.");
+    }
+    if x > last {
+        return format!("{x} is not in the {n} times table: {n}×{MAX_TABLE} = {last} is the last.");
     }
     let fact = |k: u32| format!("{n}×{k} = {}", n * k);
     let below = x / n;
@@ -117,6 +118,27 @@ pub(crate) fn explain(n: u32, x: u32) -> String {
         }
     };
     format!("{x} is not {n}×anything: {near}.")
+}
+
+/// `x` as a product of another table, m×k with both from 2 to 12: a
+/// table next door first (56 = 7×8 for the 6s), else, past the `n`
+/// times table's end only, the table nearest n (100 = 10×10 for the 7s).
+/// Within the table's range a number of a far table (32 = 4×8 for the
+/// 6s) is left to the product of n it misses, which teaches the table.
+fn product(n: u32, x: u32) -> Option<(u32, u32)> {
+    let fits = |m: u32| contains(m, x) && x / m >= 2;
+    neighbours(n)
+        .find(|&m| fits(m))
+        .or_else(|| {
+            (x > n * MAX_TABLE)
+                .then(|| {
+                    (2..=MAX_TABLE)
+                        .filter(|&m| m != n && fits(m))
+                        .min_by_key(|m| m.abs_diff(n))
+                })
+                .flatten()
+        })
+        .map(|m| (m, x / m))
 }
 
 /// Why `x`, in the `n` times table, fits: the fact, "42 = 6×7", after a

@@ -202,6 +202,14 @@ fn a_wrong_number_says_where_it_comes_from() {
         why(1, 20),
         "20 is not in the 1 times table: 1×12 = 12 is the last."
     );
+    // Past the end, a product of another table is named before the end
+    // is: 77 = 7×11 on the 6s, 121 = 11×11 on the 10s, 100 = 10×10 on
+    // the 7s; within the range a far table's product is left to the
+    // product of n it misses, which teaches the table.
+    assert_eq!(why(6, 77), "77 is 7×11, not in the 6 times table.");
+    assert_eq!(why(10, 121), "121 is 11×11, not in the 10 times table.");
+    assert_eq!(why(7, 100), "100 is 10×10, not in the 7 times table.");
+    assert_eq!(why(6, 32), "32 is not 6×anything: 6×5 = 30.");
     // Every wrong number a board can show has a sentence of its own,
     // which fits two lines of the Oops box's 52 columns.
     for n in TABLES {
