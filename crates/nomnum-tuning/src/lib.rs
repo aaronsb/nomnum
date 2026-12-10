@@ -39,8 +39,8 @@ pub use mixed::{MAX_BADGE, MIXED_KINDS, Mixed, MixedStage, RuleKind};
 
 pub use recipes::{
     ADDITION_BUILDERS, DIVISION_BUILDERS, EQUALS_BUILDERS, FACTORS_BUILDERS, MAX_ADJUST, MAX_TABLE,
-    MULTIPLES_BUILDERS, MULTIPLICATION_BUILDERS, PRIMES_BUILDERS, Recipes, SUBTRACTION_BUILDERS,
-    Stage,
+    MULTIPLES_BUILDERS, MULTIPLICATION_BUILDERS, ORDER_BUILDERS, ORDER_MIN_ANSWER, PRIMES_BUILDERS,
+    Recipes, SUBTRACTION_BUILDERS, Stage,
 };
 
 /// An inclusive range of values, drawn uniformly unless a field says
@@ -88,6 +88,7 @@ pub struct Tuning {
     pub mixed: Mixed,
     pub recipes: Recipes,
     pub operations: Operations,
+    pub order: Order,
     pub demo: Demo,
 }
 
@@ -403,6 +404,37 @@ impl Default for Operations {
             sign_slip: 2,
             step_slip: 3,
             variety: 5,
+        }
+    }
+}
+
+/// Order of operations: weights of the slips its wrong answers are built
+/// from. Most are a misreading worth the target: a cell read left to
+/// right, ignoring that × and ÷ come first (`2+3×4`, worth 14, read as
+/// 20), or read with its brackets left out (`(2+3)×4`, worth 20, read as
+/// 14). The rest are near misses, a cell of the same shape worth one or
+/// two off the target. A slip that can't apply to a builder passes to
+/// the others. The recipes are [`Recipes::order`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Order {
+    /// A cell without brackets worth the target only when read left to
+    /// right: `2+3×4` for 20.
+    pub left_to_right: u32,
+    /// A cell with brackets worth the target only when read without
+    /// them: `(2+3)×4` for 14.
+    pub no_brackets: u32,
+    /// A cell of the same shape worth one or two off the target:
+    /// `3+3×4` for 14.
+    pub near_miss: u32,
+}
+
+impl Default for Order {
+    fn default() -> Self {
+        Order {
+            left_to_right: 4,
+            no_brackets: 4,
+            near_miss: 1,
         }
     }
 }
@@ -746,6 +778,11 @@ impl Tuning {
             o.adjust_slip + o.sign_slip + o.step_slip > 0,
             "operations.adjust_slip, sign_slip and step_slip can't all be 0: \
              times-then-adjust cells need a wrong answer",
+        );
+        need(
+            &mut bad,
+            self.order.near_miss > 0,
+            "order.near_miss must be above 0: every Order builder can make one",
         );
 
         let k = &self.snarks;
@@ -1669,6 +1706,83 @@ mod tests {
             .builders
             .retain(|k, _| k == "add_facts");
         assert_eq!(t.validate(), Ok(()));
+    }
+
+    /// An Order recipe that can't draw a target or names another mode's
+    /// builder is caught and named, and so are slips with no near miss.
+    #[test]
+    fn broken_order_recipes_are_named() {
+        let fails = |edit: fn(&mut Tuning), what: &str| {
+            let mut t = Tuning::default();
+            edit(&mut t);
+            let errs = t.validate().expect_err(what);
+            assert!(errs.iter().any(|e| e.contains(what)), "{what}: {errs:?}");
+        };
+        fails(|t| t.recipes.order.clear(), "recipes.order is empty");
+        fails(
+            |t| t.recipes.order[1].answers = None,
+            "recipes.order from level 3: needs answers",
+        );
+        fails(
+            |t| t.recipes.order[0].answers = Some(Span::new(5, 20)),
+            "recipes.order from level 1: answers must run from 6 up",
+        );
+        fails(
+            |t| t.recipes.order[2].times_max = 13,
+            "recipes.order from level 5: times_max must be from 2 to 12",
+        );
+        fails(
+            |t| t.recipes.order[3].tier = 4,
+            "recipes.order from level 8: tier must be from 1 to 3",
+        );
+        fails(
+            |t| {
+                t.recipes.order[4]
+                    .builders
+                    .retain(|k, _| k == "three_steps")
+            },
+            "recipes.order from level 11: needs a builder besides three_steps",
+        );
+        fails(
+            |t| {
+                t.recipes.order[0]
+                    .builders
+                    .insert("times_table".to_string(), 1);
+            },
+            "unknown builder \"times_table\"",
+        );
+        fails(|t| t.recipes.order[2].from_level = 3, "rising levels");
+        fails(|t| t.order.near_miss = 0, "order.near_miss");
+        // The misreadings may go: near misses alone still make a board.
+        let mut t = Tuning::default();
+        t.order.left_to_right = 0;
+        t.order.no_brackets = 0;
+        assert_eq!(t.validate(), Ok(()));
+    }
+
+    /// Order ramps as the design says: + and × (tier 1) on levels 1 to
+    /// 4, − and ÷ (tier 2) from level 5, three signs (`three_steps`, tier
+    /// 3) from level 11; its targets and tables never shrink.
+    #[test]
+    fn order_recipes_ramp() {
+        let t = Tuning::default();
+        let at = |level| Recipes::stage(&t.recipes.order, level).unwrap();
+        for level in 1..20 {
+            let (a, b) = (at(level), at(level + 1));
+            let (sa, sb) = (a.answers.unwrap(), b.answers.unwrap());
+            assert!(sb.min >= sa.min && sb.max >= sa.max, "level {level}");
+            assert!(
+                b.times_max >= a.times_max && b.tier >= a.tier,
+                "level {level}"
+            );
+        }
+        let tiers: Vec<u8> = [1, 4, 5, 10, 11, 20].map(|l| at(l).tier).to_vec();
+        assert_eq!(tiers, [1, 1, 2, 2, 3, 3]);
+        for level in 1..=20 {
+            let three = at(level).builders.contains_key("three_steps");
+            assert_eq!(three, level >= 11, "level {level}");
+        }
+        assert!(at(20).answers.unwrap().max > at(1).answers.unwrap().max);
     }
 
     /// The operation modes grow by level: their answers and tables never

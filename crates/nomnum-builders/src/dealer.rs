@@ -8,7 +8,7 @@ use rand::seq::IndexedRandom;
 use rand::{Rng, RngExt};
 
 use crate::expr::{Expr, Op};
-use crate::{Ask, Builder, Rule, Value, numbers, ops, weighted_order};
+use crate::{Ask, Builder, Rule, Value, numbers, ops, order, weighted_order};
 
 /// Tries for a label not already on the board before one repeats.
 const FRESH_TRIES: usize = 8;
@@ -28,7 +28,10 @@ const FRESH_TRIES: usize = 8;
 /// with two-step cells (`(2×3)+4`), which are meant to be the lighter
 /// part of it. Until the board shows that many, a repeat is the last
 /// resort: the dealer looks through every right answer the recipe's
-/// builders can write for a label not yet shown.
+/// builders can write for a label not yet shown. An Order board does the
+/// same, and lets no label repeat while one not yet shown is left: its
+/// targets are drawn with five different right cells or more, so it
+/// always shows five, and no label more than the cap.
 pub struct Dealer<'a> {
     ask: Ask<'a>,
     builders: Vec<(Builder, u32)>,
@@ -96,7 +99,7 @@ impl<'a> Dealer<'a> {
             })
             .unwrap_or_default();
         let deck = match rule {
-            Rule::Equals(_) | Rule::Using(..) => None,
+            Rule::Equals(_) | Rule::Using(..) | Rule::Order(_) => None,
             _ => {
                 let mut answers = numbers::answers(&ask);
                 let mut once = None;
@@ -190,20 +193,26 @@ impl<'a> Dealer<'a> {
         self.right_counts.get(label).copied().unwrap_or(0)
     }
 
-    /// A right answer for a × or ÷ board that is not on it yet,
-    /// from any of the recipe's builders tried in weighted order (every
-    /// answer a builder can write, so a target with few is not missed by
-    /// chance); failing that, one under the cap. `None` if there is none.
+    /// A right answer for a × or ÷ board, or an Order board, that is not
+    /// on it yet, from any of the recipe's builders tried in weighted
+    /// order (every answer a builder can write, so a target with few is
+    /// not missed by chance); failing that, one under the cap. `None` if
+    /// there is none.
     fn another_right<R: Rng + ?Sized>(&self, rng: &mut R) -> Option<Value> {
-        let Rule::Using(op @ (Op::Mul | Op::Div), t) = *self.ask.rule else {
-            return None;
+        let (level, tuning) = (self.ask.level, self.ask.tuning);
+        let candidates: Box<dyn Fn(Builder) -> Vec<Expr>> = match *self.ask.rule {
+            Rule::Using(op @ (Op::Mul | Op::Div), t) => {
+                let ctx = ops::Ctx::new(op, level, tuning);
+                Box::new(move |b| ops::right_candidates(b, t, &ctx))
+            }
+            Rule::Order(t) => {
+                let ctx = order::Ctx::new(level, tuning);
+                Box::new(move |b| order::right_candidates(b, t, &ctx))
+            }
+            _ => return None,
         };
-        let ctx = ops::Ctx::new(op, self.ask.level, self.ask.tuning);
         let order = weighted_order(&self.builders, rng);
-        let all: Vec<Vec<Expr>> = order
-            .iter()
-            .map(|b| ops::right_candidates(*b, t, &ctx))
-            .collect();
+        let all: Vec<Vec<Expr>> = order.iter().map(|b| candidates(*b)).collect();
         let pick = |ok: &dyn Fn(&Expr) -> bool, rng: &mut R| {
             all.iter().find_map(|list| {
                 let fit: Vec<&Expr> = list.iter().filter(|e| ok(e)).collect();
@@ -270,6 +279,7 @@ impl<'a> Dealer<'a> {
             (Rule::Primes, true) => Value::Num(2),
             (Rule::Primes, false) => Value::Num(1),
             (Rule::Using(op, t), _) => Value::Expr(ops::fallback(op, t, correct)),
+            (Rule::Order(t), _) => Value::Expr(order::fallback(t, correct)),
         }
     }
 }

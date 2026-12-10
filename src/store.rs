@@ -607,9 +607,9 @@ mod tests {
         );
     }
 
-    /// Each operation mode keeps a table of its own, under its own name,
-    /// beside the others; a file from before them loads as it was, with
-    /// their tables empty.
+    /// Each operation mode, and Order, keeps a table of its own, under
+    /// its own name, beside the others; a file from before them loads as
+    /// it was, with their tables empty.
     #[test]
     fn operation_modes_keep_their_own_tables() {
         let mut scores = Scores::default();
@@ -617,15 +617,23 @@ mod tests {
         scores.insert(Mode::Subtraction, entry("Su", 30));
         scores.insert(Mode::Multiplication, entry("Mu", 20));
         scores.insert(Mode::Division, entry("Di", 10));
+        scores.insert(Mode::Order, entry("Or", 60));
         scores.insert(Mode::Equals, entry("Eq", 50));
         let text = scores.to_json();
-        for key in ["addition", "subtraction", "multiplication", "division"] {
+        for key in [
+            "addition",
+            "subtraction",
+            "multiplication",
+            "division",
+            "order",
+        ] {
             assert!(text.contains(&format!("\"{key}\"")), "{key}: {text}");
         }
         let back = Scores::parse(&text);
         assert_eq!(back, scores);
         assert_eq!(back.top(Mode::Multiplication)[0].name, "Mu");
         assert_eq!(back.top(Mode::Division)[0].name, "Di");
+        assert_eq!(back.top(Mode::Order)[0].name, "Or");
 
         let old = Scores::parse(
             r#"{"equals": [{"name":"Old","score":90,"level":3,"date":"2026-01-02"}],
@@ -638,6 +646,7 @@ mod tests {
             Mode::Subtraction,
             Mode::Multiplication,
             Mode::Division,
+            Mode::Order,
         ] {
             assert!(old.top(mode).is_empty(), "{mode:?}");
         }

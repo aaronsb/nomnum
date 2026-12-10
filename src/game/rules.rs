@@ -2,7 +2,7 @@
 //! eats and Snark catches. What fits a rule, why a value fits it or
 //! misses it and how cells are built live in the `nomnum-builders` crate.
 
-use nomnum_builders::{Op, Value, equals_target, operation_target, pick_weighted};
+use nomnum_builders::{Op, Value, equals_target, operation_target, order_target, pick_weighted};
 use nomnum_tuning::{RuleKind, Tuning};
 use rand::rngs::StdRng;
 use rand::{Rng, RngExt};
@@ -123,6 +123,7 @@ fn rule_up_to(kind: RuleKind, level: u32, max: u32, tuning: &Tuning, rng: &mut S
         RuleKind::Subtraction => operation(Op::Sub, level, tuning, rng),
         RuleKind::Multiplication => operation(Op::Mul, level, tuning, rng),
         RuleKind::Division => operation(Op::Div, level, tuning, rng),
+        RuleKind::Order => Rule::Order(order_target(level, tuning, rng)),
     }
 }
 

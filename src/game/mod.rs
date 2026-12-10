@@ -59,12 +59,15 @@ pub enum Mode {
     Subtraction,
     Multiplication,
     Division,
+    /// Order of operations: a target, and cells that mix operations,
+    /// `2+3×4` and `(5+2)×2` for MAKE 14.
+    Order,
 }
 
 impl Mode {
     /// Every mode, in menu order: the rule modes and Mixed, then the
-    /// operation modes.
-    pub const ALL: [Mode; 9] = [
+    /// operation modes, then Order.
+    pub const ALL: [Mode; 10] = [
         Mode::Multiples,
         Mode::Factors,
         Mode::Primes,
@@ -74,6 +77,7 @@ impl Mode {
         Mode::Subtraction,
         Mode::Multiplication,
         Mode::Division,
+        Mode::Order,
     ];
 
     /// Display name, e.g. "Multiples".
@@ -88,6 +92,7 @@ impl Mode {
             Mode::Subtraction => "Subtraction",
             Mode::Multiplication => "Multiplication",
             Mode::Division => "Division",
+            Mode::Order => "Order",
         }
     }
 
@@ -104,11 +109,12 @@ impl Mode {
             Mode::Subtraction => Some(RuleKind::Subtraction),
             Mode::Multiplication => Some(RuleKind::Multiplication),
             Mode::Division => Some(RuleKind::Division),
+            Mode::Order => Some(RuleKind::Order),
         }
     }
 
     /// Whether it is an operation mode, whose cells each use one
-    /// operation.
+    /// operation. Order, whose cells mix them, is not.
     pub fn is_operation(self) -> bool {
         self.kind().and_then(nomnum_builders::kind_op).is_some()
     }

@@ -2,7 +2,7 @@
                                    High scores
 
                  Multiples   Factors   Primes   Equals   Mixed
-               Addition   Subtraction   Multiplication   Division
+           Addition   Subtraction   Multiplication   Division   Order
 
                Name             Score  Level  Difficulty  Date
 
