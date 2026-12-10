@@ -120,7 +120,7 @@ fn each_cell_fits_its_own_badge() {
         explain(&mut g, 5).as_deref(),
         Some("=20 badge: 3×7 = 21, not 20.")
     );
-    assert_eq!(g.lives(), 0);
+    assert_eq!(g.lives(), 2);
 }
 
 /// A Mixed board shares its cells out between its kinds as evenly as they

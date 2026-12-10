@@ -126,8 +126,8 @@ pub struct Lives {
 impl Default for Lives {
     fn default() -> Self {
         Lives {
-            start: 3,
-            max: 6,
+            start: 5,
+            max: 8,
             points_per_extra: 1000,
         }
     }
@@ -1888,9 +1888,9 @@ mod tests {
 
     #[test]
     fn a_partial_file_fills_the_rest() {
-        let t: Tuning = toml::from_str("[lives]\nstart = 5\n[music]\n").unwrap();
-        assert_eq!(t.lives.start, 5);
-        assert_eq!(t.lives.max, 6);
+        let t: Tuning = toml::from_str("[lives]\nstart = 4\n[music]\n").unwrap();
+        assert_eq!(t.lives.start, 4);
+        assert_eq!(t.lives.max, 8);
         assert_eq!(t.music, Music::default());
         assert_eq!(t.snarks, Snarks::default());
         let back: Tuning = toml::from_str(&toml::to_string(&t).unwrap()).unwrap();

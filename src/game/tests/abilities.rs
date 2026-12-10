@@ -138,7 +138,7 @@ fn crouched_jumper(g: &mut Game) {
 }
 
 fn caught(g: &Game) -> bool {
-    g.lives() == 2 && matches!(g.phase(), Phase::Explaining(_)) && g.snarks().is_empty()
+    g.lives() == 4 && matches!(g.phase(), Phase::Explaining(_)) && g.snarks().is_empty()
 }
 
 /// A leap that lands on the Nommer is a catch.
@@ -166,7 +166,7 @@ fn a_leap_over_the_nommer_catches_it() {
     put_nommer(&mut g, at(2, 3));
     crouched_jumper(&mut g);
     run(&mut g, 0.55);
-    assert_eq!(g.lives(), 3);
+    assert_eq!(g.lives(), 5);
     assert_eq!(g.snarks()[0].motion.to, at(3, 2));
 }
 
@@ -179,7 +179,7 @@ fn a_nommer_stepping_into_a_leap_is_caught_in_either_order() {
     put_nommer(&mut g, at(2, 1));
     crouched_jumper(&mut g);
     g.handle(Action::Move(Dir::Down));
-    assert_eq!(g.lives(), 3, "the Snark is only crouching");
+    assert_eq!(g.lives(), 5, "the Snark is only crouching");
     run(&mut g, 0.55);
     assert!(caught(&g), "the leap passed over the Nommer");
 
@@ -188,7 +188,7 @@ fn a_nommer_stepping_into_a_leap_is_caught_in_either_order() {
     put_nommer(&mut g, at(2, 1));
     crouched_jumper(&mut g);
     run(&mut g, 0.55);
-    assert_eq!(g.lives(), 3);
+    assert_eq!(g.lives(), 5);
     assert_eq!(g.snarks()[0].motion.to, at(3, 2));
     g.handle(Action::Move(Dir::Down));
     assert!(caught(&g), "the Nommer walked into the leap");

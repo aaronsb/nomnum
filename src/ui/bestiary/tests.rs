@@ -191,7 +191,7 @@ fn the_notes_follow_the_tuning() {
         &t,
         "For 5 s, every right answer within 4 moves",
     );
-    says(PowerUp(crate::game::PowerUp::Heart), &t, "up to 6");
+    says(PowerUp(crate::game::PowerUp::Heart), &t, "up to 8");
     says(
         PowerUp(crate::game::PowerUp::Helper),
         &t,
