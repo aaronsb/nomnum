@@ -46,7 +46,6 @@ pub fn text_cells(rule: &Rule) -> Vec<(u16, u16, char)> {
     let (sign, number) = match rule {
         Rule::MultiplesOf(n) | Rule::Table(n) => ('×', n.to_string()),
         Rule::FactorsOf(t) => ('÷', t.to_string()),
-
         Rule::Equals(t) | Rule::Order(t) => ('=', t.to_string()),
         Rule::Using(op, t) => (op.symbol(), t.to_string()),
         Rule::Primes => return Vec::new(),

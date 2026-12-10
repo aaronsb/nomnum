@@ -338,7 +338,6 @@ mod tests {
             let o = fresh_rule(RuleKind::Tables, 6, u32::MAX, &taken, &t, &mut rng);
             assert_eq!(o, None, "level 6 has the 6 times table alone");
         }
-
         let mut rng = StdRng::seed_from_u64(0);
         assert_eq!(fresh_rule(RuleKind::Equals, 14, 9, &[], &t, &mut rng), None);
     }

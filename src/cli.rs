@@ -99,7 +99,6 @@ mod tests {
 
     /// The operation modes, Order and Tables take their own names on
     /// the command line.
-
     #[test]
     fn parses_the_operation_modes() {
         for (name, mode) in [
