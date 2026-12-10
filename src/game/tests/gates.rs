@@ -134,7 +134,7 @@ fn pick(g: &mut Game, right: bool) -> i64 {
         // first showed, so the press takes what is showing.
         let settled = inner.secs >= guard && b.progress * cycle >= grace;
         if settled && (b.showing == answer) == right {
-            g.handle(Action::Continue);
+            g.carry_on();
             return b.showing;
         }
         g.tick(FRAME);
@@ -368,15 +368,15 @@ fn box_wrong_then_right(g: &mut Game) -> (i64, i64) {
 fn a_press_just_after_the_bump_is_ignored() {
     let mut g = gate_game(1);
     let (wrong, _) = box_wrong_then_right(&mut g);
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Gate, "the box is still up");
     assert_eq!(g.gates[0].wrong, 0, "no try was spent");
     run(&mut g, T.gates.input_guard_secs * 0.8);
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Gate, "still inside the guard");
     assert_eq!(g.gates[0].wrong, 0);
     run(&mut g, T.gates.input_guard_secs * 0.4);
-    g.handle(Action::Continue);
+    g.carry_on();
     let Phase::Explaining(text) = g.phase() else {
         panic!("Enter after the guard takes the answer: {:?}", g.phase());
     };
@@ -396,7 +396,7 @@ fn a_press_just_after_a_change_takes_the_answer_before() {
     let (wrong, _) = box_wrong_then_right(&mut g);
     run(&mut g, T.gates.cycle_secs + 1.0 / 60.0);
     assert_eq!(g.gate_box().unwrap().index, 1, "the right answer shows");
-    g.handle(Action::Continue);
+    g.carry_on();
     let Phase::Explaining(text) = g.phase() else {
         panic!("one tick after the change takes the one before");
     };
@@ -405,7 +405,7 @@ fn a_press_just_after_a_change_takes_the_answer_before() {
     let mut g = gate_game(1);
     box_wrong_then_right(&mut g);
     run(&mut g, T.gates.cycle_secs + grace + 0.05);
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing, "after the grace: the right one");
     assert_eq!(g.gates[0].state, GateState::Open);
 
@@ -521,7 +521,7 @@ fn wrong_answers_climb_the_ladder_then_seal_the_gate() {
                 "{text}"
             );
             assert_eq!(g.lives(), lives, "a gate costs no life");
-            g.handle(Action::Continue);
+            g.carry_on();
             assert_eq!(g.phase(), &Phase::Playing);
             let events = g.take_events();
             let gate = &g.gates[0];
@@ -747,7 +747,7 @@ fn shield_forgives_the_next_catch() {
     };
     assert!(text.contains("shield"), "{text}");
     assert!(!g.effects().shield);
-    g.handle(Action::Continue);
+    g.carry_on();
     g.caught(SnarkKind::Stalker, None);
     assert_eq!(g.lives(), lives - 1);
 

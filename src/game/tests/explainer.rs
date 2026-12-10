@@ -91,7 +91,7 @@ fn pauses_and_boxes_hold_it() {
     assert!(matches!(g.phase(), Phase::Explaining(_)));
     run(&mut g, 30.0);
     assert_eq!(g.explainer().unwrap().secs_left, left, "under the box");
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing);
     run(&mut g, 1.0);
     let after = g.explainer().unwrap().secs_left;
@@ -102,7 +102,7 @@ fn pauses_and_boxes_hold_it() {
     assert!(matches!(g.phase(), Phase::Explaining(_)));
     run(&mut g, 30.0);
     assert_eq!(g.explainer().unwrap().secs_left, after, "under the catch");
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing);
     run(&mut g, 1.0);
     let end = g.explainer().unwrap().secs_left;

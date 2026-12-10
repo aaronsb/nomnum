@@ -24,7 +24,7 @@ fn after_wrong_eat(difficulty: Challenge, level: u32, seed: u64) -> (Game, Pos) 
     put_nommer(&mut g, wrong);
     g.handle(Action::Eat);
     assert!(matches!(g.phase(), Phase::Explaining(_)));
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing);
     g.take_events();
     (g, wrong)
@@ -423,7 +423,7 @@ fn a_level_clear_cancels_hatches() {
     assert!(g.hatches.is_empty());
     // On to the next level: nothing hatches there.
     run(&mut g, 10.0);
-    g.handle(Action::Continue);
+    g.carry_on();
     g.spawn_secs = 1e9;
     assert_eq!(g.level(), 4);
     assert_eq!(until_hatched(&mut g, 15.0), None);
@@ -441,7 +441,7 @@ fn a_catch_keeps_the_hatch_clock() {
     assert!(matches!(g.phase(), Phase::Explaining(_)));
     run(&mut g, 30.0);
     assert_eq!(secs_left(&g), secs, "frozen under the box");
-    g.handle(Action::Continue);
+    g.carry_on();
     g.spawn_secs = 1e9;
     let took = until_hatched(&mut g, 12.0).expect("it hatches");
     assert!((took - secs).abs() < 0.05, "{took} against {secs}");

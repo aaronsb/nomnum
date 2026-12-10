@@ -552,6 +552,10 @@ pub struct Timings {
     /// Seconds of play the message line explains a right answer for,
     /// unless the next right answer replaces it first.
     pub explainer_secs: f32,
+    /// Seconds an explanation box (a catch, a wrong eat, a gate's wrong
+    /// answer) ignores Continue after it opens, so the Space that ate, or
+    /// its key repeat, cannot dismiss the box it just brought up.
+    pub box_guard_secs: f32,
     /// An intermission follows every this many levels.
     pub intermission_every: u32,
 }
@@ -567,6 +571,7 @@ impl Default for Timings {
             intermission_secs: 6.0,
             warning_secs: 1.5,
             explainer_secs: 10.0,
+            box_guard_secs: 0.4,
             intermission_every: 3,
         }
     }
@@ -835,6 +840,12 @@ impl Tuning {
             &mut bad,
             self.timings.explainer_secs > 0.0,
             "timings.explainer_secs must be above 0",
+        );
+        need(
+            &mut bad,
+            self.timings.box_guard_secs.is_finite()
+                && (0.0..3.0).contains(&self.timings.box_guard_secs),
+            "timings.box_guard_secs must be 0 or more and below 3",
         );
         need(
             &mut bad,
@@ -1209,6 +1220,15 @@ mod tests {
         fails(
             |t| t.timings.intermission_every = 0,
             "timings.intermission_every",
+        );
+        fails(
+            |t| t.timings.box_guard_secs = -0.1,
+            "timings.box_guard_secs",
+        );
+        fails(|t| t.timings.box_guard_secs = 3.0, "timings.box_guard_secs");
+        fails(
+            |t| t.timings.box_guard_secs = f32::NAN,
+            "timings.box_guard_secs",
         );
         fails(|t| t.timings.explainer_secs = 0.0, "timings.explainer_secs");
         fails(

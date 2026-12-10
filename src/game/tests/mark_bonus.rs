@@ -126,7 +126,7 @@ fn misses_reset_with_the_level() {
 fn eat_wrong(g: &mut Game, p: Pos) {
     put_nommer(g, p);
     g.handle(Action::Eat);
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.phase(), &Phase::Playing);
 }
 
@@ -270,7 +270,7 @@ fn a_wrong_eats_proven_cross_raises_nothing() {
     let wrong = where_(&g, false)[0];
     put_nommer(&mut g, wrong);
     g.handle(Action::Eat);
-    g.handle(Action::Continue);
+    g.carry_on();
     assert_eq!(g.mark(wrong), Some(Mark::Proven));
     assert_eq!(g.mark_bonus(), MarkBonus::default());
 }
@@ -333,7 +333,7 @@ fn the_multiplier_stops_at_its_cap() {
         tuning,
         ..cfg(Mode::Factors, 2, 8)
     });
-    g.handle(Action::Continue);
+    g.carry_on();
     g.spawn_secs = 1e9;
     cross(&mut g, &wrong[..1]);
     assert_eq!(g.mark_bonus().percent, 125);

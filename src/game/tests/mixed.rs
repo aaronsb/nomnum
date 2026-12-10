@@ -101,7 +101,7 @@ fn each_cell_fits_its_own_badge() {
             Phase::Explaining(text) => Some(text.clone()),
             _ => None,
         };
-        g.handle(Action::Continue);
+        g.carry_on();
         text
     };
     assert_eq!(explain(&mut g, 0), None, "21 fits ×7");

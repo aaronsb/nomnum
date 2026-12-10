@@ -1230,7 +1230,7 @@ pub(crate) mod tests {
             hints: false,
             difficulty: Challenge::ExtraHard,
         });
-        game.handle(Action::Continue);
+        game.carry_on();
         let wrong = (0..6)
             .flat_map(|x| (0..5).map(move |y| Pos { x, y }))
             .find(|p| game.cell(*p).is_some_and(|c| !c.correct))
@@ -1253,7 +1253,7 @@ pub(crate) mod tests {
         assert!(!Scene::from_game(&game, 0.0).wobbling(wrong.x, wrong.y));
         walk(&mut game, wrong);
         game.handle(Action::Eat);
-        game.handle(Action::Continue);
+        game.carry_on();
         assert_eq!(game.phase(), &Phase::Playing);
         let off = if wrong.x > 0 {
             Pos {
