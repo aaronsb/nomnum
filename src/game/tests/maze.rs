@@ -146,11 +146,11 @@ fn walls_leave_the_cells_as_they_were() {
         let next_two = |mut g: Game| {
             let mut boards = Vec::new();
             for level in [6, 7] {
-                g.handle(Action::Continue);
+                g.carry_on();
                 g.spawn_secs = 1e9;
                 eat_all_correct(&mut g);
                 run(&mut g, 1.6);
-                g.handle(Action::Continue);
+                g.carry_on();
                 assert_eq!(g.level(), level);
                 boards.push((g.rules().to_vec(), cells(&g)));
             }

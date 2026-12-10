@@ -352,12 +352,25 @@ impl Game {
             let tries = if left == 1 { "try" } else { "tries" };
             format!("{why} The gate's next problem is harder. {left} {tries} left.")
         };
-        self.phase = Phase::Explaining(text);
+        self.open_box(text);
     }
 }
 
 #[cfg(test)]
 impl Game {
+    /// Continue as a player who has read the box: in an explanation box
+    /// the frames pass until its input guard is over (nothing else moves
+    /// there), then the key goes in. In any other phase it is just the key.
+    pub(crate) fn carry_on(&mut self) {
+        if matches!(self.phase, Phase::Explaining(_)) {
+            let guard = self.cfg.tuning.timings.box_guard_secs;
+            while self.phase_secs < guard {
+                self.tick(std::time::Duration::from_secs_f32(1.0 / 60.0));
+            }
+        }
+        self.handle(crate::game::Action::Continue);
+    }
+
     /// Knocks the first gate, if the board has one: for the app's tests,
     /// which cannot reach the gates themselves.
     pub(crate) fn knock_first_gate(&mut self) -> bool {

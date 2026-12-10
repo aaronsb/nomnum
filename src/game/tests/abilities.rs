@@ -202,7 +202,7 @@ fn a_crouching_scrambler_leaves_its_own_cell_be() {
         tuning: KEEN.clone(),
         ..cfg(Mode::Primes, 4, 19)
     });
-    g.handle(Action::Continue);
+    g.carry_on();
     g.spawn_secs = 1e9;
     put_nommer(&mut g, at(5, 4));
     g.board
@@ -286,7 +286,7 @@ fn every_leap_is_telegraphed_and_lands_well() {
             tuning: tuning.clone(),
             ..cfg(Mode::Multiples, 9, seed)
         });
-        g.handle(Action::Continue);
+        g.carry_on();
         g.spawn_secs = 1e9;
         put_nommer(&mut g, at(9, 9));
         for (i, kind) in SnarkKind::ALL.into_iter().enumerate() {
@@ -581,7 +581,7 @@ fn snarks_enter_with_their_levels_extras() {
                 g.tick(FRAME);
                 extras += g.snarks().iter().filter(|s| !s.extras.is_empty()).count();
                 if g.phase() != &Phase::Playing {
-                    g.handle(Action::Continue);
+                    g.carry_on();
                 }
             }
         }
