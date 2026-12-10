@@ -128,6 +128,12 @@ impl Expr {
                 Expr::Bin(op, a, b) => Expr::bin(*op, work(a)?, work(b)?),
                 Expr::Square(a) => Expr::square(work(a)?),
                 Expr::Half(a) => Expr::half(work(a)?),
+                // Brackets drop once what they hold is a number; a group
+                // around a number never reduces, so it must not recurse.
+                Expr::Group(a) => match work(a)? {
+                    n @ Expr::Num(_) => n,
+                    inner => Expr::group(inner),
+                },
             })
         }
         if self.eval().is_none() {

@@ -682,11 +682,17 @@ fn right_answers_say_why() {
         say(Rule::Equals(39), e(two.clone())),
         ["3×(17−4) = 3×13 = 39", "3×(17−4) = 39"]
     );
-    // The shape the operation modes' two-step cells take.
-    let plus = Expr::bin(Add, Expr::pair(4, Mul, 5), Expr::num(3));
+    // The shape the operation modes' two-step cells take: Expr::group
+    // keeps the brackets round the fact.
+    let plus = Expr::bin(Add, Expr::group(Expr::pair(4, Mul, 5)), Expr::num(3));
     assert_eq!(
         say(Rule::Using(Mul, 23), e(plus)),
-        ["4×5+3 = 20+3 = 23", "4×5+3 = 23"]
+        ["(4×5)+3 = 20+3 = 23", "(4×5)+3 = 23"]
+    );
+    let plus = Expr::bin(Add, Expr::group(Expr::pair(2, Mul, 3)), Expr::num(4));
+    assert_eq!(
+        say(Rule::Using(Mul, 10), e(plus)),
+        ["(2×3)+4 = 6+4 = 10", "(2×3)+4 = 10"]
     );
     // Parts side by side are worked together.
     let both = Expr::bin(Mul, Expr::pair(2, Add, 4), Expr::pair(3, Add, 1));
@@ -712,6 +718,24 @@ fn right_answers_say_why() {
     assert!(say(Rule::MultiplesOf(3), n(25)).is_empty());
     assert!(say(Rule::Primes, n(1)).is_empty());
     assert!(say(Rule::Equals(40), e(two)).is_empty());
+}
+
+/// `steps` ends on a number for expressions with brackets kept round a
+/// part (a group round a number never reduces, so it must not loop).
+#[test]
+fn steps_end_with_groups() {
+    use Op::*;
+    let show = |e: &Expr| e.steps().iter().map(Expr::label).collect::<Vec<_>>();
+    let e = Expr::bin(Add, Expr::group(Expr::pair(2, Mul, 3)), Expr::num(4));
+    assert_eq!(show(&e), ["(2×3)+4", "6+4", "10"]);
+    let g = Expr::group(Expr::pair(2, Mul, 3));
+    assert_eq!(show(&g), ["(2×3)", "6"]);
+    let nested = Expr::bin(
+        Sub,
+        Expr::group(Expr::group(Expr::pair(2, Add, 3))),
+        Expr::num(1),
+    );
+    assert_eq!(show(&nested), ["((2+3))−1", "5−1", "4"]);
 }
 
 /// Every right answer the builders make, of every kind, at every level,
