@@ -381,13 +381,13 @@ impl Scene {
             }
         }
         for s in &self.snarks {
-            let (x, y) = sprite_pos(s.motion);
+            let (x, y) = snark_pos(s.motion);
             let sprite = if s.crouching {
                 sprites::snark_crouch(s.kind)
             } else {
                 sprites::snark(s.kind, s.frame)
             };
-            fb.blit(sprite, x, y, at_rest(s.motion));
+            fb.blit(sprite, x, y, snark_at_rest(s.motion));
         }
         for h in &self.helpers {
             let (x, y) = sprite_pos(h.motion);
@@ -503,7 +503,58 @@ pub fn wobble(time: f32) -> (i32, bool) {
 /// cells. x snaps to even columns so sprites stay aligned to terminal
 /// cells as they slide sideways.
 pub fn sprite_pos(m: Motion) -> (i32, i32) {
-    let t = m.progress.clamp(0.0, 1.0);
+    placed(m, m.progress, (0.0, 0.0))
+}
+
+/// How much of its step a Snark's leap takes on screen: it springs
+/// across in this first part and stands on the landing cell for the rest.
+/// The game counts it on the landing cell from the step's start, and
+/// still catches the Nommer on the jumped-over cell until the step ends.
+pub const LEAP_SHARE: f32 = 0.3;
+/// How far, in pixels, a leap's arc bows out at its middle: up, for a
+/// leap left or right; to the side, for a leap up (left) or down (right).
+pub const LEAP_RISE: f32 = 6.0;
+pub const LEAP_SWING: f32 = 8.0;
+
+/// The top-left pixel of a Snark following `m`. A step slides as
+/// [`sprite_pos`] places it; a leap of two cells straight across springs
+/// over in the first [`LEAP_SHARE`] of the step along a low arc.
+pub fn snark_pos(m: Motion) -> (i32, i32) {
+    if !is_leap(m) {
+        return sprite_pos(m);
+    }
+    let dy = m.to.y - m.from.y;
+    let t = (m.progress / LEAP_SHARE).clamp(0.0, 1.0);
+    let bow = (t * std::f32::consts::PI).sin();
+    let offset = if dy == 0 {
+        (0.0, -bow * LEAP_RISE)
+    } else {
+        (dy.signum() as f32 * bow * LEAP_SWING, 0.0)
+    };
+    placed(m, t, offset)
+}
+
+/// Whether a Snark following `m` stands still on screen: a leap lands
+/// after [`LEAP_SHARE`] of its step, any other step at its end.
+pub fn snark_at_rest(m: Motion) -> bool {
+    if is_leap(m) {
+        m.progress >= LEAP_SHARE
+    } else {
+        at_rest(m)
+    }
+}
+
+/// Whether `m` is a leap: two cells straight across, as
+/// `Snark::leapt_over` counts one.
+fn is_leap(m: Motion) -> bool {
+    let (dx, dy) = (m.to.x - m.from.x, m.to.y - m.from.y);
+    (dx == 0) != (dy == 0) && dx.abs().max(dy.abs()) == 2
+}
+
+/// The top-left pixel `t` of the way along `m`, moved by `offset`
+/// pixels, x snapped to an even column.
+fn placed(m: Motion, t: f32, (ox, oy): (f32, f32)) -> (i32, i32) {
+    let t = t.clamp(0.0, 1.0);
     let at = |p: Pos| {
         (
             (p.x * CELL_PX_W + SPRITE_REST.0) as f32,
@@ -512,8 +563,8 @@ pub fn sprite_pos(m: Motion) -> (i32, i32) {
     };
     let (fx, fy) = at(m.from);
     let (tx, ty) = at(m.to);
-    let x = fx + (tx - fx) * t;
-    let y = fy + (ty - fy) * t;
+    let x = fx + (tx - fx) * t + ox;
+    let y = fy + (ty - fy) * t + oy;
     ((x / 2.0).round() as i32 * 2, y.round() as i32)
 }
 
@@ -693,7 +744,7 @@ impl Widget for SceneWidget<'_> {
         }
         for s in &scene.snarks {
             if let Some(ability) = s.extras.badge()
-                && let Some(at) = snark_badge_cell(sprite_pos(s.motion), s.crouching, size)
+                && let Some(at) = snark_badge_cell(snark_pos(s.motion), s.crouching, size)
                 && !scene.under_lens(at)
             {
                 let bg = palette.color(sprites::snark_color(s.kind));
@@ -1302,6 +1353,56 @@ pub(crate) mod tests {
         };
         assert_eq!(sprite_pos(m), (-16, 25));
         assert_eq!(sprite_pos(at(2, 3)), (44, 37));
+    }
+
+    fn leap(from: (i32, i32), to: (i32, i32), progress: f32) -> Motion {
+        Motion {
+            from: Pos {
+                x: from.0,
+                y: from.1,
+            },
+            to: Pos { x: to.0, y: to.1 },
+            progress,
+        }
+    }
+
+    #[test]
+    fn a_leap_arcs_over_and_lands_early() {
+        let rest = |x, y| sprite_pos(at(x, y));
+        // Left to right: up over the middle cell, landed by LEAP_SHARE.
+        assert_eq!(snark_pos(leap((1, 1), (3, 1), 0.0)), rest(1, 1));
+        let (mx, my) = rest(2, 1);
+        let mid = snark_pos(leap((1, 1), (3, 1), LEAP_SHARE / 2.0));
+        assert_eq!(mid, (mx, my - LEAP_RISE as i32));
+        assert_eq!(snark_pos(leap((1, 1), (3, 1), LEAP_SHARE)), rest(3, 1));
+        assert_eq!(snark_pos(leap((1, 1), (3, 1), 0.9)), rest(3, 1));
+        // Right to left arcs up too.
+        assert!(snark_pos(leap((3, 1), (1, 1), LEAP_SHARE / 2.0)).1 < my);
+        // Up curves left, down curves right.
+        let (cx, _) = rest(1, 2);
+        assert!(snark_pos(leap((1, 3), (1, 1), LEAP_SHARE / 2.0)).0 < cx);
+        assert!(snark_pos(leap((1, 1), (1, 3), LEAP_SHARE / 2.0)).0 > cx);
+    }
+
+    #[test]
+    fn a_landed_leap_rests_while_a_step_rests_only_at_its_end() {
+        assert!(!snark_at_rest(leap((1, 1), (3, 1), LEAP_SHARE / 2.0)));
+        assert!(snark_at_rest(leap((1, 1), (3, 1), LEAP_SHARE)));
+        assert!(snark_at_rest(leap((1, 3), (1, 1), 0.9)));
+        assert!(!snark_at_rest(leap((1, 1), (2, 1), 0.9)));
+        assert!(snark_at_rest(leap((1, 1), (2, 1), 1.0)));
+        assert!(snark_at_rest(at(2, 2)));
+    }
+
+    #[test]
+    fn an_ordinary_snark_step_slides_as_any_sprite() {
+        for m in [
+            leap((1, 1), (2, 1), 0.4),
+            leap((-1, 2), (0, 2), 0.7),
+            at(2, 2),
+        ] {
+            assert_eq!(snark_pos(m), sprite_pos(m));
+        }
     }
 
     #[test]
