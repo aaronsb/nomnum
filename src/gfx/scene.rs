@@ -387,7 +387,7 @@ impl Scene {
             } else {
                 sprites::snark(s.kind, s.frame)
             };
-            fb.blit(sprite, x, y, at_rest(s.motion));
+            fb.blit(sprite, x, y, snark_at_rest(s.motion));
         }
         for h in &self.helpers {
             let (x, y) = sprite_pos(h.motion);
@@ -508,7 +508,8 @@ pub fn sprite_pos(m: Motion) -> (i32, i32) {
 
 /// How much of its step a Snark's leap takes on screen: it springs
 /// across in this first part and stands on the landing cell for the rest.
-/// The game already counts it on the landing cell from the step's start.
+/// The game counts it on the landing cell from the step's start, and
+/// still catches the Nommer on the jumped-over cell until the step ends.
 pub const LEAP_SHARE: f32 = 0.3;
 /// How far, in pixels, a leap's arc bows out at its middle: up, for a
 /// leap left or right; to the side, for a leap up (left) or down (right).
@@ -519,11 +520,10 @@ pub const LEAP_SWING: f32 = 8.0;
 /// [`sprite_pos`] places it; a leap of two cells straight across springs
 /// over in the first [`LEAP_SHARE`] of the step along a low arc.
 pub fn snark_pos(m: Motion) -> (i32, i32) {
-    let (dx, dy) = (m.to.x - m.from.x, m.to.y - m.from.y);
-    let leap = (dx == 0) != (dy == 0) && dx.abs().max(dy.abs()) == 2;
-    if !leap {
+    if !is_leap(m) {
         return sprite_pos(m);
     }
+    let dy = m.to.y - m.from.y;
     let t = (m.progress / LEAP_SHARE).clamp(0.0, 1.0);
     let bow = (t * std::f32::consts::PI).sin();
     let offset = if dy == 0 {
@@ -532,6 +532,23 @@ pub fn snark_pos(m: Motion) -> (i32, i32) {
         (dy.signum() as f32 * bow * LEAP_SWING, 0.0)
     };
     placed(m, t, offset)
+}
+
+/// Whether a Snark following `m` stands still on screen: a leap lands
+/// after [`LEAP_SHARE`] of its step, any other step at its end.
+pub fn snark_at_rest(m: Motion) -> bool {
+    if is_leap(m) {
+        m.progress >= LEAP_SHARE
+    } else {
+        at_rest(m)
+    }
+}
+
+/// Whether `m` is a leap: two cells straight across, as
+/// `Snark::leapt_over` counts one.
+fn is_leap(m: Motion) -> bool {
+    let (dx, dy) = (m.to.x - m.from.x, m.to.y - m.from.y);
+    (dx == 0) != (dy == 0) && dx.abs().max(dy.abs()) == 2
 }
 
 /// The top-left pixel `t` of the way along `m`, moved by `offset`
@@ -1365,6 +1382,16 @@ pub(crate) mod tests {
         let (cx, _) = rest(1, 2);
         assert!(snark_pos(leap((1, 3), (1, 1), LEAP_SHARE / 2.0)).0 < cx);
         assert!(snark_pos(leap((1, 1), (1, 3), LEAP_SHARE / 2.0)).0 > cx);
+    }
+
+    #[test]
+    fn a_landed_leap_rests_while_a_step_rests_only_at_its_end() {
+        assert!(!snark_at_rest(leap((1, 1), (3, 1), LEAP_SHARE / 2.0)));
+        assert!(snark_at_rest(leap((1, 1), (3, 1), LEAP_SHARE)));
+        assert!(snark_at_rest(leap((1, 3), (1, 1), 0.9)));
+        assert!(!snark_at_rest(leap((1, 1), (2, 1), 0.9)));
+        assert!(snark_at_rest(leap((1, 1), (2, 1), 1.0)));
+        assert!(snark_at_rest(at(2, 2)));
     }
 
     #[test]
